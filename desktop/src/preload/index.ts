@@ -1,0 +1,34 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { IPC, type DownloadStatus, type HaloModelsApi, type LocalModel } from "../shared/api.js";
+
+// The only bridge between the page and the main process. Every call is a named,
+// argument-checked invoke; the page never sees ipcRenderer itself.
+const invoke = <T>(channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args) as Promise<T>;
+
+function subscribe<T>(channel: string, cb: (value: T) => void): () => void {
+  const listener = (_e: IpcRendererEvent, value: T) => cb(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+const api: HaloModelsApi = {
+  version: () => invoke(IPC.version),
+  ollamaStatus: () => invoke(IPC.ollamaStatus),
+  openOllamaDownload: () => invoke(IPC.openOllamaDownload),
+  wallet: () => invoke(IPC.wallet),
+  balance: () => invoke(IPC.balance),
+  showBackup: () => invoke(IPC.showBackup),
+  listModels: () => invoke(IPC.listModels),
+  setShare: (req) => invoke(IPC.setShare, { name: String(req.name), on: Boolean(req.on), license: req.license }),
+  catalog: (q) => invoke(IPC.catalog, String(q)),
+  download: (filesId) => invoke(IPC.download, String(filesId)),
+  downloads: () => invoke(IPC.downloads),
+  activity: () => invoke(IPC.activity),
+  getSettings: () => invoke(IPC.getSettings),
+  saveSettings: (s) => invoke(IPC.saveSettings, s),
+  copy: (text) => invoke(IPC.copy, String(text)),
+  onModelsChanged: (cb) => subscribe<LocalModel[]>(IPC.modelsChanged, cb),
+  onDownload: (cb) => subscribe<DownloadStatus>(IPC.downloadEvent, cb),
+};
+
+contextBridge.exposeInMainWorld("haloModels", api);

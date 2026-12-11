@@ -1,0 +1,111 @@
+import { useEffect, useState } from "react";
+import type { OllamaStatus, WalletInfo } from "../shared/api.js";
+import { ActivityScreen } from "./screens/Activity.js";
+import { DiscoverScreen } from "./screens/Discover.js";
+import { FirstRun } from "./screens/FirstRun.js";
+import { ModelsScreen } from "./screens/Models.js";
+import { SettingsScreen } from "./screens/Settings.js";
+import { api, errorText, shortAddress } from "./ui.js";
+
+type Tab = "models" | "discover" | "activity" | "settings";
+
+const TABS: Array<{ id: Tab; label: string; hint: string }> = [
+  { id: "models", label: "My models", hint: "Share what you have" },
+  { id: "discover", label: "Discover", hint: "Find models to download" },
+  { id: "activity", label: "Activity", hint: "Sharing and points" },
+  { id: "settings", label: "Settings", hint: "Network and wallet" },
+];
+
+const WELCOMED_KEY = "halo-models.welcomed";
+
+function readWelcomed(): boolean {
+  try {
+    return localStorage.getItem(WELCOMED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function App() {
+  const [tab, setTab] = useState<Tab>("models");
+  const [welcomed, setWelcomed] = useState(readWelcomed);
+  const [ollama, setOllama] = useState<OllamaStatus | null>(null);
+  const [wallet, setWallet] = useState<WalletInfo | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [version, setVersion] = useState("");
+
+  useEffect(() => {
+    void api().version().then(setVersion);
+    const check = () => api().ollamaStatus().then(setOllama, () => {});
+    void check();
+    const t = window.setInterval(check, 8000);
+    api()
+      .wallet()
+      .then(setWallet, (e) => setWalletError(errorText(e)));
+    return () => window.clearInterval(t);
+  }, []);
+
+  const ollamaReady = ollama ? ollama.modelsDirExists || ollama.apiReachable : null;
+
+  if (!welcomed || ollamaReady === false) {
+    return (
+      <FirstRun
+        ollama={ollama}
+        wallet={wallet}
+        walletError={walletError}
+        onDone={() => {
+          try {
+            localStorage.setItem(WELCOMED_KEY, "1");
+          } catch {
+            // Remembering the welcome screen is a convenience only.
+          }
+          setWelcomed(true);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true" />
+          <div>
+            <div className="brand-name">Halo Models</div>
+            <div className="brand-sub">test network · {version ? `v${version}` : ""}</div>
+          </div>
+        </div>
+        <nav className="nav" aria-label="Sections">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              data-tab={t.id}
+              className={`nav-item${tab === t.id ? " active" : ""}`}
+              aria-current={tab === t.id ? "page" : undefined}
+              onClick={() => setTab(t.id)}
+            >
+              <span className="nav-label">{t.label}</span>
+              <span className="nav-hint">{t.hint}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <div className={`dot ${ollama?.apiReachable ? "dot-ok" : "dot-warn"}`} />
+          <span>{ollama?.apiReachable ? "Ollama is running" : "Ollama isn't running"}</span>
+          {wallet ? (
+            <div className="wallet-chip" title={wallet.address}>
+              Wallet {shortAddress(wallet.address)}
+            </div>
+          ) : null}
+        </div>
+      </aside>
+      <main className="content" id="content">
+        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} />}
+        {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} />}
+        {tab === "activity" && <ActivityScreen />}
+        {tab === "settings" && <SettingsScreen wallet={wallet} />}
+      </main>
+    </div>
+  );
+}

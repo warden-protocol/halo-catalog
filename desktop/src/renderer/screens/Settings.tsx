@@ -1,0 +1,194 @@
+import { useEffect, useState } from "react";
+import type { BackupInfo, Settings, WalletInfo } from "../../shared/api.js";
+import { api, CopyButton, errorText, Notice } from "../ui.js";
+
+export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
+  const [form, setForm] = useState<Settings | null>(null);
+  const [indexerText, setIndexerText] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [backup, setBackup] = useState<BackupInfo | null>(null);
+
+  useEffect(() => {
+    void api()
+      .getSettings()
+      .then((s) => {
+        setForm(s);
+        setIndexerText(s.indexers.join("\n"));
+      });
+  }, []);
+
+  if (!form) return <section className="screen" id="settings" />;
+  const set = (patch: Partial<Settings>) => {
+    setSaved(false);
+    setForm({ ...form, ...patch });
+  };
+
+  const save = async () => {
+    setError(null);
+    try {
+      const next = await api().saveSettings({
+        ...form,
+        indexers: indexerText
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      setForm(next);
+      setIndexerText(next.indexers.join("\n"));
+      setSaved(true);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <section className="screen" id="settings">
+      <header className="screen-head">
+        <div>
+          <h2>Settings</h2>
+          <p className="sub">Most testers only need to paste the indexer address from their invite. Leave the rest as it is unless you've been asked to change it.</p>
+        </div>
+      </header>
+
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <fieldset>
+          <legend>Network</legend>
+          <label className="field">
+            <span>Indexers</span>
+            <textarea rows={3} value={indexerText} placeholder="https://indexer.example.org" onChange={(e) => (setSaved(false), setIndexerText(e.target.value))} name="indexers" />
+            <small>Catalog servers, one per line. Anyone can run one; the app checks everything they say.</small>
+          </label>
+          <label className="field">
+            <span>Base network address (RPC)</span>
+            <input value={form.rpcUrl} onChange={(e) => set({ rpcUrl: e.target.value })} name="rpcUrl" />
+          </label>
+          <label className="field">
+            <span>Registry address</span>
+            <input value={form.registry} placeholder="0x…" onChange={(e) => set({ registry: e.target.value })} name="registry" />
+            <small>The on-chain list of published models. Only needed to share models that are new to the network.</small>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Sharing</legend>
+          <div className="field">
+            <span>Torrent engine</span>
+            <div className="segmented" role="radiogroup">
+              <button type="button" role="radio" aria-checked={form.engine.kind === "builtin"} className={form.engine.kind === "builtin" ? "on" : ""} onClick={() => set({ engine: { kind: "builtin" } })}>
+                Built-in
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={form.engine.kind === "transmission"}
+                className={form.engine.kind === "transmission" ? "on" : ""}
+                onClick={() => set({ engine: { kind: "transmission", rpcUrl: "http://127.0.0.1:9091/transmission/rpc" } })}
+              >
+                Use my Transmission
+              </button>
+            </div>
+            <small>Built-in works for almost everyone. If you already run Transmission, it can do the sharing instead.</small>
+          </div>
+          {form.engine.kind === "transmission" && (
+            <>
+              <label className="field">
+                <span>Transmission address</span>
+                <input value={form.engine.rpcUrl} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: e.target.value } })} />
+              </label>
+              <div className="field-row">
+                <label className="field">
+                  <span>Username (optional)</span>
+                  <input value={form.engine.username ?? ""} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: (form.engine as { rpcUrl: string }).rpcUrl, username: e.target.value } })} />
+                </label>
+                <label className="field">
+                  <span>Password (optional)</span>
+                  <input type="password" value={form.engine.password ?? ""} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: (form.engine as { rpcUrl: string }).rpcUrl, password: e.target.value } })} />
+                </label>
+              </div>
+            </>
+          )}
+          <div className="field-row">
+            <label className="field">
+              <span>Listening port</span>
+              <input type="number" min={1024} max={65535} value={form.listenPort} onChange={(e) => set({ listenPort: Number(e.target.value) })} name="listenPort" />
+            </label>
+            <label className="field">
+              <span>Public address (optional)</span>
+              <input value={form.advertiseHost} placeholder="Automatic" onChange={(e) => set({ advertiseHost: e.target.value })} name="advertiseHost" />
+            </label>
+          </div>
+          <small className="hint">To earn points from outside your home network, enter your public IP here and forward the listening port on your router.</small>
+          <label className="check">
+            <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
+            <span>Start Halo Models when I log in (it opens in the menu bar)</span>
+          </label>
+        </fieldset>
+
+        {error && <Notice tone="error">{error}</Notice>}
+        {saved && <Notice tone="ok">Saved.</Notice>}
+        <div className="actions">
+          <button type="submit" className="btn btn-primary" id="save-settings">
+            Save settings
+          </button>
+        </div>
+      </form>
+
+      <fieldset className="form">
+        <legend>Wallet</legend>
+        {wallet && (
+          <div className="address">
+            <code>{wallet.address}</code>
+            <CopyButton text={wallet.address} label="Copy address" />
+          </div>
+        )}
+        <p className="small muted">
+          Your wallet lives only on this Mac{wallet?.keychainProtected ? " and is locked with your macOS keychain" : ""}. If you delete the app's data
+          without a backup, the wallet and its points are gone.
+        </p>
+        {!backup ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() =>
+              api()
+                .showBackup()
+                .then(setBackup, (e) => setError(errorText(e)))
+            }
+          >
+            Show backup
+          </button>
+        ) : (
+          <div className="panel danger" data-panel="backup">
+            <h4>Keep this secret</h4>
+            <p>Anyone with these words can use your wallet. Write them down somewhere safe and never share them — not even with the test organisers.</p>
+            {backup.mnemonic && (
+              <div className="secret">
+                <code>{backup.mnemonic}</code>
+                <CopyButton text={backup.mnemonic} />
+              </div>
+            )}
+            <details>
+              <summary>Private key</summary>
+              <div className="secret">
+                <code>{backup.privateKey}</code>
+                <CopyButton text={backup.privateKey} />
+              </div>
+            </details>
+            <div className="actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setBackup(null)}>
+                Hide
+              </button>
+            </div>
+          </div>
+        )}
+      </fieldset>
+    </section>
+  );
+}

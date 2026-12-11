@@ -1,0 +1,233 @@
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type Settings, type ShareRequest } from "../shared/api.js";
+import { Core } from "./core.js";
+import { SettingsStore } from "./settings.js";
+import { LocalWallet } from "./wallet.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const rendererFile = join(here, "../renderer/index.html");
+const rendererUrl = pathToFileURL(rendererFile).href;
+const preloadFile = join(here, "../preload/index.cjs");
+
+// Tests and power users can point the profile elsewhere before anything touches userData.
+if (process.env.HALO_MODELS_USER_DATA) app.setPath("userData", process.env.HALO_MODELS_USER_DATA);
+const hidden = process.env.HALO_MODELS_HIDDEN === "1";
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  void main();
+}
+
+let window: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
+
+async function main() {
+  await app.whenReady();
+  const dataDir = app.getPath("userData");
+  const settings = new SettingsStore(dataDir);
+  await settings.load();
+  const wallet = new LocalWallet(dataDir, safeStorage);
+  const core = new Core({
+    dataDir,
+    settings: () => settings.get(),
+    signer: () => wallet.signer(),
+    onModelsChanged: () => {
+      updateTray();
+      void core.listModels().then(
+        (models) => send(IPC.modelsChanged, models),
+        () => {},
+      );
+    },
+    onDownload: (status: DownloadStatus) => send(IPC.downloadEvent, status),
+  });
+
+  lockDownSession();
+  registerIpc(core, settings, wallet);
+  syncLoginItem(settings.get().startAtLogin);
+
+  // Create the wallet in the background so first run feels instant.
+  void wallet.signer().catch((err: Error) => console.error(`wallet: ${err.message}`));
+
+  createTray();
+  const openedAtLogin = process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin;
+  if (!openedAtLogin) showWindow();
+  else app.dock?.hide();
+
+  core.restore(settings.get().shared);
+
+  app.on("second-instance", () => showWindow());
+  app.on("activate", () => showWindow());
+  // Closing the window keeps sharing running from the menu bar.
+  app.on("window-all-closed", () => {
+    if (process.platform === "darwin") app.dock?.hide();
+  });
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    void core.stop().finally(() => app.exit(0));
+  });
+
+  function updateTray() {
+    if (!tray) return;
+    const { models, peers } = core.sharingSummary();
+    const label = models === 0 ? "Not sharing" : `Sharing ${models} model${models === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`;
+    tray.setToolTip(`Halo Models — ${label}`);
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label, enabled: false },
+        { type: "separator" },
+        { label: "Open Halo Models", click: () => showWindow() },
+        { type: "separator" },
+        { label: "Quit Halo Models", click: () => app.quit() },
+      ]),
+    );
+  }
+
+  function createTray() {
+    const icon = nativeImage.createFromPath(join(here, "trayTemplate.png"));
+    icon.setTemplateImage(true);
+    tray = new Tray(icon);
+    updateTray();
+    // Peers change without other events; refresh the label now and then.
+    setInterval(updateTray, 10_000).unref();
+  }
+}
+
+function showWindow() {
+  if (window && !window.isDestroyed()) {
+    if (!hidden) {
+      window.show();
+      window.focus();
+      app.dock?.show();
+    }
+    return;
+  }
+  window = new BrowserWindow({
+    width: 1080,
+    height: 740,
+    minWidth: 820,
+    minHeight: 560,
+    show: false,
+    title: "Halo Models",
+    backgroundColor: "#07090a",
+    titleBarStyle: "hiddenInset",
+    webPreferences: {
+      preload: preloadFile,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (e, url) => {
+    if (url !== rendererUrl) e.preventDefault();
+  });
+  window.once("ready-to-show", () => {
+    if (!hidden) {
+      window?.show();
+      app.dock?.show();
+    }
+  });
+  window.on("closed", () => {
+    window = null;
+  });
+  void window.loadFile(rendererFile);
+}
+
+function syncLoginItem(on: boolean) {
+  if (app.getLoginItemSettings().openAtLogin !== on) app.setLoginItemSettings({ openAtLogin: on });
+}
+
+function send(channel: string, payload: unknown) {
+  if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+}
+
+/** No remote content: the renderer may only load files from the app bundle. */
+function lockDownSession() {
+  const s = session.defaultSession;
+  const appRoot = pathToFileURL(join(here, "..")).href;
+  s.webRequest.onBeforeRequest((details, callback) => {
+    const ok = details.url.startsWith(appRoot) || details.url.startsWith("devtools://");
+    callback({ cancel: !ok });
+  });
+  s.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  s.setPermissionCheckHandler(() => false);
+  s.on("will-download", (e) => e.preventDefault());
+}
+
+function checkSender(event: IpcMainInvokeEvent) {
+  const frame = event.senderFrame;
+  if (!window || event.sender !== window.webContents || !frame || frame !== window.webContents.mainFrame || frame.url !== rendererUrl) {
+    throw new Error("Rejected request");
+  }
+}
+
+function handle(channel: string, fn: (...args: unknown[]) => unknown) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    checkSender(event);
+    return fn(...args);
+  });
+}
+
+function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet) {
+  handle(IPC.version, () => app.getVersion());
+  handle(IPC.ollamaStatus, () => core.ollamaStatus());
+  handle(IPC.openOllamaDownload, () => shell.openExternal(OLLAMA_DOWNLOAD_URL));
+  handle(IPC.wallet, async () => {
+    const w = await wallet.signer();
+    return { address: w.address, keychainProtected: wallet.keychainProtected() };
+  });
+  handle(IPC.balance, async () => core.balance((await wallet.signer()).address));
+  handle(IPC.showBackup, () => wallet.backup());
+  handle(IPC.listModels, () => core.listModels());
+  handle(IPC.setShare, async (raw) => {
+    const req = raw as ShareRequest;
+    if (!req || typeof req.name !== "string" || typeof req.on !== "boolean") throw new Error("Bad request");
+    const license = typeof req.license === "string" ? req.license.slice(0, 64) : undefined;
+    const current = settings.get();
+    const shared = new Set(current.shared);
+    if (req.on) {
+      shared.add(req.name);
+      await settings.save({ ...current, shared: [...shared] });
+      // Publishing can take a while; progress arrives through modelsChanged.
+      void core.share(req.name, license).catch(async (err: Error) => {
+        console.error(`share ${req.name}: ${err.message}`);
+        await core.unshare(req.name);
+        const s = settings.get();
+        await settings.save({ ...s, shared: s.shared.filter((n) => n !== req.name) });
+        send(IPC.modelsChanged, (await core.listModels()).map((m) => (m.name === req.name ? { ...m, shareState: "error", shareMessage: err.message } : m)));
+      });
+    } else {
+      shared.delete(req.name);
+      await settings.save({ ...current, shared: [...shared] });
+      await core.unshare(req.name);
+    }
+    return core.listModels();
+  });
+  handle(IPC.catalog, (q) => core.catalog(typeof q === "string" ? q.slice(0, 200) : ""));
+  handle(IPC.download, (filesId) => {
+    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    core.download(filesId);
+  });
+  handle(IPC.downloads, () => core.downloads());
+  handle(IPC.activity, async () => core.activity((await wallet.signer()).address));
+  handle(IPC.getSettings, () => settings.get());
+  handle(IPC.saveSettings, async (raw) => {
+    const prev = settings.get();
+    const next = await settings.save({ ...(raw as Settings), shared: prev.shared });
+    syncLoginItem(next.startAtLogin);
+    await core.applySettings(prev, next);
+    return next;
+  });
+  handle(IPC.copy, (text) => {
+    if (typeof text !== "string" || text.length > 4096) throw new Error("Bad request");
+    clipboard.writeText(text);
+  });
+}
