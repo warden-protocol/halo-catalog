@@ -11,7 +11,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "tsx --test test/*.test.ts",
-    "cli": "tsx src/cli.ts"
+    "cli": "tsx src/cli.ts",
+    "mesh": "tsx scripts/mesh-demo.ts"
   },
   "engines": {
     "node": ">=22.19"

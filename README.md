@@ -6,13 +6,28 @@ This runs on its own test mesh and is **separate from production Halo**: nothing
 
 ## Status
 
-| Piece | State |
+Everything below is built and tested: 38 unit and integration tests, plus `npm run mesh`, which runs the full flow end to end with real processes.
+
+| Piece | Where |
 |---|---|
-| Signed manifests (EIP-712), Ollama scan, file policy, verify, install | **done** (`src/`, 10 tests) |
-| `ModelRegistry` contract on Base (event-only, no owner) | next |
-| Indexer reading registry events (run two to show anyone can) | planned |
-| Torrent transport: Transmission/qBittorrent adapters + built-in fallback | planned |
-| Seeding challenges and points | planned (week 2) |
+| Signed manifests (EIP-712), Ollama scan, file policy, verify, install | `src/manifest.ts`, `src/ollama.ts` |
+| `ModelRegistry`: event-only, no owner, admin, storage or upgrade path | `contracts/` (Foundry) |
+| Deterministic one-torrent-per-blob (same blob → same infohash for everyone) | `src/torrent.ts` |
+| Indexer that anyone can run; rebuilds the catalog from chain events | `src/indexer/` |
+| Seeding challenges (random piece over the BitTorrent wire, SHA-1 checked) and points | `src/challenge.ts`, `src/indexer/` |
+| Engines: built-in WebTorrent and your own Transmission (JSON-RPC) | `src/engine/` |
+| `publish` / `seed` / `pull` / `indexer` / `attest` / `deploy-registry` CLI | `src/cli.ts`, `src/commands/` |
+| macOS app for testers | `desktop/` |
+
+### What `npm run mesh` proves
+
+It runs on a local chain with two independent indexers and four Ollama installs:
+
+1. Operator A publishes a model on-chain, and operator B attests that it holds identical files.
+2. A and B both seed in place.
+3. Consumer C pulls the model by name. The client verifies the signature and every SHA-256, then installs the model into Ollama's layout.
+4. A goes offline, and consumer D still pulls the model from B alone.
+5. Both indexers independently challenge the seeders. B passes and earns points; offline A fails and earns none.
 
 ## How it works
 
