@@ -1,0 +1,28 @@
+{
+  "name": "halo-models",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Proof of concept: share open-weight models peer-to-peer with signed, hash-verified manifests",
+  "type": "module",
+  "bin": {
+    "halo-share": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "cli": "tsx src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "canonicalize": "2.1.0",
+    "ethers": "6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.0"
+  }
+}
