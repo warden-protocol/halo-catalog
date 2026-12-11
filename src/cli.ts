@@ -11,9 +11,14 @@ import {
   type Upstream,
 } from "./manifest.js";
 import { listLocalModels, modelsRoot } from "./ollama.js";
-import { loadSigner } from "./wallet.js";
+import { cmdIndexer } from "./commands/indexer.js";
+import { cmdPublish, PUBLISH_USAGE } from "./commands/publish.js";
+import { cmdPull, PULL_USAGE } from "./commands/pull.js";
+import { cmdSeed, SEED_USAGE } from "./commands/seed.js";
+import { attestManifest, deployRegistry } from "./registry.js";
+import { connectSigner, loadSigner } from "./wallet.js";
 
-const USAGE = `halo-share — share open-weight models peer-to-peer (proof of concept)
+const usage = () => `halo-share — share open-weight models peer-to-peer (proof of concept)
 
 Commands:
   scan                                  List local Ollama models
@@ -21,6 +26,16 @@ Commands:
            [--upstream <hf-repo>@<commit>] [--out <file>] [--keystore <path>] [--fast]
   verify <manifest.json> [--files]      Verify signature and hashes (--files re-hashes the blobs on disk)
   whoami [--keystore <path>]            Show the publisher address
+  deploy-registry --rpc <url>           Deploy a new ownerless ModelRegistry (prints its address)
+  attest <filesId> <manifestHash> --rpc <url> --registry <addr>
+                                        Vouch on-chain that you hold identical files
+  indexer --rpc <url> --registry <addr> [--from-block N] [--db file] [--port P] [--hf-witness]
+                                        Run an indexer (anyone can; they all rebuild from the chain)
+
+Sharing:
+  ${PUBLISH_USAGE.trim()}
+  ${SEED_USAGE.trim()}
+  ${PULL_USAGE.trim()}
 
 Environment:
   OLLAMA_MODELS            Ollama models root (default ~/.ollama/models)
@@ -45,6 +60,11 @@ function parseUpstream(value: string | undefined): Upstream | undefined {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
+  // Long-running services parse their own flags.
+  if (cmd === "indexer") return cmdIndexer(rest);
+  if (cmd === "publish") return cmdPublish(rest);
+  if (cmd === "seed") return cmdSeed(rest);
+  if (cmd === "pull") return cmdPull(rest);
   const { values, positionals } = parseArgs({
     args: rest,
     allowPositionals: true,
@@ -55,6 +75,8 @@ async function main(argv: string[]): Promise<number> {
       keystore: { type: "string" },
       fast: { type: "boolean", default: false },
       files: { type: "boolean", default: false },
+      rpc: { type: "string" },
+      registry: { type: "string" },
     },
   });
   const root = modelsRoot();
@@ -111,8 +133,23 @@ async function main(argv: string[]): Promise<number> {
       console.log(await (await loadSigner(values.keystore)).getAddress());
       return 0;
     }
+    case "deploy-registry": {
+      if (!values.rpc) throw new Error("usage: deploy-registry --rpc <url>");
+      const signer = await connectSigner(values.rpc, values.keystore);
+      console.log(await deployRegistry(signer));
+      return 0;
+    }
+    case "attest": {
+      const [filesId, manifestHash] = positionals;
+      if (!filesId || !manifestHash || !values.rpc || !values.registry) {
+        throw new Error("usage: attest <filesId> <manifestHash> --rpc <url> --registry <addr>");
+      }
+      const signer = await connectSigner(values.rpc, values.keystore);
+      console.log(await attestManifest(values.registry, signer, filesId, manifestHash));
+      return 0;
+    }
     default:
-      console.log(USAGE);
+      console.log(usage());
       return cmd && cmd !== "help" ? 1 : 0;
   }
 }

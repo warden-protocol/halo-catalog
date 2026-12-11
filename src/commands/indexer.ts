@@ -1,0 +1,82 @@
+import { parseArgs } from "node:util";
+import { challengePiece } from "../challenge.js";
+import { startIndexer } from "../indexer/index.js";
+
+const USAGE = `halo-share indexer --rpc <url> --registry <address> [options]
+
+Run an ownerless catalog indexer. State is rebuilt from registry events plus signed
+off-chain messages, so anyone can run one.
+
+Options:
+  --rpc <url>                 JSON-RPC endpoint (or HALO_MODELS_RPC)
+  --registry <address>        ModelRegistry address (or HALO_MODELS_REGISTRY)
+  --from-block <n>            First block to index (default 0)
+  --db <path>                 SQLite file (default halo-indexer.db; ":memory:" for ephemeral)
+  --port <n>                  HTTP port (default 8790)
+  --host <host>               Bind address (default 127.0.0.1)
+  --poll <ms>                 Chain poll interval (default 4000)
+  --hf-witness                Check declared Hugging Face upstreams
+  --challenge-interval <ms>   Piece challenge interval, 0 disables (default 300000)
+`;
+
+function int(value: string | undefined, name: string, fallback: number): number {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`--${name} must be a non-negative integer`);
+  return n;
+}
+
+export async function cmdIndexer(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      rpc: { type: "string" },
+      registry: { type: "string" },
+      "from-block": { type: "string" },
+      db: { type: "string" },
+      port: { type: "string" },
+      host: { type: "string" },
+      poll: { type: "string" },
+      "hf-witness": { type: "boolean", default: false },
+      "challenge-interval": { type: "string" },
+      help: { type: "boolean", default: false },
+    },
+  });
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  const rpcUrl = values.rpc ?? process.env.HALO_MODELS_RPC;
+  const registry = values.registry ?? process.env.HALO_MODELS_REGISTRY;
+  if (!rpcUrl || !registry) {
+    console.error(USAGE);
+    return 2;
+  }
+  const challengeIntervalMs = int(values["challenge-interval"], "challenge-interval", 300_000);
+  const ix = await startIndexer({
+    rpcUrl,
+    registry,
+    fromBlock: int(values["from-block"], "from-block", 0),
+    dbPath: values.db ?? "halo-indexer.db",
+    port: int(values.port, "port", 8790),
+    host: values.host ?? "127.0.0.1",
+    pollMs: int(values.poll, "poll", 4000),
+    hfWitness: values["hf-witness"],
+    challenge: challengeIntervalMs > 0 ? challengePiece : null,
+    challengeIntervalMs,
+  });
+  console.log(`indexer listening on ${ix.url} (registry ${registry})`);
+
+  await new Promise<void>((resolve) => {
+    const onSignal = () => {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      resolve();
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+  });
+  console.log("stopping indexer…");
+  await ix.stop();
+  return 0;
+}

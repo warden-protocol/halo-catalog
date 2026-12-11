@@ -53,7 +53,7 @@ export async function createBlobTorrent(path: string, size: number, opts: Torren
         announceList: (opts.announce ?? []).map((a) => [a]),
         ...(opts.urlList?.length ? { urlList: opts.urlList } : {}),
       },
-      (err: Error | null, buf: Buffer) => (err ? reject(err) : resolve(buf)),
+      (err: Error | null, buf: Uint8Array) => (err ? reject(err) : resolve(Buffer.from(buf))),
     ),
   );
   const parsed = await parseTorrent(torrent);

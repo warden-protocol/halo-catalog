@@ -120,6 +120,8 @@ export interface BuildOptions {
   /** Trust Ollama's content-addressed blob names instead of re-hashing every file. */
   trustBlobNames?: boolean;
   now?: number;
+  /** Torrent references by blob sha256 (hex); set as files[i].torrent. */
+  torrents?: Map<string, TorrentRef>;
 }
 
 /** Build an unsigned manifest for a locally installed Ollama model, enforcing the file policy. */
@@ -138,7 +140,14 @@ export async function buildOllamaManifest(
     await checkLayerPolicy(path, layer);
     const actual = opts.trustBlobNames ? expected : await sha256File(path);
     if (actual !== expected) throw new Error(`blob ${layer.digest} is corrupt on disk (sha256 ${actual})`);
-    files.push({ path: `blobs/${blobFileName(layer.digest)}`, size: layer.size, sha256: actual, mediaType: layer.mediaType });
+    const torrent = opts.torrents?.get(actual);
+    files.push({
+      path: `blobs/${blobFileName(layer.digest)}`,
+      size: layer.size,
+      sha256: actual,
+      mediaType: layer.mediaType,
+      ...(torrent ? { torrent: { infohash: torrent.infohash, pieceLength: torrent.pieceLength } } : {}),
+    });
   }
   if (!manifest.layers.some((l) => l.mediaType === "application/vnd.ollama.image.model")) {
     throw new Error("model has no weights layer");

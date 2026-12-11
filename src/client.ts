@@ -1,0 +1,227 @@
+import type { SignedManifest } from "./manifest.js";
+import type { SignedSeedClaim } from "./protocol.js";
+import {
+  TORRENT_CONTENT_TYPE,
+  type CatalogEntry,
+  type ChallengeResult,
+  type ModelDetail,
+  type PointsRow,
+  type SeederView,
+} from "./api.js";
+
+/**
+ * Client for one or more indexers (see api.ts). Nothing an indexer returns is trusted:
+ * callers re-verify manifests and file hashes. With several indexers:
+ *   - catalog and model detail are queried on all and merged,
+ *   - other GETs return the first success,
+ *   - POSTs go to all and succeed if at least one indexer accepted.
+ */
+
+export interface Health {
+  ok: boolean;
+  registry: string;
+  chainId: number;
+  syncedBlock: number;
+}
+
+export interface PostResult<T> {
+  url: string;
+  ok: boolean;
+  value?: T;
+  error?: string;
+}
+
+export class IndexerError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+export interface IndexerApi {
+  readonly urls: string[];
+  health(): Promise<Array<PostResult<Health>>>;
+  catalog(q?: string): Promise<CatalogEntry[]>;
+  model(filesId: string): Promise<ModelDetail | null>;
+  torrent(infohash: string): Promise<Buffer | null>;
+  postTorrent(torrent: Buffer): Promise<Array<PostResult<{ infohash: string }>>>;
+  postSeeds(claim: SignedSeedClaim): Promise<Array<PostResult<{ accepted: string[]; rejected: string[] }>>>;
+  points(): Promise<PointsRow[]>;
+  challenges(limit?: number): Promise<ChallengeResult[]>;
+}
+
+export function normalizeIndexerUrls(urls: string | string[] | undefined): string[] {
+  const list = (Array.isArray(urls) ? urls : urls ? [urls] : (process.env.HALO_MODELS_INDEXERS ?? "").split(","))
+    .flatMap((u) => u.split(","))
+    .map((u) => u.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  return [...new Set(list)];
+}
+
+export class IndexerClient implements IndexerApi {
+  readonly urls: string[];
+
+  constructor(
+    urls: string | string[] | undefined,
+    private timeoutMs = 15_000,
+  ) {
+    this.urls = normalizeIndexerUrls(urls);
+    if (this.urls.length === 0) throw new Error("no indexer: pass --indexer <url> or set HALO_MODELS_INDEXERS");
+  }
+
+  private async req(base: string, path: string, init: RequestInit = {}): Promise<Response> {
+    const res = await fetch(base + path, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new IndexerError(`${base}${path}: HTTP ${res.status}${text ? ` ${text.slice(0, 200)}` : ""}`, res.status);
+    }
+    return res;
+  }
+
+  private async json<T>(base: string, path: string, init?: RequestInit): Promise<T> {
+    return (await (await this.req(base, path, init)).json()) as T;
+  }
+
+  /** Run on every indexer in parallel. */
+  private async all<T>(fn: (base: string) => Promise<T>): Promise<Array<PostResult<T>>> {
+    return Promise.all(
+      this.urls.map(async (url) => {
+        try {
+          return { url, ok: true, value: await fn(url) };
+        } catch (err) {
+          return { url, ok: false, error: (err as Error).message };
+        }
+      }),
+    );
+  }
+
+  /** First indexer that answers; `null` from fn (e.g. 404) moves on to the next. */
+  private async first<T>(fn: (base: string) => Promise<T | null>): Promise<T | null> {
+    const errors: string[] = [];
+    for (const url of this.urls) {
+      try {
+        const v = await fn(url);
+        if (v !== null) return v;
+      } catch (err) {
+        errors.push((err as Error).message);
+      }
+    }
+    if (errors.length === this.urls.length) throw new IndexerError(`all indexers failed: ${errors.join("; ")}`);
+    return null;
+  }
+
+  private static okOrThrow<T>(results: Array<PostResult<T>>, what: string): Array<PostResult<T>> {
+    if (!results.some((r) => r.ok)) throw new IndexerError(`${what} failed on every indexer: ${results.map((r) => r.error).join("; ")}`);
+    return results;
+  }
+
+  health() {
+    return this.all((b) => this.json<Health>(b, "/health"));
+  }
+
+  async catalog(q?: string): Promise<CatalogEntry[]> {
+    const path = q ? `/catalog?q=${encodeURIComponent(q)}` : "/catalog";
+    const results = IndexerClient.okOrThrow(await this.all((b) => this.json<CatalogEntry[]>(b, path)), "catalog");
+    return mergeCatalogs(results.filter((r) => r.ok).map((r) => r.value!));
+  }
+
+  async model(filesId: string): Promise<ModelDetail | null> {
+    const results = await this.all(async (b) => {
+      try {
+        return await this.json<ModelDetail>(b, `/models/${filesId}`);
+      } catch (err) {
+        if (err instanceof IndexerError && err.status === 404) return null;
+        throw err;
+      }
+    });
+    IndexerClient.okOrThrow(results, "model lookup");
+    const found = results.filter((r) => r.ok && r.value).map((r) => r.value!);
+    return found.length ? mergeDetails(found) : null;
+  }
+
+  torrent(infohash: string): Promise<Buffer | null> {
+    return this.first(async (b) => {
+      try {
+        return Buffer.from(await (await this.req(b, `/torrents/${infohash}`)).arrayBuffer());
+      } catch (err) {
+        if (err instanceof IndexerError && err.status === 404) return null;
+        throw err;
+      }
+    });
+  }
+
+  async postTorrent(torrent: Buffer) {
+    return this.all((b) =>
+      this.json<{ infohash: string }>(b, "/torrents", {
+        method: "POST",
+        headers: { "content-type": TORRENT_CONTENT_TYPE },
+        body: new Uint8Array(torrent),
+      }),
+    );
+  }
+
+  async postSeeds(claim: SignedSeedClaim) {
+    return this.all((b) =>
+      this.json<{ accepted: string[]; rejected: string[] }>(b, "/seeds", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(claim),
+      }),
+    );
+  }
+
+  async points(): Promise<PointsRow[]> {
+    return (await this.first((b) => this.json<PointsRow[]>(b, "/points"))) ?? [];
+  }
+
+  async challenges(limit?: number): Promise<ChallengeResult[]> {
+    const path = limit ? `/challenges?limit=${limit}` : "/challenges";
+    return (await this.first((b) => this.json<ChallengeResult[]>(b, path))) ?? [];
+  }
+}
+
+const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+
+/** Merge catalogs from several indexers by filesId (first indexer wins for names). */
+export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
+  const out = new Map<string, CatalogEntry>();
+  for (const list of lists) {
+    for (const e of list) {
+      const prev = out.get(e.filesId);
+      if (!prev) {
+        out.set(e.filesId, { ...e, publishers: [...e.publishers], attesters: [...e.attesters] });
+        continue;
+      }
+      prev.publishers = union(prev.publishers, e.publishers);
+      prev.attesters = union(prev.attesters, e.attesters);
+      prev.seeders = Math.max(prev.seeders, e.seeders);
+      prev.upstreamVerified =
+        prev.upstreamVerified === true || e.upstreamVerified === true
+          ? true
+          : prev.upstreamVerified === false || e.upstreamVerified === false
+            ? false
+            : null;
+    }
+  }
+  return [...out.values()];
+}
+
+export function mergeDetails(details: ModelDetail[]): ModelDetail {
+  const [first, ...rest] = details;
+  const manifests = new Map<string, SignedManifest>();
+  const seeders = new Map<string, SeederView>();
+  let torrents: string[] = [];
+  for (const d of details) {
+    for (const m of d.manifests) if (!manifests.has(m.manifestHash)) manifests.set(m.manifestHash, m);
+    for (const s of d.seeders) {
+      const k = `${s.address}|${s.endpoint}`;
+      const prev = seeders.get(k);
+      if (!prev || prev.lastSeen < s.lastSeen) seeders.set(k, s);
+    }
+    torrents = union(torrents, d.torrents);
+  }
+  const entry = mergeCatalogs([[first!.entry], ...rest.map((d) => [d.entry])])[0]!;
+  return { entry, manifests: [...manifests.values()], seeders: [...seeders.values()], torrents };
+}

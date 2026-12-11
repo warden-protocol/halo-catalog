@@ -1,6 +1,6 @@
 // Minimal typings for the WebTorrent-family packages, which ship untyped ESM.
 declare module "create-torrent" {
-  const createTorrent: (input: unknown, opts: Record<string, unknown>, cb: (err: Error | null, torrent: Buffer) => void) => void;
+  const createTorrent: (input: unknown, opts: Record<string, unknown>, cb: (err: Error | null, torrent: Uint8Array) => void) => void;
   export default createTorrent;
 }
 declare module "parse-torrent" {
