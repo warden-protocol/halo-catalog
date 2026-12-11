@@ -37,13 +37,22 @@ Halo Models lets you share the AI models you already have in Ollama with other t
 - **Backing up your wallet.** Go to **Settings → Show backup**. Keep the words private. If you delete the app's data without a backup, your wallet and its points are gone.
 - **App data** is stored in `~/Library/Application Support/Halo Models`.
 
-## For maintainers: signing and notarisation later
+## For maintainers: signed and notarised builds
 
-This build is unsigned (`identity: null`, no hardened runtime, no notarisation). That is why the right-click → Open step is needed. To ship a build that opens with a normal double-click:
+Signing is wired up. `npm run package:mac` builds an app that opens with a normal double-click: Developer ID signature, hardened runtime, notarised by Apple, ticket stapled. Once testers get signed builds, the right-click → Open step above goes away, and so do repeated keychain prompts after updates.
 
-1. **Apple Developer Program** membership ($99 per year), and a **Developer ID Application** certificate exported as a `.p12`.
-2. In `package.json` → `build.mac`: remove `"identity": null`, set `"hardenedRuntime": true`, and add an entitlements file. Electron's V8 needs `com.apple.security.cs.allow-jit`. Add `com.apple.security.cs.allow-unsigned-executable-memory` if a native module requires it. The app also listens for incoming BitTorrent connections. That needs no entitlement outside the App Sandbox, which this app does not use.
-3. **Native modules** (`utp-native`, `bufferutil`, `utf-8-validate`, `fs-native-extensions` prebuilds under `node_modules`) are signed along with the app by electron-builder. Check this with `codesign --verify --deep --strict`.
-4. **Notarisation:** set `"notarize": true` and give electron-builder `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, or an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`). Provide the signing certificate through `CSC_LINK` / `CSC_KEY_PASSWORD`. electron-builder staples the ticket to the `.app` and the `.dmg`.
-5. Once builds are signed, safeStorage's keychain item stays tied to one stable code signature. Testers then stop seeing the keychain prompt after updates.
-6. Auto-update (electron-updater) needs signed builds on macOS. It is out of scope for this proof of concept.
+What the Mac doing the build needs:
+
+1. **A "Developer ID Application" certificate with its private key** in the login keychain. This is the only certificate type Apple accepts for apps distributed outside the App Store. "Apple Development" and "Apple Distribution" / "Mac App Distribution" certificates won't work.
+   - In Xcode: Settings → Accounts → (team) → Manage Certificates → **+** → **Developer ID Application**.
+   - Only the team's Account Holder, or an Admin who has been given access to Developer ID certificates, can create one.
+   - Another Mac can export it as a `.p12` and set `CSC_LINK` / `CSC_KEY_PASSWORD` instead.
+2. **Notarisation credentials**, either:
+   - a notarytool keychain profile: `xcrun notarytool store-credentials halo-notary --apple-id <apple id> --team-id <TEAM ID> --password <app-specific password>`, then `export APPLE_KEYCHAIN_PROFILE=halo-notary`, or
+   - an App Store Connect API key: `APPLE_API_KEY` (path to the `.p8`), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`.
+
+`scripts/preflight-sign.cjs` checks both before building. Afterwards, `scripts/verify-signed.cjs` runs `codesign --verify --deep --strict`, `stapler validate` and `spctl --assess` on each app, which are the same checks a tester's Mac makes. The entitlements are in `build/entitlements.mac.plist`: only `allow-jit` and `allow-unsigned-executable-memory`, which Electron needs. There is no App Sandbox, so incoming BitTorrent connections need no entitlement. Prebuilt native modules for other platforms are left out of the bundle.
+
+`npm run package:mac:unsigned` still produces an unsigned build for quick local tests.
+
+Auto-update (electron-updater) is out of scope for this proof of concept.

@@ -9,8 +9,9 @@
     "build": "node scripts/build.cjs",
     "start": "npm run build && electron .",
     "smoke": "npm run build && electron test/smoke.mjs",
-    "package:mac": "npm run build && electron-builder --mac dmg zip --arm64 --x64 --publish never",
-    "test:e2e": "node scripts/build-e2e.cjs && node dist-test/e2e-core.mjs"
+    "package:mac": "node scripts/preflight-sign.cjs && npm run build && electron-builder --mac dmg zip --arm64 --x64 --publish never && node scripts/verify-signed.cjs",
+    "test:e2e": "node scripts/build-e2e.cjs && node dist-test/e2e-core.mjs",
+    "package:mac:unsigned": "npm run build && electron-builder --mac dmg zip --arm64 --x64 --publish never -c.mac.identity=null -c.mac.notarize=false -c.mac.hardenedRuntime=false"
   },
   "engines": {
     "node": ">=22.19.0"
@@ -47,7 +48,8 @@
     },
     "files": [
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "!**/node_modules/**/prebuilds/{win32,linux,android,freebsd,openbsd}*/**"
     ],
     "asar": true,
     "npmRebuild": false,
@@ -72,13 +74,15 @@
       ],
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "icon": "build/icon.png",
-      "identity": null,
-      "hardenedRuntime": false,
-      "notarize": false,
+      "hardenedRuntime": true,
+      "notarize": true,
       "minimumSystemVersion": "13.0.0",
       "extendInfo": {
         "LSUIElement": false
-      }
+      },
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "dmg": {
       "title": "Halo Models ${version}",
