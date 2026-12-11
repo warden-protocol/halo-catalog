@@ -1,0 +1,98 @@
+import { readFileSync } from "node:fs";
+import { Contract, ContractFactory, Interface, toUtf8Bytes, toUtf8String, type Provider, type Signer } from "ethers";
+import type { SignedManifest } from "./manifest.js";
+
+/**
+ * Client for the ownerless ModelRegistry contract (contracts/src/ModelRegistry.sol).
+ * The registry only emits events; the catalog is rebuilt by reading them.
+ */
+
+const here = new URL(".", import.meta.url);
+export const REGISTRY_ABI = JSON.parse(readFileSync(new URL("ModelRegistry.abi.json", here), "utf8"));
+export const REGISTRY_BYTECODE = readFileSync(new URL("ModelRegistry.bytecode.txt", here), "utf8").trim();
+export const registryInterface = new Interface(REGISTRY_ABI);
+
+export async function deployRegistry(signer: Signer): Promise<string> {
+  const factory = new ContractFactory(REGISTRY_ABI, REGISTRY_BYTECODE, signer);
+  const c = await factory.deploy();
+  await c.waitForDeployment();
+  return c.getAddress();
+}
+
+export async function publishManifest(registry: string, signer: Signer, m: SignedManifest): Promise<string> {
+  const c = new Contract(registry, REGISTRY_ABI, signer);
+  const tx = await c.getFunction("publish")(m.body.filesId, m.manifestHash, toUtf8Bytes(JSON.stringify(m)));
+  const receipt = await tx.wait();
+  return receipt!.hash as string;
+}
+
+export async function attestManifest(registry: string, signer: Signer, filesId: string, manifestHash: string): Promise<string> {
+  const c = new Contract(registry, REGISTRY_ABI, signer);
+  const tx = await c.getFunction("attest")(filesId, manifestHash);
+  const receipt = await tx.wait();
+  return receipt!.hash as string;
+}
+
+export type RegistryEvent =
+  | {
+      kind: "published";
+      filesId: string;
+      manifestHash: string;
+      sender: string;
+      manifestJson: string;
+      blockNumber: number;
+      txHash: string;
+      logIndex: number;
+    }
+  | {
+      kind: "attested";
+      filesId: string;
+      manifestHash: string;
+      attester: string;
+      blockNumber: number;
+      txHash: string;
+      logIndex: number;
+    };
+
+/** Read registry events in [fromBlock, toBlock], in chunks to respect RPC getLogs limits. */
+export async function readRegistryEvents(
+  provider: Provider,
+  registry: string,
+  fromBlock: number,
+  toBlock: number,
+  chunk = 2000,
+): Promise<RegistryEvent[]> {
+  const out: RegistryEvent[] = [];
+  const topics = [[registryInterface.getEvent("Published")!.topicHash, registryInterface.getEvent("Attested")!.topicHash]];
+  for (let start = fromBlock; start <= toBlock; start += chunk) {
+    const end = Math.min(toBlock, start + chunk - 1);
+    const logs = await provider.getLogs({ address: registry, fromBlock: start, toBlock: end, topics });
+    for (const log of logs) {
+      const parsed = registryInterface.parseLog(log);
+      if (!parsed) continue;
+      const base = { blockNumber: log.blockNumber, txHash: log.transactionHash, logIndex: log.index };
+      if (parsed.name === "Published") {
+        out.push({
+          kind: "published",
+          filesId: parsed.args.filesId,
+          manifestHash: parsed.args.manifestHash,
+          sender: parsed.args.sender,
+          manifestJson: toUtf8String(parsed.args.manifest),
+          ...base,
+        });
+      } else if (parsed.name === "Attested") {
+        out.push({ kind: "attested", filesId: parsed.args.filesId, manifestHash: parsed.args.manifestHash, attester: parsed.args.attester, ...base });
+      }
+    }
+  }
+  return out.sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+}
+
+/**
+ * Current head block. ethers' getBlockNumber() is served from a polling cache and can
+ * lag badly on fast local chains, so read eth_blockNumber directly.
+ */
+export async function latestBlock(provider: Provider & { send?: (m: string, p: unknown[]) => Promise<string> }): Promise<number> {
+  if (provider.send) return Number(await provider.send("eth_blockNumber", []));
+  return provider.getBlockNumber();
+}
