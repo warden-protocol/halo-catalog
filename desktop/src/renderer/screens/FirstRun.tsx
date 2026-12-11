@@ -16,7 +16,8 @@ export function FirstRun({
   return (
     <div className="firstrun" id="first-run">
       <div className="firstrun-card">
-        <div className="hero-ring" aria-hidden="true" />
+        <img className="hero-mark" src="./assets/halo-mark.svg" alt="" />
+        <div className="spectrum-rule hero-rule" aria-hidden="true" />
         <h1>Welcome to Halo Models</h1>
         <p className="lead">
           Share the AI models you already have with other testers, and download theirs. Every download is checked against the publisher's
@@ -49,10 +50,10 @@ export function FirstRun({
             <div className="step-title">Your wallet</div>
             <div className="step-body">
               {wallet && (
-                <>
+                <p>
                   We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share and collects your points. It stays on
                   this Mac{wallet.keychainProtected ? ", locked by your keychain" : ""}. You can view a backup later in Settings.
-                </>
+                </p>
               )}
               {!wallet && !walletError && "Creating a wallet for you…"}
               {walletError && `Couldn't create your wallet: ${walletError}`}

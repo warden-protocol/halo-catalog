@@ -139,7 +139,7 @@ function CatalogCard({ item, download }: { item: CatalogItem; download?: Downloa
       {!item.installed && download?.phase !== "done" && !active && (
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-ghost"
           disabled={item.seeders === 0}
           title={item.seeders === 0 ? "Nobody is sharing this model right now." : undefined}
           onClick={() => {

@@ -64,5 +64,14 @@ esbuild.buildSync({
 });
 for (const f of ["index.html", "styles.css"]) copyFileSync(path.join(root, "src/renderer", f), path.join(dist, "renderer", f));
 
+// Assets and fonts are local: the renderer's CSP allows nothing off-disk.
+mkdirSync(path.join(dist, "renderer/assets"), { recursive: true });
+copyFileSync(path.join(root, "src/renderer/assets/halo-mark.svg"), path.join(dist, "renderer/assets/halo-mark.svg"));
+const fonts = {
+  "archivo.woff2": "@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2",
+  "azeret-mono.woff2": "@fontsource-variable/azeret-mono/files/azeret-mono-latin-wght-normal.woff2",
+};
+for (const [out, from] of Object.entries(fonts)) copyFileSync(require.resolve(from), path.join(dist, "renderer/assets", out));
+
 require("./make-icons.cjs")(root);
 console.log("built dist/");

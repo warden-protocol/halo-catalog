@@ -69,7 +69,7 @@ export function App() {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true" />
+          <img className="brand-mark" src="./assets/halo-mark.svg" alt="" />
           <div>
             <div className="brand-name">Halo Models</div>
             <div className="brand-sub">test network · {version ? `v${version}` : ""}</div>

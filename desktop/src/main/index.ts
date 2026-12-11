@@ -114,7 +114,7 @@ function showWindow() {
     minHeight: 560,
     show: false,
     title: "Halo Models",
-    backgroundColor: "#07090a",
+    backgroundColor: "#ffffff",
     titleBarStyle: "hiddenInset",
     webPreferences: {
       preload: preloadFile,
