@@ -4,10 +4,32 @@
 const { execFileSync } = require("node:child_process");
 const { existsSync, readdirSync } = require("node:fs");
 
+const { getCurrentFuseWire, FuseState } = require("@electron/fuses");
+const { FUSES, FuseV1Options } = require("./fuses.cjs");
+
+/** The fuses the app must ship with (scripts/fuses.cjs sets them in afterPack). */
+async function checkFuses(app) {
+  const wire = await getCurrentFuseWire(app);
+  const wrong = [];
+  for (const [fuse, want] of Object.entries(FUSES)) {
+    const got = wire[fuse];
+    if (got !== (want ? FuseState.ENABLE : FuseState.DISABLE)) wrong.push(`${FuseV1Options[fuse]} should be ${want ? "on" : "off"}`);
+  }
+  if (wrong.length) throw new Error(wrong.join("; "));
+}
+
 let failed = false;
+(async () => {
 for (const dir of ["out/mac-arm64", "out/mac"]) {
   const app = `${dir}/Halo Catalog.app`;
   if (!existsSync(app)) continue;
+  try {
+    await checkFuses(app);
+    console.log(`ok   ${"fuses".padEnd(15)} ${app}`);
+  } catch (e) {
+    failed = true;
+    console.error(`FAIL ${"fuses".padEnd(15)} ${app}\n${e.message}`);
+  }
   for (const [what, cmd, args] of [
     ["signature", "codesign", ["--verify", "--deep", "--strict", app]],
     ["stapled ticket", "xcrun", ["stapler", "validate", app]],
@@ -39,3 +61,7 @@ for (const name of existsSync("out") ? readdirSync("out").filter((f) => f.endsWi
   }
 }
 process.exit(failed ? 1 : 0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

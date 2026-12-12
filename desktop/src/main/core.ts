@@ -51,7 +51,7 @@ import {
   type UpstreamInfo,
 } from "../../../src/manifest.js";
 import { confirmHfFiles, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
-import { assertRegistryContract, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
+import { assertRegistryContract, estimateRegistryFee, publishArgs, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
 import { lookalikeWarning } from "../../../src/lookalike.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
 import { cardLicense, licenseFromText, MATCH_NOTE, sameLicense } from "../../../src/license.js";
@@ -149,7 +149,37 @@ export interface CoreOptions {
   hfToken?: () => string | undefined;
   /** Add a folder to the scanned model folders (after saving a model there). */
   addModelFolder?: (path: string) => Promise<void>;
+  /**
+   * Asked before every transaction this app's wallet sends (a first publish, adding a source, a
+   * vouch), with what will be signed and about what it costs. The app answers with a native
+   * dialog in the main process, so the page alone can never spend. Resolve false to stop:
+   * nothing is sent. Without one (tests driving the core directly) nothing is asked.
+   */
+  confirmSpend?: (req: SpendRequest) => Promise<boolean>;
   log?: (msg: string) => void;
+}
+
+/** What a confirmation dialog shows before the wallet signs a transaction. */
+export interface SpendRequest {
+  kind: "publish" | "source" | "vouch";
+  /** One line: what is about to happen. */
+  title: string;
+  /** What will be signed, line by line (name, licence, source, files, hashes). */
+  lines: string[];
+  /** About what it costs in wei (a floor; Base adds a small data fee). Null when unknown. */
+  feeWei: bigint | null;
+  /** The wallet that signs and pays. */
+  from: string;
+  /** The registry contract it goes to, and the chain. */
+  registry: string;
+  chainId: number | null;
+}
+
+/** The person said no in the confirmation dialog. Nothing was sent. */
+export class SpendDeclined extends Error {
+  constructor() {
+    super("You cancelled it. Nothing was sent.");
+  }
 }
 
 /** A plain GGUF model installed into Ollama by this app (from peers or Hugging Face): how to share it as files again. */
@@ -1492,6 +1522,28 @@ export class Core {
     return none;
   }
 
+  /** Ask before the wallet signs a transaction (see CoreOptions.confirmSpend). Throws SpendDeclined on "no". */
+  private async confirmSpend(req: Omit<SpendRequest, "chainId">): Promise<void> {
+    if (!this.opts.confirmSpend) return;
+    const ok = await this.opts.confirmSpend({ ...req, chainId: await this.knownChainId().catch(() => null) });
+    if (!ok) throw new SpendDeclined();
+  }
+
+  /** The lines a confirmation shows for a listing about to be published. */
+  private listingLines(signed: SignedManifest): string[] {
+    const b = signed.body;
+    const up = upstreamOf(b);
+    return [
+      `Name: ${b.name}`,
+      `Licence (your statement): ${b.license}`,
+      `Source: ${up ? upstreamLabel(up) : "none named"}`,
+      `Files: ${b.files.length} (${b.files.reduce((n, f) => n + f.size, 0).toLocaleString("en-US")} bytes)`,
+      `Files ID: ${b.filesId}`,
+      `Listing hash: ${signed.manifestHash}`,
+      "This listing is public and permanent. It can be marked revoked later, never deleted.",
+    ];
+  }
+
   private sharing = new Set<string>();
 
   /** Share a local model. Idempotent: a second call while one is running does nothing, and a listing this wallet already published is reused, never published again. */
@@ -1574,6 +1626,8 @@ export class Core {
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
+          beforeSend: async (signed) =>
+            this.confirmSpend({ kind: "publish", title: `Publish "${signed.body.name}" on Base?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
@@ -1581,7 +1635,7 @@ export class Core {
         const chain = await this.sendChainId(provider);
         if (r.txHash) this.setShareState(id, { sentTx: txView(chain, { txHash: r.txHash }) });
       } catch (err) {
-        this.setShareState(id, { state: "error", message: `Publishing failed: ${shortError(err)}` });
+        this.setShareState(id, { state: "error", message: err instanceof SpendDeclined ? `Not published. ${err.message}` : `Publishing failed: ${shortError(err)}` });
         return;
       } finally {
         provider.destroy();
@@ -1661,6 +1715,8 @@ export class Core {
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
+          beforeSend: async (signed) =>
+            this.confirmSpend({ kind: "source", title: `Publish the source of "${signed.body.name}" on Base?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
@@ -1718,6 +1774,14 @@ export class Core {
       try {
         const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
         await assertRegistryContract(s.registry, signer);
+        await this.confirmSpend({
+          kind: "vouch",
+          title: `Vouch for "${m.body.name}" on Base?`,
+          lines: [`Your address states that these exact files match this listing.`, `Name: ${m.body.name}`, `Licence (publisher's statement): ${m.body.license}`, `Publisher: ${m.body.publisher}`, `Files ID: ${m.body.filesId}`, `Listing hash: ${m.manifestHash}`, "A vouch is public and permanent."],
+          feeWei: await estimateRegistryFee(s.registry, signer, "attest", [m.body.filesId, m.manifestHash]),
+          from: me,
+          registry: s.registry,
+        });
         const c = new Contract(s.registry, REGISTRY_ABI, signer);
         const tx = await c.getFunction("attest")(m.body.filesId, m.manifestHash);
         emit("confirming", { txHash: tx.hash });

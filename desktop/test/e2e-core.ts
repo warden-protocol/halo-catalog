@@ -14,7 +14,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProvider, parseEther, Wallet } from "ethers";
 import { latestBlock, readRegistryEvents } from "../../src/registry.js";
-import { Core } from "../src/main/core.js";
+import { Core, type SpendRequest } from "../src/main/core.js";
+import { confirmText, feeText, testConfirmAnswer } from "../src/main/confirm.js";
 import { DEFAULT_SETTINGS } from "../src/main/settings.js";
 import type { Settings } from "../src/shared/api.js";
 // @ts-expect-error plain JS helper
@@ -52,9 +53,17 @@ function cli(args: string[], env: Record<string, string> = {}, background = fals
   return new Promise((resolve, reject) => child.on("exit", (code) => (code === 0 ? resolve(out) : reject(new Error(`cli ${args[0]} failed: ${out}`)))));
 }
 
+/** What the app's native confirmation would have been asked, and the answer the test gives. */
+const spends: SpendRequest[] = [];
+let spendAnswer = true;
+
 function makeCore(dataDir: string, settings: Settings, key: string) {
   const wallet = new Wallet(key);
   return new Core({
+    confirmSpend: async (req) => {
+      spends.push(req);
+      return spendAnswer;
+    },
     dataDir,
     settings: () => settings,
     signer: async () => wallet,
@@ -219,10 +228,30 @@ async function main() {
     if (refused?.shareState !== "error" || !/Choose the licence/.test(refused.shareMessage ?? "")) throw new Error(`a share without a licence should stop and ask: ${JSON.stringify(refused)}`);
     if ((await publishedCount()) !== 0) throw new Error("nothing may be published without a licence");
     if ((await a.sourceLicense(m.name)).license !== null) throw new Error("a model whose source states no licence must not get a pre-filled one");
+    // Every transaction is asked for first, with what will be signed. Saying no sends nothing.
+    console.log("Core A: a publish the person declines sends nothing");
+    spendAnswer = false;
+    await a.share(m.name, "Apache-2.0");
+    const declined = (await a.listModels()).find((x) => x.id === m.name);
+    if (declined?.shareState !== "error" || !/Not published\. You cancelled it/.test(declined.shareMessage ?? "")) throw new Error(`a declined publish should say so: ${JSON.stringify(declined)}`);
+    if ((await publishedCount()) !== 0 || spends.length !== 1) throw new Error("a declined publish must send nothing, after asking exactly once");
+    const asked = spends[0]!;
+    const shown = confirmText(asked);
+    if (asked.kind !== "publish" || asked.from !== new Wallet(ANVIL_KEYS[1]!).address || asked.registry !== registry || typeof asked.feeWei !== "bigint" || asked.feeWei <= 0n) throw new Error(`bad confirmation request: ${JSON.stringify(asked, (_k, v) => (typeof v === "bigint" ? String(v) : v))}`);
+    for (const need of ["Name: tiny:latest", "Licence (your statement): Apache-2.0", "Files ID: 0x", "Listing hash: 0x", "public and permanent", `Signed and paid by this app's wallet: ${asked.from}`, `Sent to the registry ${registry}`, "Cost: about "]) {
+      if (!shown.detail.includes(need)) throw new Error(`the confirmation should show "${need}":\n${shown.detail}`);
+    }
+    if (shown.button !== "Sign and publish" || !/^Publish "tiny:latest" on Base\?$/.test(shown.message)) throw new Error(`bad confirmation wording: ${JSON.stringify(shown)}`);
+    // The scripted answer for tests is ignored by a packaged app.
+    if (testConfirmAnswer(true, "accept") !== null || testConfirmAnswer(false, "accept") !== true || testConfirmAnswer(false, "cancel") !== false || testConfirmAnswer(false, undefined) !== null || testConfirmAnswer(false, "yes") !== null) throw new Error("test confirmation override is wrong");
+    if (!/^about 0\.0000021 ETH at current fees/.test(feeText(2_100_000_000_000n)) || !/couldn't be estimated/.test(feeText(null))) throw new Error(`bad fee text: ${feeText(2_100_000_000_000n)}`);
+    spendAnswer = true;
+    spends.length = 0;
     console.log("Core A: share (publish + seed), twice at once");
     // Idempotent: pressing Share twice publishes once.
     await Promise.all([a.share(m.name, "Apache-2.0"), a.share(m.name, "Apache-2.0")]);
     if ((await publishedCount()) !== 1) throw new Error(`Share pressed twice should publish once, saw ${await publishedCount()} publish events`);
+    if (spends.length !== 1) throw new Error(`one publish, one confirmation; saw ${spends.length}`);
     const shared = await waitFor(async () => (await a.listModels()).find((x) => x.shareState === "sharing" || x.shareState === "error"), "sharing");
     if (shared.shareState !== "sharing") throw new Error(`share failed: ${shared.shareMessage}`);
     // Counted once the indexer proved the endpoint is A's and A passed a piece challenge.
@@ -246,6 +275,7 @@ async function main() {
     await a.share(m.name, "Apache-2.0");
     await waitFor(async () => (await a.listModels()).find((x) => x.id === m.name && x.shareState === "sharing"), "sharing again");
     if ((await publishedCount()) !== 1) throw new Error(`sharing again should not publish again, saw ${await publishedCount()} publish events`);
+    if (spends.length !== 1) throw new Error("reusing a listing sends nothing, so nothing is asked");
     console.log("Core A: shared again without publishing again");
     console.log("Core A: share a plain GGUF from a model folder (publish kind files + seed in place)");
     await a.share(fm.id, "Apache-2.0");

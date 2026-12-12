@@ -176,6 +176,11 @@ export interface PublishOptions extends PrepareOptions {
   uploadTimeoutMs?: number;
   /** Send a new transaction even when this wallet already published the same listing. Default false. */
   republish?: boolean;
+  /**
+   * Called with the signed listing just before the transaction is sent (never when an existing
+   * listing is reused). Throw to stop: nothing is sent. The app asks the person here.
+   */
+  beforeSend?: (signed: SignedManifest) => Promise<void>;
 }
 
 export interface PublishResult extends PreparedModel {
@@ -275,6 +280,7 @@ export async function publishModel(opts: PublishOptions): Promise<PublishResult>
   // Publishing is idempotent: the same listing by the same wallet is reused, never sent again.
   const existing = opts.republish ? null : await findEquivalentListing(prepared.signed.body, opts);
   const signed = existing?.signed ?? prepared.signed;
+  if (!existing) await opts.beforeSend?.(prepared.signed);
   const txHash = existing ? (existing.txHash ?? "") : await publishManifest(opts.registry, opts.signer, prepared.signed);
   const notUploaded = opts.indexer
     ? await uploadTorrents(opts.indexer, prepared.torrents.values(), { timeoutMs: opts.uploadTimeoutMs })

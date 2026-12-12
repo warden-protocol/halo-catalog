@@ -98,6 +98,7 @@ process.env.OLLAMA_MODELS = modelsRoot;
 process.env.OLLAMA_HOST = "127.0.0.1:1"; // nothing listens: "Ollama not running" is fine
 process.env.HALO_MODELS_INDEXERS = indexerUrl;
 process.env.HALO_MODELS_PLAIN_PASSPHRASE = "1"; // keep the test out of the login keychain
+process.env.HALO_MODELS_TEST_CONFIRM = "accept"; // native confirmations (backup, spending) can't be clicked here; honoured only when not packaged
 process.env.HALO_MODELS_HIDDEN = "1";
 
 const timeout = setTimeout(() => finish(new Error("smoke test timed out")), 90_000);
@@ -495,6 +496,10 @@ async function run(win) {
   }
 
   // Backup is available on demand only.
+  // Revealing the backup needs a confirmation in the main process: the page alone can't get it.
+  process.env.HALO_MODELS_TEST_CONFIRM = "cancel";
+  assert.match(await js("window.haloModels.showBackup().then(() => 'revealed', (e) => e.message)"), /Cancelled/, "no confirmation, no backup");
+  process.env.HALO_MODELS_TEST_CONFIRM = "accept";
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);
   assert.equal(backup.mnemonic.split(" ").length, 12);

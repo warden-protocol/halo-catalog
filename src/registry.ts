@@ -218,3 +218,26 @@ export async function syncTarget(provider: RawProvider, finality: Finality, bloc
   const head = await latestBlock(provider as never);
   return { block: Math.max(0, head - marginBlocks(await blockSeconds())), via: "time-margin" };
 }
+
+/**
+ * About what a registry call will cost, in wei: the gas it needs times the current fee per gas.
+ * On Base a small data fee for posting the transaction to Ethereum comes on top, so this is a
+ * floor to show next to "about", never a quote. Null when it can't be estimated.
+ */
+export async function estimateRegistryFee(registry: string, signer: Signer, method: "publish" | "attest", args: unknown[]): Promise<bigint | null> {
+  try {
+    const provider = signer.provider;
+    if (!provider) return null;
+    const c = new Contract(registry, REGISTRY_ABI, signer);
+    const [gas, fee] = await Promise.all([c.getFunction(method).estimateGas(...args), provider.getFeeData()]);
+    const price = fee.maxFeePerGas ?? fee.gasPrice;
+    return price === null ? null : gas * price;
+  } catch {
+    return null;
+  }
+}
+
+/** The arguments of publish() for a signed manifest or revocation. */
+export function publishArgs(m: SignedManifest | SignedRevocation): unknown[] {
+  return [m.body.filesId, m.manifestHash, toUtf8Bytes(JSON.stringify(m))];
+}

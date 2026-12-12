@@ -1,9 +1,10 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type VouchStatus } from "../shared/api.js";
-import { Core, explorerLink, hubLink } from "./core.js";
+import { Core, explorerLink, hubLink, type SpendRequest } from "./core.js";
+import { confirmText, TEST_CONFIRM_ENV, testConfirmAnswer } from "./confirm.js";
 import { TokenStore } from "./secrets.js";
 import { SettingsStore, syncsToICloud } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
@@ -79,6 +80,10 @@ async function main() {
     },
     onDownload: (status: DownloadStatus) => send(IPC.downloadEvent, status),
     onVouch: (status: VouchStatus) => send(IPC.vouchEvent, status),
+    confirmSpend: (req: SpendRequest) => {
+      const t = confirmText(req);
+      return confirmNative(t.message, t.detail, t.button, t.touchId);
+    },
   });
 
   void core.applySpeedLimits();
@@ -181,6 +186,32 @@ function showWindow() {
     window = null;
   });
   void window.loadFile(rendererFile);
+}
+
+/**
+ * A confirmation only a person at this Mac can give: a native dialog owned by the main process
+ * (the page can't draw over it, script it or answer it), Cancel by default, followed by Touch ID
+ * when this Mac has it. Used before the wallet's backup is revealed and before every transaction
+ * the wallet signs, so a compromised page alone can neither spend nor read the key.
+ *
+ * Tests can't click a native dialog: when the app is NOT packaged, HALO_MODELS_TEST_CONFIRM
+ * ("accept" or "cancel") answers instead. A packaged app ignores it.
+ */
+async function confirmNative(message: string, detail: string, button: string, touchIdReason: string): Promise<boolean> {
+  const scripted = testConfirmAnswer(app.isPackaged, process.env[TEST_CONFIRM_ENV]);
+  if (scripted !== null) return scripted;
+  const opts = { type: "warning" as const, buttons: ["Cancel", button], defaultId: 0, cancelId: 0, noLink: true, message, detail };
+  if (window && !window.isDestroyed() && !window.isVisible()) window.show();
+  const r = window && !window.isDestroyed() ? await dialog.showMessageBox(window, opts) : await dialog.showMessageBox(opts);
+  if (r.response !== 1) return false;
+  if (process.platform === "darwin" && systemPreferences.canPromptTouchID()) {
+    try {
+      await systemPreferences.promptTouchID(touchIdReason);
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function chooseFolder(title: string): Promise<string | null> {
@@ -292,7 +323,17 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     return { address: w.address, keychainProtected: wallet.keychainProtected() };
   });
   handle(IPC.balance, async () => core.balance((await wallet.signer()).address));
-  handle(IPC.showBackup, () => wallet.backup());
+  handle(IPC.showBackup, async () => {
+    // The page can ask, but only a person at this Mac can say yes: the secret never leaves the main process otherwise.
+    const ok = await confirmNative(
+      "Show this wallet's backup?",
+      "The backup is the wallet's recovery phrase and private key. Anyone who sees them can sign and spend as you. Only continue if you asked for this yourself and nobody is looking over your shoulder.",
+      "Show the backup",
+      "show the wallet backup",
+    );
+    if (!ok) throw new Error("Cancelled.");
+    return wallet.backup();
+  });
   handle(IPC.listModels, () => core.listModels());
   handle(IPC.setShare, async (raw) => {
     const req = raw as ShareRequest;
