@@ -201,7 +201,8 @@ export function matchLabel(check: Pick<UpstreamCheck, "ref" | "source">): string
   return `Matches ${check.ref ?? check.source}`;
 }
 
-export { sameLicense } from "./license.js";
+import { GATED_NOTE, licenseStatement, sameLicense } from "./license.js";
+export { sameLicense };
 
 export interface UpstreamOptions {
   fetchImpl?: FetchImpl;
@@ -332,6 +333,33 @@ export function assess(detail: ModelDetail, filesId: string, trusted: TrustMap, 
     lookalike: manifest ? lookalikeWarning(manifest.body.name, up ? `${up.source}:${up.repo}` : null) : null,
     manifest,
   };
+}
+
+/**
+ * The verdict in words, one statement per line, the same everywhere (CLI output, app tooltips):
+ *   "Verified · <label>"            a publisher or voucher the user trusts
+ *   "Matches <source>"              every file identical to the source the listing names,
+ *                                   with "Official org" as a separate statement
+ *   "Unverified"                    anything else, with why
+ * followed by the licence as the publisher's statement, what the source says, and gating.
+ */
+export function describeAssessment(a: Assessment, trusted: TrustMap = new Map()): string[] {
+  const lines: string[] = [];
+  const up = a.upstream;
+  const checked = up?.checkedAt ? ` Checked ${new Date(up.checkedAt * 1000).toISOString().slice(0, 10)}.` : "";
+  if (a.revoked) lines.push("Revoked by its publisher.");
+  else if (a.reason === "trusted") lines.push(`Verified \u00b7 ${a.trustedBy.map((x) => trustLabel(trusted, x)).join(", ")}: published or vouched for by an address you trust.`);
+  else if (a.reason === "upstream" && up) lines.push(`${matchLabel(up)}${up.officialOrg ? "  [Official org]" : ""}`);
+  else lines.push("UNVERIFIED");
+  if (up?.match === true) lines.push(`${MATCH_NOTE}${checked}`);
+  else if (up && !a.revoked) lines.push(up.detail);
+  if (up?.gated) lines.push(`${GATED_NOTE} (${up.ref ?? up.source}).`);
+  if (a.manifest) {
+    const lic = a.manifest.body.license;
+    lines.push(`${licenseStatement(lic)}${up?.sourceLicense ? `; source says: ${up.sourceLicense}` : ""}`);
+    if (up?.sourceLicense && !sameLicense(lic, up.sourceLicense)) lines.push("warning: the publisher's licence statement differs from the source's model card.");
+  }
+  return lines;
 }
 
 /** For picking among catalog entries with the same name: trusted first, then the indexer's upstream hint, then seeders. Never attester count. */

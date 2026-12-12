@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { CatalogEntry, ModelDetail } from "../api.js";
 import { IndexerClient, offlineIndexer, type IndexerApi } from "../client.js";
-import { assess, attestersByHash, canonicalManifest, checkUpstreamMatch, parseTrustedList, rankEntries, trustMap, unverifiedExplanation, verifiedSet, type Assessment, type TrustMap } from "../trust.js";
+import { assess, attestersByHash, canonicalManifest, checkUpstreamMatch, describeAssessment, parseTrustedList, rankEntries, trustMap, unverifiedExplanation, verifiedSet, type Assessment, type TrustMap } from "../trust.js";
 import { createEngine, listFlag, WebTorrentEngine, type TorrentEngine } from "../engine/index.js";
 import { sha256File } from "../hash.js";
 import { downloadVerified } from "../download.js";
@@ -213,11 +213,10 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
   log(
     `${b.name}  filesId ${b.filesId}  (${b.kind === "files" ? "plain GGUF" : b.kind === "repo" ? `${b.format} repository, ${b.files.length} files` : "Ollama model"})\n` +
       `  publisher ${b.publisher}${trusted.has(b.publisher) ? ` (trusted${trusted.get(b.publisher) ? `: ${trusted.get(b.publisher)}` : ""})` : ""}  seeders ${detail.seeders.length}` +
-      `  upstream ${up ? `${up.source === "modelscope" ? "modelscope:" : ""}${up.repo}@${up.revision.slice(0, 12)}` : "none"}` +
-      `\n  ${assessment.verified ? (assessment.reason === "trusted" ? "verified: published or vouched for by an address you trust" : `verified: ${assessment.upstream?.detail ?? "matches the upstream"}`) : "UNVERIFIED"}` +
+      `  source ${up ? `${up.source === "modelscope" ? "modelscope:" : up.source === "ollama" ? "ollama:" : ""}${up.repo}@${up.revision.slice(0, 12)}` : "none"}` +
+      describeAssessment(assessment, trusted).map((l) => `\n  ${l}`).join("") +
       (alternatives ? `\n  ${alternatives} other build(s) share this name; picked the most trusted` : ""),
   );
-  if (!licenseIsRedistributable(b.license)) log(`warning: licence "${b.license}" is not on the redistributable list; check it before using or resharing`);
 
   const staging = stagingDir(target);
   await mkdir(staging, { recursive: true });

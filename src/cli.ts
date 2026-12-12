@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import { LICENSE_STATEMENT_NOTE, licenseStatement } from "./license.js";
+import { MATCH_NOTE } from "./trust.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
   buildOllamaManifest,
-  licenseIsRedistributable,
   signManifest,
   verifyFilesOnDisk,
   verifyManifest,
@@ -52,8 +53,8 @@ Commands:
                                         Withdraw manifests you published (signed; nothing is deleted:
                                         apps show them as revoked by their publisher)
   find <file|sha256> [--indexer <url>] [--trusted <0xaddr[:label],...>]
-                                        Which shared models contain this file, and whether it matches
-                                        an official release (checked from here against the upstream)
+                                        Which shared models contain this file, and whether it is identical
+                                        to the source a listing names (checked from here against that source)
   indexer --rpc <url> --registry <addr> [--from-block N] [--db file] [--port P] [--hf-witness]
                                         Run an indexer (anyone can; they all rebuild from the chain)
 
@@ -154,9 +155,7 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (!name || !values.license) throw new Error("usage: manifest <model> --license <id>  |  manifest --gguf <file> --license <id>");
-      if (!licenseIsRedistributable(values.license)) {
-        console.warn(`warning: licence "${values.license}" is not on the redistributable list; interfaces may hide it`);
-      }
+      console.error(`${licenseStatement(values.license)}. ${LICENSE_STATEMENT_NOTE}`);
       const signer = await loadSigner(values.keystore);
       const body = await buildOllamaManifest(root, name, await signer.getAddress(), {
         license: values.license,
@@ -263,7 +262,8 @@ async function main(argv: string[]): Promise<number> {
         console.log(`  ${m.name}  (${m.path})  publisher ${m.publisher}${m.trustedLabel !== null ? ` [trusted${m.trustedLabel ? `: ${m.trustedLabel}` : ""}]` : ""}${m.revoked ? "  REVOKED" : ""}`);
         if (m.upstream) console.log(`    ${m.upstream.detail}`);
       }
-      console.log(r.verdict);
+      console.log(r.verdict + (r.matched?.officialOrg ? "  [Official org]" : ""));
+      if (r.matched) console.log(MATCH_NOTE);
       return 0;
     }
     default:

@@ -1,7 +1,10 @@
+import { LICENSE_STATEMENT_NOTE, licenseStatement } from "../license.js";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { JsonRpcProvider, NonceManager, type Signer } from "ethers";
+import { getAddress, JsonRpcProvider, NonceManager, toUtf8String, type Signer } from "ethers";
+import { canonicalHash } from "../hash.js";
+import { verifiedSet } from "../trust.js";
 import { IndexerClient, type IndexerApi } from "../client.js";
 import { listFlag } from "../engine/index.js";
 import { HashCache, hashModelFiles, linkForSeeding, scanGgufFolder } from "../folders.js";
@@ -10,18 +13,20 @@ import {
   buildFilesManifest,
   buildOllamaManifest,
   buildRepoManifest,
+  isRevocation,
+  verifyManifest,
+  verifyRevocation,
   type GgufFileInput,
   type GgufUpstream,
   type RepoFileInput,
   type RepoUpstream,
-  licenseIsRedistributable,
   signManifest,
   type SignedManifest,
   type TorrentRef,
   type Upstream,
 } from "../manifest.js";
 import { blobFileName, digestHex, modelsRoot, parseModelName, readOllamaManifest } from "../ollama.js";
-import { publishManifest } from "../registry.js";
+import { latestBlock, measureBlockSeconds, publishManifest, registryInterface } from "../registry.js";
 import { createBlobTorrent, type BlobTorrent } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
 
@@ -169,11 +174,96 @@ export interface PublishOptions extends PrepareOptions {
   registry: string;
   indexer?: IndexerApi;
   uploadTimeoutMs?: number;
+  /** Send a new transaction even when this wallet already published the same listing. Default false. */
+  republish?: boolean;
 }
 
 export interface PublishResult extends PreparedModel {
+  /** The transaction that published it: this run's, or the earlier one when the listing already existed. */
   txHash: string;
   notUploaded: string[];
+  /** The same listing by this wallet was already on-chain, so nothing was sent. */
+  reused?: boolean;
+}
+
+/** A manifest body with everything that says "the same listing", i.e. without the time it was signed. */
+function listingKey(body: SignedManifest["body"]): string {
+  const { createdAt: _createdAt, ...rest } = body;
+  return canonicalHash(rest);
+}
+
+/** How far back the chain itself is asked for this wallet's own recent listings (in seconds, turned into blocks from measured block times). */
+export const DUPLICATE_LOOKBACK_SECONDS = 3600;
+const DUPLICATE_CHUNK = 2000;
+const DUPLICATE_MAX_CHUNKS = 12;
+
+/**
+ * Has this wallet already published this exact listing (same files, name, licence, source and
+ * torrents; only the signing time may differ)? Looks at the indexers, and at the chain's recent
+ * logs for that filesId, which covers a listing the indexers haven't read yet. Revoked listings
+ * don't count. Best effort: when neither can be asked, the answer is "no" and the listing is
+ * published as before.
+ */
+export async function findEquivalentListing(
+  body: SignedManifest["body"],
+  opts: { registry: string; signer: Signer; indexer?: IndexerApi; lookbackSeconds?: number },
+): Promise<{ signed: SignedManifest; txHash: string | null } | null> {
+  const key = listingKey(body);
+  const publisher = getAddress(body.publisher);
+  const mine = (m: SignedManifest): boolean => {
+    try {
+      return getAddress(m.body.publisher) === publisher && verifyManifest(m) === publisher && listingKey(m.body) === key;
+    } catch {
+      return false;
+    }
+  };
+  if (opts.indexer) {
+    const detail = await opts.indexer.model(body.filesId).catch(() => null);
+    if (detail) {
+      const set = verifiedSet(detail, body.filesId);
+      const hit = set.manifests.find((m) => mine(m) && !set.revoked.has(m.manifestHash.toLowerCase()));
+      if (hit) {
+        const tx = detail.entry.manifests?.find((x) => x.manifestHash.toLowerCase() === hit.manifestHash.toLowerCase())?.txHash ?? null;
+        return { signed: hit, txHash: tx };
+      }
+    }
+  }
+  const provider = opts.signer.provider;
+  if (!provider) return null;
+  try {
+    const head = await latestBlock(provider);
+    const blockSeconds = await measureBlockSeconds(provider, head, 1000).catch(() => null);
+    const want = blockSeconds && blockSeconds > 0 ? Math.ceil((opts.lookbackSeconds ?? DUPLICATE_LOOKBACK_SECONDS) / blockSeconds) : DUPLICATE_CHUNK;
+    const span = Math.min(want, DUPLICATE_CHUNK * DUPLICATE_MAX_CHUNKS);
+    const topics = [registryInterface.getEvent("Published")!.topicHash, body.filesId];
+    const revokedHashes = new Set<string>();
+    let found: { signed: SignedManifest; txHash: string } | null = null;
+    for (let to = head; to > head - span && to >= 0; to -= DUPLICATE_CHUNK) {
+      const from = Math.max(0, to - DUPLICATE_CHUNK + 1, head - span + 1);
+      const logs = await provider.getLogs({ address: opts.registry, topics, fromBlock: from, toBlock: to });
+      for (const log of [...logs].reverse()) {
+        const parsed = registryInterface.parseLog(log);
+        if (!parsed) continue;
+        let m: unknown;
+        try {
+          m = JSON.parse(toUtf8String(parsed.args.manifest));
+        } catch {
+          continue;
+        }
+        if (isRevocation(m)) {
+          try {
+            if (verifyRevocation(m) === publisher) for (const h of m.body.revokes) revokedHashes.add(h.toLowerCase());
+          } catch {
+            // Not a valid revocation: ignore it.
+          }
+        } else if (!found && mine(m as SignedManifest)) found = { signed: m as SignedManifest, txHash: log.transactionHash };
+      }
+    }
+    if (found && !revokedHashes.has(found.signed.manifestHash.toLowerCase())) return found;
+  } catch {
+    // The RPC wouldn't serve these logs; publish as before.
+  }
+  return null;
 }
 
 export async function publishModel(opts: PublishOptions): Promise<PublishResult> {
@@ -182,11 +272,14 @@ export async function publishModel(opts: PublishOptions): Promise<PublishResult>
     : opts.gguf
       ? await prepareFilesModel(opts.gguf.files, opts.signer, { ...opts, linkDir: opts.gguf.linkDir })
       : await prepareModel(opts.root, opts.name, opts.signer, opts);
-  const txHash = await publishManifest(opts.registry, opts.signer, prepared.signed);
+  // Publishing is idempotent: the same listing by the same wallet is reused, never sent again.
+  const existing = opts.republish ? null : await findEquivalentListing(prepared.signed.body, opts);
+  const signed = existing?.signed ?? prepared.signed;
+  const txHash = existing ? (existing.txHash ?? "") : await publishManifest(opts.registry, opts.signer, prepared.signed);
   const notUploaded = opts.indexer
     ? await uploadTorrents(opts.indexer, prepared.torrents.values(), { timeoutMs: opts.uploadTimeoutMs })
     : [...prepared.torrents.values()].map((t) => t.infohash);
-  return { ...prepared, txHash, notUploaded };
+  return { ...prepared, signed, txHash, notUploaded, ...(existing ? { reused: true } : {}) };
 }
 
 /** "org/repo@<commit>" (Hugging Face), or "hf:…" / "modelscope:org/repo@<commit>". */
@@ -260,9 +353,7 @@ export async function cmdPublish(args: string[]): Promise<number> {
     console.error(`usage: ${PUBLISH_USAGE}`);
     return 2;
   }
-  if (!licenseIsRedistributable(values.license)) {
-    console.warn(`warning: licence "${values.license}" is not on the redistributable list; interfaces may hide it`);
-  }
+  console.log(`${licenseStatement(values.license)}. ${LICENSE_STATEMENT_NOTE}`);
   const indexerUrls = listFlag(values.indexer);
   const indexer = indexerUrls.length || process.env.HALO_MODELS_INDEXERS ? new IndexerClient(indexerUrls.length ? indexerUrls : undefined) : undefined;
   if (!indexer) console.warn("warning: no --indexer given; torrents will not be uploaded");
@@ -288,7 +379,7 @@ export async function cmdPublish(args: string[]): Promise<number> {
     console.log(`name         ${r.signed.body.name}`);
     console.log(`filesId      ${r.signed.body.filesId}`);
     console.log(`manifestHash ${r.signed.manifestHash}`);
-    console.log(`tx           ${r.txHash}`);
+    console.log(r.reused ? `already published by this wallet${r.txHash ? ` in tx ${r.txHash}` : ""}; nothing was sent` : `tx           ${r.txHash}`);
     for (const f of r.signed.body.files) console.log(`  ${f.torrent?.infohash ?? "-".repeat(40)}  ${f.path}  ${f.size}`);
     if (indexer) {
       if (r.notUploaded.length) {
