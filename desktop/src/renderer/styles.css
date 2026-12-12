@@ -924,8 +924,9 @@ details summary {
 /* First run */
 .firstrun {
   height: 100%;
-  display: grid;
-  place-items: center;
+  /* Scrolls when the window is shorter than the welcome text, so "Get started" is always reachable. */
+  overflow-y: auto;
+  display: flex;
   padding: 40px;
   background: var(--paper);
   -webkit-app-region: drag;
@@ -936,6 +937,8 @@ details summary {
 .firstrun-card {
   width: 100%;
   max-width: 580px;
+  /* Centred when it fits; starts at the top (never clipped) when it doesn't. */
+  margin: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;

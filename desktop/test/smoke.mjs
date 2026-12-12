@@ -312,6 +312,12 @@ async function run(win) {
   assert.match(wallet.address, /^0x[0-9a-fA-F]{40}$/);
   assert.equal(wallet.keychainProtected, false);
   await waitFor(() => js("!document.querySelector('#get-started').disabled"), "Get started enabled");
+  // On a short window (a small laptop screen) the welcome screen scrolls, so the button stays reachable.
+  win.setSize(820, 560);
+  await waitFor(() => js("window.innerHeight < 620"), "window shrunk");
+  assert.equal(await js("(() => { const f = document.querySelector('#first-run'); f.scrollTop = f.scrollHeight; const r = document.querySelector('#get-started').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })()"), true, "Get started is reachable by scrolling");
+  assert.equal(await js("(() => { const f = document.querySelector('#first-run'); f.scrollTop = 0; return document.querySelector('#first-run h1').getBoundingClientRect().top >= 0 || document.querySelector('.hero-mark').getBoundingClientRect().top >= 0; })()"), true, "the top of the welcome screen isn't clipped");
+  win.setSize(1080, 740);
   await js("document.querySelector('#get-started').click()");
 
   // My models: the fixture model is listed, with a filesId, via IPC and in the DOM.
