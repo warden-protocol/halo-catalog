@@ -390,3 +390,24 @@ test("hf: a gated repo listed without a token (fingerprints masked) asks for a t
   });
   await assert.rejects(lookupHuggingFace(repo, { fetchImpl: hf.fetchImpl, hfToken: "" }), /token/);
 });
+
+test("Hugging Face search estimates a size from the parameter counts", async () => {
+  const { estimateSize, Q4_BITS_PER_PARAM } = await import("../src/sources/hfsearch.js");
+  const [gguf, st, none] = parseHfSearch([
+    { id: "org/Model-GGUF", tags: ["gguf"], gguf: { total: 8_000_000_000 } },
+    { id: "org/Model", tags: ["safetensors"], safetensors: { total: 3_000_000_000, parameters: { BF16: 2_000_000_000, F32: 1_000_000_000 } } },
+    { id: "org/Other", tags: [] },
+  ]);
+  assert.equal(gguf!.params, 8_000_000_000);
+  assert.equal(gguf!.sizeBasis, "q4");
+  assert.equal(gguf!.sizeBytes, Math.round((8_000_000_000 * Q4_BITS_PER_PARAM) / 8));
+  assert.equal(st!.sizeBasis, "weights");
+  assert.equal(st!.sizeBytes, 2_000_000_000 * 2 + 1_000_000_000 * 4);
+  assert.deepEqual([none!.params, none!.sizeBytes, none!.sizeBasis], [null, null, null]);
+  assert.deepEqual(estimateSize({ gguf: { total: -1 } }, ["gguf"]), { params: null, sizeBytes: null, sizeBasis: null });
+  // A projector-sized GGUF count is ignored; the safetensors filter prefers the safetensors size.
+  assert.equal(estimateSize({ gguf: { total: 26_000_000 } }, ["gguf"]).sizeBytes, null);
+  const both = { gguf: { total: 8_000_000_000 }, safetensors: { total: 8_000_000_000, parameters: { BF16: 8_000_000_000 } } };
+  assert.equal(estimateSize(both, ["gguf", "safetensors"], "safetensors").sizeBasis, "weights");
+  assert.equal(estimateSize(both, ["gguf", "safetensors"]).sizeBasis, "q4");
+});

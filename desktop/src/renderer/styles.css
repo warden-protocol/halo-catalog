@@ -470,6 +470,26 @@ p {
   border-radius: var(--radius-tag);
   padding: 2px 8px;
 }
+.size-chip {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: var(--radius-tag);
+  border: 1px solid currentColor;
+  background: var(--paper);
+}
+.size-chip .size-basis {
+  font-weight: 400;
+  font-size: 11.5px;
+  opacity: 0.8;
+}
+.size-fits { color: var(--ok); }
+.size-tight { color: var(--warn); }
+.size-too-big { color: var(--err); }
+.size-unknown { color: var(--slate); }
 .pill-teal {
   color: var(--action);
   border-color: var(--action-tint);

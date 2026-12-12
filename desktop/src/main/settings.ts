@@ -121,7 +121,7 @@ export function validateSettings(input: unknown): Settings {
 /**
  * Older test builds saved a temporary Cloudflare quick-tunnel address as the indexer. Those
  * addresses stop working when the tunnel restarts, so drop them on load, and fall back to the
- * built-in indexers when nothing usable is left.
+ * built-in indexers when nothing usable is left. Also move off the rate-limited public Base RPC.
  */
 export function migrateIndexers(s: Settings): Settings {
   const kept = s.indexers.filter((u) => {
@@ -131,7 +131,9 @@ export function migrateIndexers(s: Settings): Settings {
       return false;
     }
   });
-  return { ...s, indexers: kept.length ? kept : [...DEFAULT_SETTINGS.indexers] };
+  // Older builds also defaulted to mainnet.base.org, which rate-limits the log queries the app needs.
+  const rpcUrl = /^https:\/\/mainnet\.base\.org\/?$/.test(s.rpcUrl) ? DEFAULT_SETTINGS.rpcUrl : s.rpcUrl;
+  return { ...s, indexers: kept.length ? kept : [...DEFAULT_SETTINGS.indexers], rpcUrl };
 }
 
 export class SettingsStore {

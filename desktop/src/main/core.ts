@@ -81,6 +81,7 @@ import type {
   GetSource,
   HfDownloadRequest,
   HfSearchRequest,
+  HfSearchItem,
   HfSearchView,
   HfListingView,
   LocalModel,
@@ -1286,7 +1287,13 @@ export class Core {
     const spec = ref ? `${ref.repo}${ref.revision !== "main" ? `@${ref.revision}` : ""}${ref.file ? `#${ref.file}` : ""}` : null;
     // A pasted link opens straight away; a bare "org/name" may still be half-typed, so it's offered next to the results.
     if (spec && /^(https?:\/\/|hf:|(www\.)?(huggingface\.co|hf\.co)\/)/i.test(query)) return { ref: spec, suggest: null, popular: false, results: [] };
-    const results = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: 24 }, { token: this.opts.hfToken?.() });
+    const found = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: 24 }, { token: this.opts.hfToken?.() });
+    // Same rule as the variant advice: a model "fits" under 75% of memory, "tight" in the top fifth of that.
+    const budget = totalmem() * 0.75;
+    const results = found.map(({ pipeline: _pipeline, ...r }) => ({
+      ...r,
+      fit: (r.sizeBytes === null ? "unknown" : r.sizeBytes > budget ? "too-big" : r.sizeBytes > budget * 0.8 ? "tight" : "fits") as HfSearchItem["fit"],
+    }));
     return { ref: null, suggest: spec, popular: !query, results };
   }
 

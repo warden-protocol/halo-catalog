@@ -209,6 +209,19 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
   );
 }
 
+function paramsLabel(n: number): string {
+  if (n >= 1e12) return `${(n / 1e12).toFixed(n >= 1e13 ? 0 : 1)}T`;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)}B`;
+  return `${Math.round(n / 1e6)}M`;
+}
+
+function sizeTitle(item: HfSearchItem): string {
+  const what = item.sizeBasis === "q4" ? "Estimated size of the usual Q4_K_M file; smaller and larger versions are offered when you open it." : "Size of the model's weights.";
+  const fit =
+    item.fit === "fits" ? "Fits in this Mac's memory." : item.fit === "tight" ? "Will barely fit in this Mac's memory." : item.fit === "too-big" ? "Too big for this Mac's memory." : "";
+  return `${what} ${fit}`.trim();
+}
+
 function compact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;
@@ -252,11 +265,18 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
           )}
         </div>
         <div className="small muted">
-          ↓ {compact(item.downloads)} · ♥ {compact(item.likes)}
+          {item.params ? `${paramsLabel(item.params)} params · ` : ""}↓ {compact(item.downloads)} · ♥ {compact(item.likes)}
           {item.lastModified ? ` · ${updated(item.lastModified)}` : ""}
         </div>
       </div>
       <div className="result-tags">
+        {item.sizeBytes !== null && (
+          <span className={`size-chip size-${item.fit}`} title={sizeTitle(item)}>
+            {item.sizeBasis === "q4" ? "≈ " : ""}
+            {formatBytes(item.sizeBytes)}
+            <span className="size-basis">{item.sizeBasis === "q4" ? " at Q4" : ""}</span>
+          </span>
+        )}
         {item.formats.map((f) => (
           <span key={f} className="pill">
             {f === "gguf" ? "GGUF" : "safetensors"}

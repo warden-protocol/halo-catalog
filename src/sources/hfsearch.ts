@@ -7,8 +7,11 @@ import type { GgufOption } from "./types.js";
  *   GET /api/models?search=<q>&sort=downloads|trendingScore&direction=-1&limit=<n>
  *       &filter=gguf|safetensors&expand[]=downloads&expand[]=likes&expand[]=lastModified
  *       &expand[]=gated&expand[]=tags&expand[]=author&expand[]=pipeline_tag
- *   → [{ id, author, downloads, likes, lastModified, gated: false | "auto" | "manual", tags: [...] }]
- * The format a repo offers shows up in its tags ("gguf", "safetensors").
+ *       &expand[]=gguf&expand[]=safetensors
+ *   → [{ id, author, downloads, likes, lastModified, gated: false | "auto" | "manual", tags: [...],
+ *        gguf?: { total: <parameters>, … }, safetensors?: { total, parameters: { BF16: n, … } } }]
+ * The format a repo offers shows up in its tags ("gguf", "safetensors"). The parameter counts
+ * let the list show a size before the repo is opened.
  */
 
 export type HfSearchFormat = "gguf" | "safetensors" | "any";
@@ -35,7 +38,49 @@ export interface HfSearchResult {
   gated: boolean;
   formats: Array<"gguf" | "safetensors">;
   pipeline: string | null;
+  /** Number of model parameters, when Hugging Face knows it. */
+  params: number | null;
+  /**
+   * Rough download size: for GGUF repos, the common Q4_K_M quantization (about 4.85 bits per
+   * parameter); for safetensors, the weights at their stored precision. Null when unknown.
+   */
+  sizeBytes: number | null;
+  sizeBasis: "q4" | "weights" | null;
 }
+
+/** Bits per parameter of Q4_K_M, the usual default quantization. */
+export const Q4_BITS_PER_PARAM = 4.85;
+
+const DTYPE_BYTES: Record<string, number> = { F64: 8, F32: 4, BF16: 2, F16: 2, F8_E4M3: 1, F8_E5M2: 1, I64: 8, I32: 4, I16: 2, I8: 1, U8: 1, BOOL: 1 };
+
+/** Parameter count and estimated size from the search answer's `gguf` / `safetensors` fields. */
+export function estimateSize(
+  m: Record<string, unknown>,
+  formats: Array<"gguf" | "safetensors">,
+  prefer: HfSearchFormat = "any",
+): Pick<HfSearchResult, "params" | "sizeBytes" | "sizeBasis"> {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+  const gguf = (m.gguf ?? null) as Record<string, unknown> | null;
+  const st = (m.safetensors ?? null) as Record<string, unknown> | null;
+  // Hugging Face reads one GGUF file per repo; sometimes that's a small vision projector, not the model.
+  const rawGgufParams = num(gguf?.total);
+  const ggufParams = rawGgufParams && rawGgufParams >= MIN_MODEL_PARAMS ? rawGgufParams : null;
+  const stParamsFirst = prefer === "safetensors" && num(st?.total);
+  if (ggufParams && !stParamsFirst && (formats.includes("gguf") || !st)) {
+    return { params: ggufParams, sizeBytes: Math.round((ggufParams * Q4_BITS_PER_PARAM) / 8), sizeBasis: "q4" };
+  }
+  const stParams = num(st?.total);
+  if (stParams) {
+    const byType = (st?.parameters ?? {}) as Record<string, unknown>;
+    let bytes = 0;
+    for (const [dtype, count] of Object.entries(byType)) bytes += (num(count) ?? 0) * (DTYPE_BYTES[dtype.toUpperCase()] ?? 2);
+    return { params: stParams, sizeBytes: Math.round(bytes || stParams * 2), sizeBasis: "weights" };
+  }
+  return { params: null, sizeBytes: null, sizeBasis: null };
+}
+
+/** Below this, a GGUF parameter count is almost certainly a projector or adapter file, not the model. */
+export const MIN_MODEL_PARAMS = 100_000_000;
 
 /** Labs and well-known quantizers (lower-case). The list is shared with the look-alike guard. */
 export const OFFICIAL_ORGS = new Set(KNOWN_ORGS.map((s) => s.toLowerCase()));
@@ -52,11 +97,11 @@ export function hfSearchUrl(q: HfSearchQuery): string {
   p.set("direction", "-1");
   p.set("limit", String(Math.min(50, Math.max(1, q.limit ?? 20))));
   if (q.format && q.format !== "any") p.set("filter", q.format);
-  for (const e of ["downloads", "likes", "lastModified", "gated", "tags", "author", "pipeline_tag"]) p.append("expand[]", e);
+  for (const e of ["downloads", "likes", "lastModified", "gated", "tags", "author", "pipeline_tag", "gguf", "safetensors"]) p.append("expand[]", e);
   return `${HF_ORIGIN}/api/models?${p.toString()}`;
 }
 
-export function parseHfSearch(json: unknown): HfSearchResult[] {
+export function parseHfSearch(json: unknown, prefer: HfSearchFormat = "any"): HfSearchResult[] {
   if (!Array.isArray(json)) throw new Error("Unexpected answer from Hugging Face.");
   const out: HfSearchResult[] = [];
   for (const m of json as Array<Record<string, unknown>>) {
@@ -64,6 +109,7 @@ export function parseHfSearch(json: unknown): HfSearchResult[] {
     if (!id || !/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(id)) continue;
     const tags = Array.isArray(m.tags) ? m.tags.filter((t): t is string => typeof t === "string") : [];
     const author = typeof m.author === "string" ? m.author : id.split("/")[0]!;
+    const formats = (["gguf", "safetensors"] as const).filter((f) => tags.includes(f));
     out.push({
       id,
       author,
@@ -73,8 +119,9 @@ export function parseHfSearch(json: unknown): HfSearchResult[] {
       likes: typeof m.likes === "number" ? m.likes : 0,
       lastModified: typeof m.lastModified === "string" ? m.lastModified : null,
       gated: m.gated === "auto" || m.gated === "manual" || m.gated === true,
-      formats: (["gguf", "safetensors"] as const).filter((f) => tags.includes(f)),
+      formats,
       pipeline: typeof m.pipeline_tag === "string" ? m.pipeline_tag : null,
+      ...estimateSize(m, formats, prefer),
     });
   }
   return out;
@@ -91,7 +138,7 @@ export async function searchHf(q: HfSearchQuery, opts: { fetchImpl?: FetchImpl; 
   }
   if (res.status === 429) throw new Error("Hugging Face is limiting how often we can search. Wait a minute and try again (adding a Hugging Face token in Settings raises the limit).");
   if (!res.ok) throw new Error(`Hugging Face search answered ${res.status}.`);
-  return parseHfSearch(await res.json());
+  return parseHfSearch(await res.json(), q.format ?? "any");
 }
 
 /**

@@ -264,6 +264,13 @@ export interface HfSearchItem {
   lastModified: string | null;
   gated: boolean;
   formats: Array<"gguf" | "safetensors">;
+  /** Number of model parameters, when known. */
+  params: number | null;
+  /** Rough download size: Q4_K_M for GGUF repos ("q4"), the stored weights for safetensors ("weights"). */
+  sizeBytes: number | null;
+  sizeBasis: "q4" | "weights" | null;
+  /** How that size compares with this Mac's memory. */
+  fit: "fits" | "tight" | "too-big" | "unknown";
 }
 
 export interface HfSearchView {
