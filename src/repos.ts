@@ -68,6 +68,7 @@ async function refFor(repoDir: string, commit: string): Promise<string | undefin
 }
 
 const HF_REPO_DIR = /^models--([^/]+?)--([^/]+)$/;
+const HF_SNAPSHOT_DIR = /(?:^|\/)models--([^/]+?)--([^/]+)\/snapshots\/([0-9a-f]{40})$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const MAX_DEPTH = 8;
 const MAX_ENTRIES = 200_000;
@@ -173,6 +174,14 @@ export async function scanRepoFolder(folder: string): Promise<{ folder: string; 
     if (depth > MAX_DEPTH || entries > MAX_ENTRIES) return;
     const list = await readdir(dir, { withFileTypes: true }).catch(() => []);
     entries += list.length;
+    // Pointed straight at one snapshot (…/models--org--name/snapshots/<commit>): the same model the cache scan finds.
+    const snapshot = HF_SNAPSHOT_DIR.exec(dir.split(sep).join("/").replace(/\/+$/, ""));
+    if (snapshot) {
+      const ref = await refFor(dirname(dirname(dir)), snapshot[3]!);
+      const m = await repoModel(folder, dir, true, { source: "huggingface", repo: `${snapshot[1]}/${snapshot[2]}`, revision: snapshot[3]!, ...(ref ? { ref } : {}) });
+      if (m) models.push(m);
+      return;
+    }
     const hfRepo = HF_REPO_DIR.exec(basename(dir));
     if (hfRepo) {
       for (const snap of await readdir(join(dir, "snapshots"), { withFileTypes: true }).catch(() => [])) {

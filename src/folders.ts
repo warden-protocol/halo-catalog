@@ -105,7 +105,8 @@ export async function scanGgufFolder(folder: string): Promise<FolderScan> {
       const rs = real ? await stat(real).catch(() => null) : null;
       if (!real || !rs?.isFile() || rs.size === 0) continue; // dangling link, or still downloading into an empty file
       const rel = relative(folder, full).split(sep).join("/");
-      const hf = HF_SNAPSHOT.exec(rel);
+      // Matched on the whole path, so a scan that starts inside a snapshot still knows the repo and commit.
+      const hf = HF_SNAPSHOT.exec(full.split(sep).join("/"));
       const blobName = basename(real);
       found.push({
         rel,

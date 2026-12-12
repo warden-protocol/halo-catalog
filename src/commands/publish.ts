@@ -25,7 +25,9 @@ import {
   type TorrentRef,
   type Upstream,
 } from "../manifest.js";
-import { blobFileName, digestHex, modelsRoot, parseModelName, readOllamaManifest } from "../ollama.js";
+import { blobFileName, digestHex, formatModelRef, manifestPath, modelsRoot, parseModelName, readOllamaManifest } from "../ollama.js";
+import { requireAddress } from "../errors.js";
+import { stat } from "node:fs/promises";
 import { latestBlock, measureBlockSeconds, publishManifest, registryInterface } from "../registry.js";
 import { createBlobTorrent, type BlobTorrent } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
@@ -334,6 +336,9 @@ export async function cmdPublish(args: string[]): Promise<number> {
   const base = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "halo-models");
   let repo: PublishOptions["repo"];
   let repoName: string | undefined;
+  // Hashes read off Hugging Face cache blob names are confirmed by hashing before the source is recorded (unless --fast).
+  let repoFromHf = false;
+  let ggufFromHf = false;
   if (values.repo) {
     const dir = resolve(values.repo);
     const model = (await scanRepoFolder(dir)).models.find((m) => m.dir === dir) ?? (await scanRepoFolder(dirname(dir))).models.find((m) => m.dir === dir);
@@ -342,6 +347,7 @@ export async function cmdPublish(args: string[]): Promise<number> {
     for (const r of model.refused) console.warn(`not shared: ${r.path} (${r.reason})`);
     repo = { files: await hashRepoFiles(model, await new HashCache(join(base, "hashes.json")).load()), linkDir: join(base, "seed-links"), upstream: repoUpstreamFrom(parseUpstream(values.upstream)) ?? model.upstream };
     repoName = values.name ?? model.name;
+    repoFromHf = model.source === "huggingface";
   }
   let gguf: PublishOptions["gguf"];
   let ggufName: string | undefined;
@@ -353,11 +359,19 @@ export async function cmdPublish(args: string[]): Promise<number> {
     gguf = { files: await hashModelFiles(model, await new HashCache(join(base, "hashes.json")).load()), linkDir: join(base, "seed-links") };
     ggufName = values.name ?? model.suggestedName;
     ggufUpstream = model.upstream ? { hub: "huggingface", ...model.upstream } : undefined;
+    ggufFromHf = model.source === "huggingface";
   }
   const name = positionals[0] ?? ggufName ?? repoName;
   if (!name || !values.license || !values.rpc || !values.registry) {
     console.error(`usage: ${PUBLISH_USAGE}`);
     return 2;
+  }
+  requireAddress(values.registry, "--registry");
+  if (!gguf && !repo) {
+    const ref = parseModelName(name);
+    if (!(await stat(manifestPath(modelsRoot(), ref)).then(() => true, () => false))) {
+      throw new Error(`no Ollama model called ${formatModelRef(ref)} under ${modelsRoot()}. Run "halo-share scan" to list what can be shared (--gguf <file> and --repo <folder> share models outside Ollama).`);
+    }
   }
   console.log(`${licenseStatement(values.license)}. ${LICENSE_STATEMENT_NOTE}`);
   const indexerUrls = listFlag(values.indexer);
@@ -368,6 +382,10 @@ export async function cmdPublish(args: string[]): Promise<number> {
   try {
     const wallet = await loadSigner(values.keystore);
     const signer = new NonceManager(wallet.connect(provider));
+    // Before minutes are spent building torrents: can this wallet pay for the transaction at all?
+    if ((await provider.getBalance(wallet.address)) === 0n) {
+      throw new Error(`The wallet ${wallet.address} has no ETH on this chain, so it can't pay the network fee to publish. Send it a little ETH and run this again. Nothing was built or sent.`);
+    }
     console.log(`publisher ${await signer.getAddress()}, building torrents for ${name}...`);
     const r = await publishModel({
       root: modelsRoot(),
@@ -377,7 +395,8 @@ export async function cmdPublish(args: string[]): Promise<number> {
       indexer,
       license: values.license,
       upstream: parseUpstream(values.upstream) ?? ggufUpstream,
-      fast: values.fast || !!gguf || !!repo, // folder hashes were just computed (or come from the HF cache)
+      // Folder hashes were just computed; ones that come from Hugging Face cache blob names are checked again.
+      fast: values.fast || (!!gguf && !ggufFromHf) || (!!repo && !repoFromHf),
       trackers: listFlag(values.tracker),
       gguf,
       repo,
