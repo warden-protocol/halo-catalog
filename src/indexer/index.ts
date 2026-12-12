@@ -4,7 +4,7 @@ import { FetchRequest, getAddress, JsonRpcProvider, Network } from "ethers";
 import type { ChallengeFn, ChallengeResult } from "../api.js";
 import { isRevocation, verifyManifest, verifyRevocation, type SignedManifest, type SignedRevocation } from "../manifest.js";
 import { parseEndpoint } from "../challenge.js";
-import type { ProveFn } from "../proof.js";
+import { PROOF_TOKEN, type ProveFn } from "../proof.js";
 import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from "../protocol.js";
 import { isPrivateAddress } from "../reach.js";
 import { latestBlock, readRegistryEvents, type RegistryEvent } from "../registry.js";
@@ -444,6 +444,7 @@ export class Indexer {
       throw new HttpError(400, `invalid seed claim: ${(err as Error).message}`);
     }
     const c = s.claim;
+    if (s.proofToken !== undefined && (typeof s.proofToken !== "string" || !PROOF_TOKEN.test(s.proofToken))) throw new HttpError(400, "invalid seed claim: bad proofToken");
     const live = this.allLiveClaims();
     const fresh = this.now() - PROOF_VALID_SECONDS;
     const holder = live.find((l) => l.endpoint === c.endpoint && l.address !== address && l.proven_at != null && l.proven_at >= fresh);
@@ -460,7 +461,7 @@ export class Indexer {
     const accepted = unique.filter((h) => this.db.isKnownInfohash(h));
     const rejected = unique.filter((h) => !accepted.includes(h));
     if (!accepted.length) return { accepted, rejected, proof: "failed" };
-    this.db.upsertSeedClaim(address, c.endpoint, c.timestamp, accepted, s.signature, ip);
+    this.db.upsertSeedClaim(address, c.endpoint, c.timestamp, accepted, s.signature, ip, s.proofToken ?? null);
     const row = this.db.getSeedClaim(address, c.endpoint)!;
     if (row.proven_at != null && row.proven_at >= this.now() - PROOF_REFRESH_SECONDS) return { accepted, rejected, proof: "proven" };
     if (row.proof_error && row.proof_tried_at != null && row.proof_tried_at > this.now() - PROOF_RETRY_SECONDS) {
@@ -521,9 +522,11 @@ export class Indexer {
       return failed(`can't resolve the endpoint: ${(err as Error).message}`);
     }
     const infohash = claim.infohashes[Math.floor(Math.random() * claim.infohashes.length)]!;
-    const r = await prove({ endpoint: target, infohash, timeoutMs: this.config.proveTimeoutMs ?? 15_000 });
+    // The seeder's own secret for this indexer, when it sent one: without it a current seeder doesn't answer.
+    const r = await prove({ endpoint: target, infohash, ...(claim.proof_token ? { token: claim.proof_token } : {}), timeoutMs: this.config.proveTimeoutMs ?? 15_000 });
     if (!r.ok) return failed(r.error);
-    if (getAddress(r.address) !== getAddress(address)) return failed(`the endpoint belongs to ${r.address}`);
+    // Never store whose it is: the error text stays in this database, but a wallet has no place in it.
+    if (getAddress(r.address) !== getAddress(address)) return failed("the endpoint belongs to another wallet");
     this.db.setClaimProof(address, endpoint, { provenAt: this.now(), provenIp: r.ip, error: null, triedAt });
     this.db.dropOtherClaims(endpoint, address);
     return true;

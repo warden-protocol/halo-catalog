@@ -31,6 +31,11 @@ export interface TorrentEngine {
   remove(infohash: string): Promise<void>;
   /** "host:port" where peers (and challengers) can reach this engine, or null if unknown. */
   endpoint(): string | null;
+  /**
+   * The secret to send to one indexer with a seed claim, so that only it can ask this engine for
+   * an endpoint ownership proof (src/proof.ts). Absent on engines that can't answer proofs.
+   */
+  proofToken?(indexerUrl: string): string | undefined;
   /** Stop everything. Never deletes data. */
   stop(): Promise<void>;
   /** Speed limits in bytes per second; 0 means no limit. */

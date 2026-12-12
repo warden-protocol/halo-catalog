@@ -21,6 +21,13 @@ export interface SeedClaim {
 export interface SignedSeedClaim {
   claim: SeedClaim;
   signature: string;
+  /**
+   * A secret for the indexer this is posted to (32 to 128 hex characters, at least 128 random
+   * bits; src/proof.ts ProofTokens). The indexer presents it when it asks the endpoint for its
+   * ownership proof, and the seeder answers nobody else. It is not part of the signed claim: it
+   * is different for every indexer and must never be passed on or published.
+   */
+  proofToken?: string;
 }
 
 export const SEED_CLAIM_TTL_SECONDS = 15 * 60;

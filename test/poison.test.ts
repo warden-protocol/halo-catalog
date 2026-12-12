@@ -5,6 +5,7 @@ import { toUtf8Bytes, Wallet } from "ethers";
 import { canonicalHash } from "../src/hash.js";
 import { Indexer } from "../src/indexer/index.js";
 import { buildRevocation, computeFilesId, signManifest, signRevocation, verifyManifest, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "../src/manifest.js";
+import { signSeedClaim } from "../src/protocol.js";
 import { registryInterface } from "../src/registry.js";
 
 /**
@@ -235,6 +236,19 @@ test("a range is stored with its cursor or not at all", async () => {
     await ix.sync();
     assert.equal(ix.db.allFilesIds().length, 1);
     assert.equal(ix.syncedBlock(), 20);
+  } finally {
+    ix.close();
+  }
+});
+
+test("a seed claim's proof token must be a string of hex; anything else is refused before it is stored", async () => {
+  const ix = makeIndexer(new FakeChain());
+  try {
+    const signed = await signSeedClaim({ type: "halo-models/seed-claim", version: 1, address: honest.address, endpoint: "10.0.0.1:6881", infohashes: ["a".repeat(40)], timestamp: Math.floor(Date.now() / 1000) }, honest);
+    for (const proofToken of ["short", 5, {}, ["ab".repeat(24)], "zz".repeat(24), "ab".repeat(65)]) {
+      assert.throws(() => ix.addSeedClaim({ ...signed, proofToken } as never), /proofToken/, JSON.stringify(proofToken));
+    }
+    assert.equal(ix.addSeedClaim({ ...signed, proofToken: "ab".repeat(24) }).proof, "failed", "well formed (no known infohash here, so nothing to prove)");
   } finally {
     ix.close();
   }

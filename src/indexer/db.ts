@@ -668,13 +668,15 @@ export class IndexerDb {
   }
 
   /** Store a claim. A refreshed claim keeps its proof (the endpoint and address are the same). */
-  upsertSeedClaim(address: string, endpoint: string, timestamp: number, infohashes: string[], signature: string, ip: string | null = null): void {
+  upsertSeedClaim(address: string, endpoint: string, timestamp: number, infohashes: string[], signature: string, ip: string | null = null, proofToken: string | null = null): void {
+    // The proof token always follows the latest claim: a seeder that stops sending one (an older
+    // build) is asked without, and a rotated one replaces the old.
     this.db
       .prepare(
-        `INSERT INTO seed_claims (address, endpoint, timestamp, infohashes, signature, ip) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(address, endpoint) DO UPDATE SET timestamp = excluded.timestamp, infohashes = excluded.infohashes, signature = excluded.signature, ip = excluded.ip`,
+        `INSERT INTO seed_claims (address, endpoint, timestamp, infohashes, signature, ip, proof_token) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(address, endpoint) DO UPDATE SET timestamp = excluded.timestamp, infohashes = excluded.infohashes, signature = excluded.signature, ip = excluded.ip, proof_token = excluded.proof_token`,
       )
-      .run(address, endpoint, timestamp, JSON.stringify(infohashes), signature, ip);
+      .run(address, endpoint, timestamp, JSON.stringify(infohashes), signature, ip, proofToken);
   }
 
   setClaimProof(address: string, endpoint: string, p: { provenAt: number | null; provenIp: string | null; error: string | null; triedAt: number }): void {
@@ -690,7 +692,7 @@ export class IndexerDb {
 
   liveSeedClaims(minTimestamp: number): SeedClaimRow[] {
     const rows = this.db
-      .prepare("SELECT address, endpoint, timestamp, infohashes, ip, proven_at, proven_ip, proof_error, proof_tried_at FROM seed_claims WHERE timestamp >= ?")
+      .prepare("SELECT address, endpoint, timestamp, infohashes, ip, proven_at, proven_ip, proof_error, proof_tried_at, proof_token FROM seed_claims WHERE timestamp >= ?")
       .all(minTimestamp) as unknown as Array<SeedClaimRow & { infohashes: string }>;
     return rows.map((r) => ({ ...r, infohashes: JSON.parse(r.infohashes) as string[] }));
   }

@@ -1722,7 +1722,7 @@ export class Core {
     if (!indexer || !endpoint || infohashes.length === 0) return;
     const signer = (await this.opts.signer()) as unknown as Signer;
     for (const claim of await buildSeedClaims(signer, endpoint, infohashes)) {
-      for (const r of await indexer.postSeeds(claim)) if (!r.ok) this.log(`seed claim to ${r.url} failed: ${r.error}`);
+      for (const r of await indexer.postSeeds(claim, (url) => this.engine?.proofToken?.(url))) if (!r.ok) this.log(`seed claim to ${r.url} failed: ${r.error}`);
     }
     // Hand indexers the .torrent metadata of what we seed (only metadata, never the files), so
     // magnet and .torrent downloads from the catalog page can start without waiting on peers.

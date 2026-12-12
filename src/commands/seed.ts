@@ -238,7 +238,7 @@ export async function startSeeder(opts: SeederOptions): Promise<Seeder> {
     if (infohashes.length === 0) return [];
     const accepted = new Set<string>();
     for (const claim of await buildSeedClaims(opts.signer, endpoint, infohashes)) {
-      for (const r of await opts.indexer.postSeeds(claim)) {
+      for (const r of await opts.indexer.postSeeds(claim, (url) => opts.engine.proofToken?.(url))) {
         if (r.ok) r.value!.accepted.forEach((h) => accepted.add(h));
         else log(`seed claim to ${r.url} failed: ${r.error}`);
       }

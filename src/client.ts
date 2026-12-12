@@ -45,7 +45,7 @@ export interface IndexerApi {
   model(filesId: string): Promise<ModelDetail | null>;
   torrent(infohash: string): Promise<Buffer | null>;
   postTorrent(torrent: Buffer): Promise<Array<PostResult<{ infohash: string }>>>;
-  postSeeds(claim: SignedSeedClaim): Promise<Array<PostResult<{ accepted: string[]; rejected: string[] }>>>;
+  postSeeds(claim: SignedSeedClaim, tokenFor?: (indexerUrl: string) => string | undefined): Promise<Array<PostResult<{ accepted: string[]; rejected: string[] }>>>;
   points(): Promise<PointsRow[]>;
   challenges(limit?: number): Promise<PublicChallenge[]>;
   /** Manifests containing a file, merged from every indexer. */
@@ -188,14 +188,20 @@ export class IndexerClient implements IndexerApi {
     return this.all((b) => this.json<{ ip: string; port: number; reachable: boolean }>(b, `/reach?port=${port}`));
   }
 
-  async postSeeds(claim: SignedSeedClaim) {
-    return this.all((b) =>
-      this.json<{ accepted: string[]; rejected: string[] }>(b, "/seeds", {
+  /**
+   * Post a seed claim to every indexer. `tokenFor` gives each indexer its own proof token (the
+   * secret it must present when it asks this seeder for an endpoint proof); a token is only ever
+   * sent to the indexer it was issued for.
+   */
+  async postSeeds(claim: SignedSeedClaim, tokenFor?: (indexerUrl: string) => string | undefined) {
+    return this.all((b) => {
+      const proofToken = tokenFor?.(b);
+      return this.json<{ accepted: string[]; rejected: string[] }>(b, "/seeds", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(claim),
-      }),
-    );
+        body: JSON.stringify({ claim: claim.claim, signature: claim.signature, ...(proofToken ? { proofToken } : {}) }),
+      });
+    });
   }
 
   async files(sha256: string): Promise<FileMatch[]> {

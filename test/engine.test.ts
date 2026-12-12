@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import { WebTorrentEngine } from "../src/engine/webtorrent.js";
-import { proveEndpoint } from "../src/proof.js";
+import { ProofTokens, proveEndpoint } from "../src/proof.js";
 import { signEndpointProof, verifyEndpointProof } from "../src/protocol.js";
 import { createBlobTorrent } from "../src/torrent.js";
 
@@ -65,14 +65,27 @@ test("endpoint proof: the seeder's engine signs a fresh nonce with its wallet; n
     await Promise.all([seeder.ready(), plain.ready(), leecher.ready()]);
     await seeder.seed(bt.torrent, a.dir);
     await plain.seed(bt.torrent, a.dir);
-    const ok = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: bt.infohash, timeoutMs: 10_000 });
+    // Only someone holding a token the seeder issued gets a signature. Anyone else who connects
+    // (no token, a made-up one) gets silence: nothing that links the wallet to this address.
+    const token = seeder.proofToken("https://indexer.example")!;
+    assert.match(token, /^[0-9a-f]{48}$/, "192 random bits");
+    assert.equal(seeder.proofToken("https://indexer.example"), token, "stable until it rotates");
+    assert.notEqual(seeder.proofToken("https://other.example"), token, "one per indexer");
+    for (const bad of [undefined, "ab".repeat(24), token.slice(0, -2) + (token.endsWith("00") ? "11" : "00")]) {
+      const refused = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: bt.infohash, ...(bad ? { token: bad } : {}), timeoutMs: 1_500 });
+      assert.equal(refused.ok, false);
+      assert.match(!refused.ok ? refused.error : "", /timed out \(waiting for the proof\)/, "no answer at all, not an error message");
+      assert.doesNotMatch(JSON.stringify(refused), new RegExp(wallet.address.slice(2), "i"));
+    }
+    assert.equal(plain.proofToken("https://indexer.example"), undefined, "an engine without a wallet issues nothing");
+    const ok = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: bt.infohash, token, timeoutMs: 10_000 });
     assert.ok(ok.ok, !ok.ok ? ok.error : "");
     assert.equal(ok.ok && ok.address, wallet.address);
     assert.equal(ok.ok && ok.ip, "127.0.0.1");
     // An engine without a wallet can't prove anything; a torrent it doesn't have isn't even accepted.
     const none = await proveEndpoint({ endpoint: plain.endpoint()!, infohash: bt.infohash, timeoutMs: 5_000 });
     assert.equal(none.ok, false);
-    const other = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: "ab".repeat(20), timeoutMs: 3_000 });
+    const other = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: "ab".repeat(20), token, timeoutMs: 3_000 });
     assert.equal(other.ok, false);
     const closed = await proveEndpoint({ endpoint: "127.0.0.1:1", infohash: bt.infohash, timeoutMs: 3_000 });
     assert.equal(closed.ok, false);
@@ -224,5 +237,45 @@ test("TransmissionEngine: session-id dance, basic auth, add with metainfo, verif
   } finally {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("proof tokens: per indexer, rotated, the previous one honoured briefly, compared without leaking which part differs", () => {
+  let now = 1_000_000;
+  const t = new ProofTokens({ rotateMs: 1000, graceMs: 100, now: () => now });
+  assert.equal(t.accepts("ab".repeat(24)), false, "nothing issued yet");
+  const a1 = t.issue("a");
+  const b1 = t.issue("b");
+  assert.ok(t.accepts(a1) && t.accepts(b1));
+  for (const bad of [undefined, null, 5, {}, [a1], "", a1.toUpperCase(), a1 + "0", a1.slice(2), "zz".repeat(24)]) assert.equal(t.accepts(bad), false, String(bad));
+  now += 999;
+  assert.equal(t.issue("a"), a1);
+  now += 2;
+  const a2 = t.issue("a");
+  assert.notEqual(a2, a1, "rotated");
+  assert.ok(t.accepts(a2) && t.accepts(a1), "the previous token still works for a short while");
+  now += 101;
+  assert.equal(t.accepts(a1), false, "and then it doesn't");
+  assert.ok(t.accepts(a2) && t.accepts(b1));
+});
+
+test("an indexer asking an older seeder (which sent no token) still gets its proof", async () => {
+  // An older seeder answers any well-formed request: stand in for it with tokens that accept everything.
+  const wallet = Wallet.createRandom();
+  const content = Buffer.concat([Buffer.from("GGUF"), randomBytes(300 * 1024)]);
+  const a = await blobDir(content);
+  const bt = await createBlobTorrent(a.path, content.length);
+  const old = new WebTorrentEngine({ proofSigner: wallet });
+  (old.proofTokens as unknown as { accepts: () => boolean }).accepts = () => true;
+  try {
+    await old.ready();
+    await old.seed(bt.torrent, a.dir);
+    const r = await proveEndpoint({ endpoint: old.endpoint()!, infohash: bt.infohash, timeoutMs: 10_000 });
+    assert.ok(r.ok && r.address === wallet.address);
+    // And an unknown field in the request (a token it never issued) doesn't confuse it.
+    const withToken = await proveEndpoint({ endpoint: old.endpoint()!, infohash: bt.infohash, token: "cd".repeat(24), timeoutMs: 10_000 });
+    assert.ok(withToken.ok);
+  } finally {
+    await old.stop();
   }
 });

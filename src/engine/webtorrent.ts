@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import WebTorrent from "webtorrent";
 import type { ProofSigner } from "../protocol.js";
-import { haloProofExtension } from "../proof.js";
+import { haloProofExtension, ProofTokens } from "../proof.js";
 import { readTorrent } from "../torrent.js";
 import type { DownloadOptions, TorrentEngine } from "./types.js";
 
@@ -81,6 +81,13 @@ export class WebTorrentEngine implements TorrentEngine {
   /** Resolves once the TCP listener is up (endpoint() is then non-null). */
   ready(): Promise<void> {
     return this.listening;
+  }
+
+  /** One secret per indexer: only a request carrying one gets an ownership proof. */
+  readonly proofTokens = new ProofTokens();
+
+  proofToken(indexerUrl: string): string | undefined {
+    return this.opts.proofSigner ? this.proofTokens.issue(indexerUrl) : undefined;
   }
 
   endpoint(): string | null {
@@ -210,7 +217,7 @@ export class WebTorrentEngine implements TorrentEngine {
       this.torrents.set(infohash, { torrent, dir });
       // Answer indexers' ownership proofs on every connection for this torrent.
       if (this.opts.proofSigner) {
-        const ext = haloProofExtension(this.opts.proofSigner, infohash);
+        const ext = haloProofExtension(this.opts.proofSigner, infohash, this.proofTokens);
         torrent.on("wire", (wire: any) => {
           try {
             wire.use(ext);

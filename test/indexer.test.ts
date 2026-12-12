@@ -115,8 +115,11 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     ["10.0.0.2:6881", seederB.address],
   ]);
   const proveCalls: string[] = [];
-  const prove = async ({ endpoint }: { endpoint: string }) => {
+  const proveTokens = new Map<string, string | undefined>();
+  const TOKEN_A = "5e".repeat(24);
+  const prove = async ({ endpoint, token }: { endpoint: string; token?: string }) => {
     proveCalls.push(endpoint);
+    proveTokens.set(endpoint, token);
     const owner = owners.get(endpoint);
     return owner ? { ok: true as const, address: owner, ip: endpoint.split(":")[0]!, ms: 1 } : { ok: false as const, error: "connection refused", ms: 1 };
   };
@@ -269,11 +272,16 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       await ix!.proofsSettled();
       assert.equal((await getJson<ModelDetail>(`${base}/models/${filesId}`)).seeders.length, 0);
 
-      const r = await post(`${base}/seeds`, JSON.stringify(await claim(seederA, "10.0.0.1:6881", [...mainHashes, unknown])), "application/json");
+      // A's claim carries the secret it issued to this indexer.
+      const withToken = { ...(await claim(seederA, "10.0.0.1:6881", [...mainHashes, unknown])), proofToken: TOKEN_A };
+      const r = await post(`${base}/seeds`, JSON.stringify(withToken), "application/json");
       assert.equal(r.status, 200, JSON.stringify(r.json));
       assert.deepEqual(new Set(r.json.accepted as string[]), new Set(mainHashes));
       assert.deepEqual(r.json.rejected, [unknown]);
       await ix!.proofsSettled();
+
+      assert.equal(proveTokens.get("10.0.0.1:6881"), TOKEN_A, "the indexer presents the seeder's token when it asks for the proof");
+      assert.ok(!JSON.stringify(r.json).includes(TOKEN_A), "and never echoes it");
 
       // Proven now: the hijacker can't take it over, and its stale claim is gone.
       const hijack = await post(`${base}/seeds`, JSON.stringify(await claim(hijacker, "10.0.0.1:6881", mainHashes)), "application/json");
@@ -358,6 +366,7 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       let sawEndpoint = false;
       for (const path of routes) {
         const text = await (await fetch(`${base}${path}`)).text();
+        assert.ok(!text.includes(TOKEN_A), `${path} leaks a proof token`);
         for (const [address, endpoint] of seedersNow) {
           assert.ok(!(text.toLowerCase().includes(address.toLowerCase()) && text.includes(endpoint)), `${path} pairs ${address} with ${endpoint}`);
         }
