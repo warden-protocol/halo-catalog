@@ -18,7 +18,7 @@ export interface Settings {
   /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). The download folder is always scanned too, first. */
   modelFolders: string[];
   /**
-   * Where downloads go by default (absolute path; default ~/Documents/Halo/Catalog, created when first
+   * Where downloads go by default (absolute path; default ~/Halo/Catalog, created when first
    * needed). Always one of the shared model folders. Changed only through chooseDownloadDir.
    */
   downloadDir: string;

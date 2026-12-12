@@ -82,7 +82,7 @@ const indexerUrl = `http://127.0.0.1:${server.address().port}`;
 
 process.env.HALO_MODELS_USER_DATA = join(work, "profile");
 const downloadDir = join(work, "Halo Catalog");
-process.env.HALO_MODELS_DOWNLOAD_DIR = downloadDir; // never ~/Documents/Halo/Catalog from a test
+process.env.HALO_MODELS_DOWNLOAD_DIR = downloadDir; // never ~/Halo/Catalog from a test
 process.env.OLLAMA_MODELS = modelsRoot;
 process.env.OLLAMA_HOST = "127.0.0.1:1"; // nothing listens: "Ollama not running" is fine
 process.env.HALO_MODELS_INDEXERS = indexerUrl;

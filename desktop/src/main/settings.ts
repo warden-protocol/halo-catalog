@@ -29,10 +29,13 @@ function pick(runtime: string | undefined, buildTime: string, fallback: string):
   return runtime?.trim() || buildTime.trim() || fallback;
 }
 
-/** Where downloads go unless changed: ~/Documents/Halo/Catalog (HALO_MODELS_DOWNLOAD_DIR overrides it, for tests). */
+/**
+ * Where downloads go unless changed: ~/Halo/Catalog. Not under Documents or Desktop, which iCloud
+ * may sync, so multi-gigabyte models stay on this Mac (HALO_MODELS_DOWNLOAD_DIR overrides it, for tests).
+ */
 export function defaultDownloadDir(): string {
   const env = process.env.HALO_MODELS_DOWNLOAD_DIR?.trim();
-  return env && isAbsolute(env) ? normalize(env) : join(homedir(), "Documents", "Halo", "Catalog");
+  return env && isAbsolute(env) ? normalize(env) : join(homedir(), "Halo", "Catalog");
 }
 
 export const DEFAULT_SETTINGS: Settings = {

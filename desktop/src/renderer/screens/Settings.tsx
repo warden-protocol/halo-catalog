@@ -265,7 +265,8 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
       <legend>Download folder</legend>
       <p className="small muted">
         Models you download are saved here, each in a folder of its own, unless you pick another place when you download. It's always one of your
-        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.
+        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too. Tip: drag the
+        folder into Finder's sidebar to keep it one click away.
       </p>
       <div className="address" data-testid="download-dir">
         <code>{tildePath(dir)}</code>
