@@ -91,6 +91,7 @@ test("indexer: accepts, verifies and serves kind repo manifests and their torren
       host: "127.0.0.1",
       pollMs: 60_000,
       challengeIntervalMs: 0,
+      confirmations: 0,
       hfWitness: true,
       fetchImpl: fakeUpstreams(files),
       log: () => {},

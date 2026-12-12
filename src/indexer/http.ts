@@ -1,22 +1,83 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, isIP, type AddressInfo } from "node:net";
 import { TORRENT_CONTENT_TYPE } from "../api.js";
 import type { SignedSeedClaim } from "../protocol.js";
 import { HttpError } from "./errors.js";
 import type { Indexer } from "./index.js";
-import { catalog, modelDetail } from "./views.js";
+import { catalog, filesBySha, modelDetail } from "./views.js";
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_TORRENT_BYTES = 2 * 1024 * 1024;
 
-function send(res: ServerResponse, status: number, body: unknown, contentType = "application/json"): void {
+function send(res: ServerResponse, status: number, body: unknown, contentType = "application/json", extra: Record<string, string> = {}): void {
   const payload = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
   res.writeHead(status, {
     "content-type": contentType,
     "content-length": payload.length,
     "access-control-allow-origin": "*",
+    ...extra,
   });
   res.end(payload);
+}
+
+// ── Rate limiting ────────────────────────────────────────────────────────────
+
+/** A token bucket: `burst` requests at once, refilled at `perSecond`. */
+export interface Bucket {
+  burst: number;
+  perSecond: number;
+}
+
+export interface RateLimits {
+  /** POST /seeds, POST /torrents. */
+  write: Bucket;
+  /** GET /reach: the indexer opens a TCP connection back to the caller. */
+  probe: Bucket;
+  /** Everything else. */
+  read: Bucket;
+}
+
+export const DEFAULT_RATE_LIMITS: RateLimits = {
+  write: { burst: 20, perSecond: 1 / 3 },
+  probe: { burst: 4, perSecond: 1 / 15 },
+  read: { burst: 240, perSecond: 20 },
+};
+
+const MAX_TRACKED_IPS = 50_000;
+
+/** Per-IP token buckets, one set per request class. Memory is bounded: idle and excess entries are dropped. */
+export class RateLimiter {
+  private buckets = new Map<string, { tokens: number; at: number }>();
+
+  constructor(
+    private limits: RateLimits,
+    private nowMs: () => number = Date.now,
+  ) {}
+
+  /** Take one token. Returns 0 when allowed, otherwise the seconds until the next token. */
+  take(ip: string, cls: keyof RateLimits): number {
+    const { burst, perSecond } = this.limits[cls];
+    const key = `${cls}|${ip}`;
+    const now = this.nowMs();
+    const b = this.buckets.get(key) ?? { tokens: burst, at: now };
+    b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 1000) * perSecond);
+    b.at = now;
+    this.buckets.delete(key); // re-insert: Map order is least recently used first
+    if (b.tokens < 1) {
+      this.buckets.set(key, b);
+      return Math.max(1, Math.ceil((1 - b.tokens) / perSecond));
+    }
+    b.tokens -= 1;
+    this.buckets.set(key, b);
+    if (this.buckets.size > MAX_TRACKED_IPS) {
+      for (const k of this.buckets.keys()) {
+        this.buckets.delete(k);
+        if (this.buckets.size <= MAX_TRACKED_IPS * 0.9) break;
+      }
+    }
+    return 0;
+  }
 }
 
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -43,12 +104,34 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
+export const PROXY_SECRET_HEADER = "x-halo-proxy-secret";
+export const PROXY_CLIENT_IP_HEADER = "x-halo-client-ip";
+
+function sameSecret(given: string, expected: string): boolean {
+  // Hash both so the comparison is constant-time whatever the lengths.
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 /**
- * The caller's public IP. A request arriving from loopback came through a local
- * reverse proxy (e.g. a Cloudflare tunnel), so the proxy's client-IP header is used;
- * from anywhere else the header is ignored, so it can't be spoofed.
+ * The caller's public IP.
+ * - Behind a trusted gateway (e.g. a Cloudflare Worker) that knows `proxySecret`: when the
+ *   request carries x-halo-proxy-secret equal to it, x-halo-client-ip is the caller (if it is a
+ *   valid IP address). Without the secret both headers are ignored entirely.
+ * - A request arriving from loopback came through a local reverse proxy (e.g. a Cloudflare
+ *   tunnel), so CF-Connecting-IP (or the first X-Forwarded-For entry) is used.
+ * - From anywhere else the headers are ignored, so they can't be spoofed.
  */
-export function observedIp(req: IncomingMessage): string {
+export function observedIp(req: IncomingMessage, proxySecret?: string): string {
+  if (proxySecret) {
+    const given = req.headers[PROXY_SECRET_HEADER];
+    const ip = req.headers[PROXY_CLIENT_IP_HEADER];
+    if (typeof given === "string" && sameSecret(given, proxySecret) && typeof ip === "string") {
+      const v = ip.trim().replace(/^::ffff:(?=\d+\.)/i, "");
+      if (isIP(v)) return v;
+    }
+  }
   const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
   if (remote === "127.0.0.1" || remote === "::1") {
     const fwd = req.headers["cf-connecting-ip"] ?? String(req.headers["x-forwarded-for"] ?? "").split(",")[0];
@@ -72,10 +155,24 @@ function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boo
   });
 }
 
-async function route(ix: Indexer, req: IncomingMessage, res: ServerResponse): Promise<void> {
+interface HttpContext {
+  limiter: RateLimiter;
+  proxySecret?: string;
+}
+
+async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://indexer");
   const parts = url.pathname.split("/").filter(Boolean);
   const method = req.method ?? "GET";
+  const callerIp = observedIp(req, ctx.proxySecret);
+  const cls: keyof RateLimits = method === "POST" ? "write" : url.pathname === "/reach" ? "probe" : "read";
+  if (method !== "OPTIONS") {
+    const wait = ctx.limiter.take(callerIp, cls);
+    if (wait > 0) {
+      req.resume();
+      return send(res, 429, { error: "too many requests; slow down" }, "application/json", { "retry-after": String(wait) });
+    }
+  }
 
   if (method === "OPTIONS") {
     res.writeHead(204, {
@@ -89,25 +186,44 @@ async function route(ix: Indexer, req: IncomingMessage, res: ServerResponse): Pr
   }
 
   if (method === "GET" && url.pathname === "/whoami") {
-    return send(res, 200, { ip: observedIp(req) });
+    return send(res, 200, { ip: callerIp });
   }
   if (method === "GET" && url.pathname === "/reach") {
     // Probes only the caller's own address, so the indexer can't be used to scan others.
     const port = Number(url.searchParams.get("port"));
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, "bad port");
-    const ip = observedIp(req);
-    return send(res, 200, { ip, port, reachable: await tcpReachable(ip, port) });
+    return send(res, 200, { ip: callerIp, port, reachable: await tcpReachable(callerIp, port) });
   }
   if (method === "GET" && url.pathname === "/health") {
-    return send(res, 200, { ok: true, registry: ix.registry, chainId: ix.chainId, syncedBlock: ix.syncedBlock() });
+    const fp = ix.fingerprint();
+    return send(res, 200, {
+      ok: true,
+      registry: ix.registry,
+      chainId: ix.chainId,
+      syncedBlock: ix.syncedBlock(),
+      confirmations: ix.confirmations,
+      fingerprint: fp.fingerprint,
+      fingerprintBlock: fp.block,
+    });
+  }
+  if (method === "GET" && url.pathname === "/fingerprint") {
+    const block = Number(url.searchParams.get("block") ?? ix.syncedBlock());
+    if (!Number.isSafeInteger(block) || block < 0) throw new HttpError(400, "bad block");
+    if (block > ix.syncedBlock()) throw new HttpError(409, `not synced to block ${block} yet (at ${ix.syncedBlock()})`);
+    return send(res, 200, ix.fingerprint(block));
   }
   if (method === "GET" && url.pathname === "/catalog") {
-    return send(res, 200, catalog(ix.db, ix.liveClaims(), url.searchParams.get("q") ?? undefined));
+    return send(res, 200, catalog(ix.db, ix.seedState(), url.searchParams.get("q")?.slice(0, 200) ?? undefined));
+  }
+  if (method === "GET" && parts[0] === "files" && parts.length === 2) {
+    const sha = parts[1]!.toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(sha)) throw new HttpError(400, "bad sha256");
+    return send(res, 200, filesBySha(ix.db, sha));
   }
   if (method === "GET" && parts[0] === "models" && parts.length === 2) {
     const filesId = parts[1]!.toLowerCase();
     if (!/^0x[0-9a-f]{64}$/.test(filesId)) throw new HttpError(400, "bad filesId");
-    const detail = modelDetail(ix.db, filesId, ix.liveClaims());
+    const detail = modelDetail(ix.db, filesId, ix.seedState());
     if (!detail) throw new HttpError(404, "unknown model");
     return send(res, 200, detail);
   }
@@ -130,7 +246,7 @@ async function route(ix: Indexer, req: IncomingMessage, res: ServerResponse): Pr
     } catch {
       throw new HttpError(400, "body is not JSON");
     }
-    return send(res, 200, ix.addSeedClaim(claim));
+    return send(res, 200, ix.addSeedClaim(claim, callerIp));
   }
   if (method === "GET" && url.pathname === "/points") {
     return send(res, 200, ix.db.points());
@@ -143,19 +259,28 @@ async function route(ix: Indexer, req: IncomingMessage, res: ServerResponse): Pr
   throw new HttpError(404, "not found");
 }
 
-export async function startHttp(ix: Indexer, host: string, port: number): Promise<{ url: string; close(): Promise<void> }> {
+export async function startHttp(
+  ix: Indexer,
+  host: string,
+  port: number,
+  opts: { rateLimits?: Partial<RateLimits>; proxySecret?: string } = {},
+): Promise<{ url: string; close(): Promise<void> }> {
+  const ctx: HttpContext = { limiter: new RateLimiter({ ...DEFAULT_RATE_LIMITS, ...opts.rateLimits }), proxySecret: opts.proxySecret || undefined };
   const server = createServer((req, res) => {
-    route(ix, req, res).catch((err: unknown) => {
+    route(ix, ctx, req, res).catch((err: unknown) => {
       if (res.headersSent) {
         res.destroy();
         return;
       }
       if (err instanceof HttpError) return send(res, err.status, { error: err.message });
-      ix.log(`http ${req.method} ${req.url} failed: ${(err as Error).message}`);
+      // Method and path only: never headers (the proxy secret travels in one).
+      ix.log(`http ${req.method} ${(req.url ?? "").split("?")[0]} failed: ${(err as Error).message}`);
       send(res, 500, { error: "internal error" });
     });
   });
   server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
+  server.maxHeadersCount = 64;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, () => {

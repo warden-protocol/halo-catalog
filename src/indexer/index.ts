@@ -1,13 +1,20 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { FetchRequest, getAddress, JsonRpcProvider, Network } from "ethers";
 import type { ChallengeFn, ChallengeResult } from "../api.js";
-import { verifyManifest, type SignedManifest } from "../manifest.js";
+import { isRevocation, verifyManifest, verifyRevocation, type SignedManifest, type SignedRevocation } from "../manifest.js";
+import { parseEndpoint } from "../challenge.js";
+import type { ProveFn } from "../proof.js";
 import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from "../protocol.js";
+import { isPrivateAddress } from "../reach.js";
 import { latestBlock, readRegistryEvents } from "../registry.js";
 import { readTorrent, type TorrentInfo } from "../torrent.js";
 import { IndexerDb, type SeedClaimRow } from "./db.js";
 export { HttpError } from "./errors.js";
 import { HttpError } from "./errors.js";
-import { startHttp } from "./http.js";
+import { startHttp, type RateLimits } from "./http.js";
+import { netPrefix } from "./net.js";
+import { SEEDER_WINDOW_SECONDS, type SeedState } from "./views.js";
 import { checkUpstream, type FetchImpl } from "./witness.js";
 
 export interface IndexerConfig {
@@ -18,8 +25,23 @@ export interface IndexerConfig {
   port: number; // 0 = random
   host: string;
   pollMs: number;
+  /** Stay this many blocks behind the chain head, so a short reorg can't leave stale events behind. Default 10. */
+  confirmations?: number;
   /** Piece challenge function; null/undefined disables challenges. */
   challenge?: ChallengeFn | null;
+  /** Endpoint ownership proof (src/proof.ts). Without one, no claim is ever proven, so nothing is listed as seeding. */
+  prove?: ProveFn | null;
+  proveTimeoutMs?: number;
+  /** Dial claimed endpoints on private / loopback addresses (a local test mesh). Default false. */
+  allowPrivateEndpoints?: boolean;
+  /** Distinct endpoints one wallet may claim at once. Default 4. */
+  maxEndpointsPerAddress?: number;
+  /** Live claims (any wallet) posted from one IP. Default 16. */
+  maxClaimsPerIp?: number;
+  /** Per-IP token buckets for the HTTP API. */
+  rateLimits?: Partial<RateLimits>;
+  /** Shared secret of a trusted reverse proxy that passes the caller IP in x-halo-client-ip. */
+  proxySecret?: string;
   challengeIntervalMs: number;
   challengeTimeoutMs?: number;
   /** Ask Hugging Face whether the declared upstream really contains the weights. */
@@ -37,10 +59,22 @@ export interface RunningIndexer {
   syncOnce(): Promise<void>;
   /** Run one challenge round now (also runs on the challenge timer). */
   challengeOnce(): Promise<void>;
+  /** Resolves when every queued endpoint proof has finished. */
+  proofsSettled(): Promise<void>;
 }
 
 export const POINTS_BASE = 10;
+/** Per wallet, and per network (/24 IPv4, /64 IPv6): many wallets on one connection share one cap. */
 export const POINTS_CAP_PER_HOUR = 100;
+export const DEFAULT_CONFIRMATIONS = 10;
+/** A proof is redone when the claim is refreshed and the last proof is older than this. */
+export const PROOF_REFRESH_SECONDS = 30 * 60;
+/** A proof older than this no longer counts. */
+export const PROOF_VALID_SECONDS = 60 * 60;
+/** A failed proof is retried no sooner than this. */
+const PROOF_RETRY_SECONDS = 2 * 60;
+const MAX_PROOFS_IN_FLIGHT = 8;
+const MAX_PROOFS_QUEUED = 256;
 
 /** round(10 * (1 + 1/n)): seeding a scarce blob (few live seeders) is worth more. */
 export function challengePoints(liveSeeders: number): number {
@@ -69,6 +103,10 @@ export class Indexer {
   chainId = 0;
   private provider?: JsonRpcProvider;
   private torrentCache = new Map<string, TorrentInfo>();
+  private proofsRunning = 0;
+  private proofQueue: Array<{ address: string; endpoint: string }> = [];
+  private proofKeys = new Set<string>();
+  private proofIdle: Array<() => void> = [];
   readonly now: () => number;
   readonly log: (msg: string) => void;
 
@@ -104,9 +142,15 @@ export class Indexer {
 
   // ---- chain sync -------------------------------------------------------------------
 
+  get confirmations(): number {
+    return this.config.confirmations ?? DEFAULT_CONFIRMATIONS;
+  }
+
   async sync(): Promise<void> {
     if (!this.provider) throw new Error("not connected");
-    const head = await latestBlock(this.provider);
+    // Trail the head by some confirmations: an event in a block that gets reorged away is
+    // never stored, and the cursor never moves past a block that could still change.
+    const head = (await latestBlock(this.provider)) - this.confirmations;
     const from = Math.max(this.config.fromBlock, this.syncedBlock() + 1);
     if (from > head) return;
     const events = await readRegistryEvents(this.provider, this.registry, from, head);
@@ -114,16 +158,34 @@ export class Indexer {
       if (ev.kind === "published") await this.onPublished(ev);
       else this.db.insertAttestation(ev.filesId, ev.manifestHash, getAddress(ev.attester), ev.blockNumber);
     }
-    // Cursor only advances after every event in the range is stored. Reorgs are not
-    // handled (PoC); a production indexer would trail the head by some confirmations.
+    // Cursor only advances after every event in the range is stored.
     this.db.setMeta("cursor", String(head));
+  }
+
+  /** Fingerprint of everything derived from the chain up to `block` (default: the synced block). */
+  fingerprint(block = this.syncedBlock()): { block: number; fingerprint: string } {
+    return { block, fingerprint: this.db.fingerprint(block) };
+  }
+
+  private onRevocation(r: SignedRevocation, ev: { filesId: string; manifestHash: string; blockNumber: number; logIndex: number; txHash: string }) {
+    try {
+      verifyRevocation(r);
+      if (r.body.filesId.toLowerCase() !== ev.filesId.toLowerCase()) throw new Error("event filesId != revocation filesId");
+      if (r.manifestHash.toLowerCase() !== ev.manifestHash.toLowerCase()) throw new Error("event manifestHash != revocation manifestHash");
+    } catch (err) {
+      this.log(`ignoring invalid revocation in tx ${ev.txHash}: ${(err as Error).message}`);
+      return;
+    }
+    this.db.insertRevocation(r, ev.blockNumber, ev.logIndex);
   }
 
   private async onPublished(ev: { filesId: string; manifestHash: string; manifestJson: string; blockNumber: number; logIndex: number; txHash: string }) {
     let m: SignedManifest;
     let publisher: string;
     try {
-      m = JSON.parse(ev.manifestJson) as SignedManifest;
+      const parsed = JSON.parse(ev.manifestJson) as unknown;
+      if (isRevocation(parsed)) return this.onRevocation(parsed, ev);
+      m = parsed as SignedManifest;
       publisher = verifyManifest(m);
       if (m.body.filesId.toLowerCase() !== ev.filesId.toLowerCase()) throw new Error("event filesId != manifest filesId");
       if (m.manifestHash.toLowerCase() !== ev.manifestHash.toLowerCase()) throw new Error("event manifestHash != manifest manifestHash");
@@ -171,11 +233,29 @@ export class Indexer {
 
   // ---- seed claims ------------------------------------------------------------------
 
-  liveClaims(): SeedClaimRow[] {
+  /** Every live claim, proven or not (internal: caps, proofs). */
+  allLiveClaims(): SeedClaimRow[] {
     return this.db.liveSeedClaims(this.now() - SEED_CLAIM_TTL_SECONDS);
   }
 
-  addSeedClaim(s: SignedSeedClaim): { accepted: string[]; rejected: string[] } {
+  /** Live claims whose endpoint recently proved it belongs to the claiming wallet. Only these are listed or challenged. */
+  liveClaims(): SeedClaimRow[] {
+    const since = this.now() - PROOF_VALID_SECONDS;
+    return this.allLiveClaims().filter((c) => c.proven_at != null && c.proven_at >= since);
+  }
+
+  seedState(): SeedState {
+    return { proven: this.liveClaims(), passed: this.db.passedSince(this.now() - SEEDER_WINDOW_SECONDS) };
+  }
+
+  /**
+   * Store a signed claim and start proving its endpoint. Nobody can squat an endpoint: an
+   * unproven claim only ever sits in a queue, and the first wallet to prove the endpoint is
+   * really its own replaces everyone else's claims there. A proven claim can't be displaced
+   * until it lapses. Caps per wallet and per posting IP keep the queue (and the dialling it
+   * causes) small.
+   */
+  addSeedClaim(s: SignedSeedClaim, ip: string | null = null): { accepted: string[]; rejected: string[]; proof: "proven" | "pending" | "failed" } {
     let address: string;
     try {
       address = verifySeedClaim(s, this.now());
@@ -183,20 +263,89 @@ export class Indexer {
       throw new HttpError(400, `invalid seed claim: ${(err as Error).message}`);
     }
     const c = s.claim;
-    // PoC stand-in for binding endpoints to wallets: the first live claim on an endpoint
-    // wins, and a different address cannot claim it until that claim expires. A real
-    // deployment would prove control of the endpoint (e.g. a signed handshake over the
-    // BitTorrent connection itself), since anyone can claim an endpoint they don't run.
-    const holder = this.liveClaims().find((l) => l.endpoint === c.endpoint && l.address !== address);
-    if (holder) throw new HttpError(409, `endpoint ${c.endpoint} is already claimed by ${holder.address}`);
+    const live = this.allLiveClaims();
+    const fresh = this.now() - PROOF_VALID_SECONDS;
+    const holder = live.find((l) => l.endpoint === c.endpoint && l.address !== address && l.proven_at != null && l.proven_at >= fresh);
+    if (holder) throw new HttpError(409, `endpoint ${c.endpoint} is proven to belong to another wallet`);
     const existing = this.db.getSeedClaim(address, c.endpoint);
     if (existing && existing.timestamp > c.timestamp) throw new HttpError(409, "a newer claim for this endpoint is already stored");
+    if (!existing || existing.timestamp < this.now() - SEED_CLAIM_TTL_SECONDS) {
+      const mine = new Set(live.filter((l) => l.address === address).map((l) => l.endpoint));
+      if (!mine.has(c.endpoint) && mine.size >= (this.config.maxEndpointsPerAddress ?? 4)) throw new HttpError(429, "this wallet already claims too many endpoints");
+      if (ip && live.filter((l) => l.ip === ip).length >= (this.config.maxClaimsPerIp ?? 16)) throw new HttpError(429, "too many seed claims from this address");
+    }
 
     const unique = [...new Set(c.infohashes)];
     const accepted = unique.filter((h) => this.db.isKnownInfohash(h));
     const rejected = unique.filter((h) => !accepted.includes(h));
-    if (accepted.length) this.db.upsertSeedClaim(address, c.endpoint, c.timestamp, accepted, s.signature);
-    return { accepted, rejected };
+    if (!accepted.length) return { accepted, rejected, proof: "failed" };
+    this.db.upsertSeedClaim(address, c.endpoint, c.timestamp, accepted, s.signature, ip);
+    const row = this.db.getSeedClaim(address, c.endpoint)!;
+    if (row.proven_at != null && row.proven_at >= this.now() - PROOF_REFRESH_SECONDS) return { accepted, rejected, proof: "proven" };
+    if (row.proof_error && row.proof_tried_at != null && row.proof_tried_at > this.now() - PROOF_RETRY_SECONDS) {
+      return { accepted, rejected, proof: row.proven_at != null && row.proven_at >= fresh ? "proven" : "failed" };
+    }
+    this.queueProof(address, c.endpoint);
+    return { accepted, rejected, proof: row.proven_at != null && row.proven_at >= fresh ? "proven" : "pending" };
+  }
+
+  private queueProof(address: string, endpoint: string): void {
+    const key = `${address}|${endpoint}`;
+    if (this.proofKeys.has(key) || this.proofQueue.length >= MAX_PROOFS_QUEUED) return;
+    this.proofKeys.add(key);
+    this.proofQueue.push({ address, endpoint });
+    this.pumpProofs();
+  }
+
+  private pumpProofs(): void {
+    while (this.proofsRunning < MAX_PROOFS_IN_FLIGHT && this.proofQueue.length) {
+      const job = this.proofQueue.shift()!;
+      this.proofsRunning++;
+      void this.proveClaim(job.address, job.endpoint)
+        .catch((err: Error) => this.log(`proof of ${job.endpoint} failed: ${err.message}`))
+        .finally(() => {
+          this.proofsRunning--;
+          this.proofKeys.delete(`${job.address}|${job.endpoint}`);
+          this.pumpProofs();
+          if (this.proofsRunning === 0 && this.proofQueue.length === 0) for (const r of this.proofIdle.splice(0)) r();
+        });
+    }
+  }
+
+  /** Resolves when no proof is running or queued (tests, shutdown). */
+  proofsSettled(): Promise<void> {
+    if (this.proofsRunning === 0 && this.proofQueue.length === 0) return Promise.resolve();
+    return new Promise((r) => this.proofIdle.push(r));
+  }
+
+  /** Dial the claimed endpoint and check that it signs our nonce with the claiming wallet. */
+  async proveClaim(address: string, endpoint: string): Promise<boolean> {
+    const claim = this.db.getSeedClaim(address, endpoint);
+    if (!claim) return false;
+    const triedAt = this.now();
+    const failed = (error: string) => {
+      this.db.setClaimProof(address, endpoint, { provenAt: claim.proven_at ?? null, provenIp: claim.proven_ip ?? null, error, triedAt });
+      return false;
+    };
+    const prove = this.config.prove;
+    if (!prove) return failed("this indexer doesn't check endpoints");
+    let target: string;
+    try {
+      const { host, port } = parseEndpoint(endpoint);
+      // Resolve first, so a host name can't point the indexer at a private network.
+      const ip = isIP(host) ? host : (await lookup(host)).address;
+      if (!this.config.allowPrivateEndpoints && isPrivateAddress(ip)) return failed("a private or local address can't be reached from the internet");
+      target = ip.includes(":") ? `[${ip}]:${port}` : `${ip}:${port}`;
+    } catch (err) {
+      return failed(`can't resolve the endpoint: ${(err as Error).message}`);
+    }
+    const infohash = claim.infohashes[Math.floor(Math.random() * claim.infohashes.length)]!;
+    const r = await prove({ endpoint: target, infohash, timeoutMs: this.config.proveTimeoutMs ?? 15_000 });
+    if (!r.ok) return failed(r.error);
+    if (getAddress(r.address) !== getAddress(address)) return failed(`the endpoint belongs to ${r.address}`);
+    this.db.setClaimProof(address, endpoint, { provenAt: this.now(), provenIp: r.ip, error: null, triedAt });
+    this.db.dropOtherClaims(endpoint, address);
+    return true;
   }
 
   // ---- challenges & points -----------------------------------------------------------
@@ -204,7 +353,7 @@ export class Indexer {
   async challengeRound(): Promise<void> {
     const fn = this.config.challenge;
     if (!fn) return;
-    const live = this.liveClaims();
+    const live = this.liveClaims(); // proven endpoints only
     this.db.pruneSeedClaims(this.now() - 24 * 3600);
     const seedersPer = new Map<string, number>();
     for (const c of live) for (const h of c.infohashes) seedersPer.set(h, (seedersPer.get(h) ?? 0) + 1);
@@ -228,12 +377,15 @@ export class Indexer {
         // Trust only our own view of what was asked, not fields echoed by the challenger.
         const at = this.now();
         const row = { ...result, endpoint: claim.endpoint, infohash, pieceIndex, address: claim.address, at };
+        // Points are capped per wallet and per network: a hundred wallets behind one home
+        // connection (or one /64) earn what one does.
+        const net = netPrefix(claim.proven_ip ?? "") ?? `endpoint:${claim.endpoint}`;
         let awarded = 0;
         if (row.ok) {
-          const used = this.db.awardedSince(claim.address, at - 3600);
+          const used = Math.max(this.db.awardedSince(claim.address, at - 3600), this.db.awardedToNetSince(net, at - 3600));
           awarded = Math.max(0, Math.min(challengePoints(seedersPer.get(infohash) ?? 1), POINTS_CAP_PER_HOUR - used));
         }
-        this.db.insertChallenge(row, awarded);
+        this.db.insertChallenge(row, awarded, net);
       }),
     );
   }
@@ -302,7 +454,7 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
     tick();
   };
 
-  const server = await startHttp(ix, config.host, config.port);
+  const server = await startHttp(ix, config.host, config.port, { rateLimits: config.rateLimits, proxySecret: config.proxySecret });
   loop(syncOnce, config.pollMs);
   if (config.challenge && config.challengeIntervalMs > 0) {
     const t = setTimeout(() => {
@@ -316,6 +468,7 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
     url: server.url,
     syncOnce,
     challengeOnce,
+    proofsSettled: () => ix.proofsSettled(),
     async stop() {
       if (stopped) return;
       // Wait for in-flight passes (they are queued behind these no-ops), then stop.
@@ -324,6 +477,7 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
       for (const t of timers) clearTimeout(t);
       timers.clear();
       await pending;
+      await ix.proofsSettled();
       await server.close();
       ix.close();
     },

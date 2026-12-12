@@ -1,6 +1,25 @@
-import type { CatalogEntry, ModelDetail, SeederView } from "../api.js";
-import { licenseIsRedistributable, upstreamOf, type SignedManifest } from "../manifest.js";
+import type { CatalogEntry, FileMatch, ManifestSummary, ModelDetail, SeederView } from "../api.js";
+import { licenseIsRedistributable, upstreamOf, type SignedManifest, type SignedRevocation } from "../manifest.js";
 import type { IndexerDb, SeedClaimRow } from "./db.js";
+
+/**
+ * Read-only views over the indexer database. The indexer is a dumb, verifiable mirror: it
+ * applies no trust list and delists nothing. It orders the catalog by things anyone can check
+ * (the upstream match, seeders that passed a challenge), never by attester count, which costs
+ * nothing to inflate, and it exposes every manifest and attester so clients rank by their own
+ * trust.
+ */
+
+/** Seeders are counted only when their latest challenge in this window passed. */
+export const SEEDER_WINDOW_SECONDS = 30 * 60;
+
+/** What the views need to know about live seeding: proven claims, and who passed recently. */
+export interface SeedState {
+  /** Live claims whose endpoint proved it belongs to the claiming wallet. */
+  proven: SeedClaimRow[];
+  /** "address|endpoint" → unix seconds of the latest passed challenge in the window. */
+  passed: Map<string, number>;
+}
 
 /**
  * Blobs that must be covered for a claim to count as a seeder of a model: every file
@@ -26,53 +45,117 @@ export function coversAll(claim: SeedClaimRow, blobs: Map<string, Set<string>>):
   return true;
 }
 
-export function buildEntry(db: IndexerDb, filesId: string, live: SeedClaimRow[]): CatalogEntry | undefined {
-  const rows = db.manifestsFor(filesId);
-  const latest = rows[0];
-  if (!latest) return undefined;
+export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): CatalogEntry | undefined {
+  const rows = db.manifestsFor(filesId); // oldest first
+  if (!rows.length) return undefined;
+  const revoked = db.revokedHashes(filesId, rows);
+  const byManifest = db.attestersByManifest(filesId);
+  const live = rows.filter((r) => !revoked.has(r.manifest_hash));
+  // The name and licence come from the earliest manifest that still stands: a later publisher
+  // can't rename someone else's files by publishing the same filesId again.
+  const named = live[0] ?? rows[0]!;
+  const namedManifest = JSON.parse(named.json) as SignedManifest;
   const publishers = [...new Set(rows.map((r) => r.publisher))];
-  const attesters = [...new Set([...publishers, ...db.attestersFor(filesId)])];
+  const attesters = [...new Set([...publishers, ...[...byManifest.values()].flat()])];
   const flags = rows.map((r) => r.upstream_verified);
   const upstreamVerified = flags.includes(1) ? true : flags.includes(0) ? false : null;
   const blobs = requiredBlobs(db, filesId);
-  const latestManifest = JSON.parse(latest.json) as SignedManifest;
-  const up = upstreamOf(latestManifest.body);
+  const up = upstreamOf(namedManifest.body);
+  const covering = seeds.proven.filter((c) => coversAll(c, blobs));
+  const manifests: ManifestSummary[] = rows.map((r) => ({
+    manifestHash: r.manifest_hash,
+    publisher: r.publisher,
+    name: r.name,
+    license: r.license,
+    blockNumber: r.block_number,
+    logIndex: r.log_index,
+    revoked: revoked.has(r.manifest_hash),
+    attesters: (byManifest.get(r.manifest_hash) ?? []).filter((a) => a !== r.publisher),
+  }));
+  const seeders = covering.filter((c) => seeds.passed.has(`${c.address}|${c.endpoint}`)).length;
   return {
-    filesId: latest.files_id,
-    name: latest.name,
-    kind: latestManifest.body.kind,
-    license: latest.license,
-    licenseRedistributable: licenseIsRedistributable(latest.license),
-    totalSize: latestManifest.body.files.reduce((n, f) => n + f.size, 0),
-    manifestHash: latest.manifest_hash,
+    filesId: named.files_id,
+    name: named.name,
+    kind: namedManifest.body.kind,
+    license: named.license,
+    licenseRedistributable: licenseIsRedistributable(named.license),
+    totalSize: namedManifest.body.files.reduce((n, f) => n + f.size, 0),
+    manifestHash: named.manifest_hash,
     publishers,
     attesters,
     upstreamVerified,
     ...(up ? { upstream: `${up.source}:${up.repo}` } : {}),
-    seeders: live.filter((c) => coversAll(c, blobs)).length,
+    seeders,
+    claimedSeeders: covering.length - seeders,
+    manifests,
+    publishersDisagree: new Set(rows.map((r) => `${r.name}\u0000${r.license}`)).size > 1,
+    revoked: live.length === 0,
   };
 }
 
-export function catalog(db: IndexerDb, live: SeedClaimRow[], q?: string): CatalogEntry[] {
+/** Upstream-verified first, then seeders that passed a challenge, then name. Never attester count. */
+export function rankCatalog(entries: CatalogEntry[]): CatalogEntry[] {
+  const up = (e: CatalogEntry) => (e.revoked ? -1 : e.upstreamVerified === true ? 1 : 0);
+  return [...entries].sort((a, b) => up(b) - up(a) || b.seeders - a.seeders || a.name.localeCompare(b.name) || a.filesId.localeCompare(b.filesId));
+}
+
+export function catalog(db: IndexerDb, seeds: SeedState, q?: string): CatalogEntry[] {
   const needle = q?.trim().toLowerCase();
   const out: CatalogEntry[] = [];
   for (const filesId of db.allFilesIds()) {
-    const e = buildEntry(db, filesId, live);
+    const e = buildEntry(db, filesId, seeds);
     if (!e) continue;
-    if (needle && ![e.name, e.filesId, e.license, ...e.publishers].some((s) => s.toLowerCase().includes(needle))) continue;
+    const names = e.manifests?.map((m) => m.name) ?? [e.name];
+    if (needle && ![...names, e.filesId, e.license, ...e.publishers].some((s) => s.toLowerCase().includes(needle))) continue;
     out.push(e);
   }
-  return out.sort((a, b) => b.attesters.length - a.attesters.length || b.seeders - a.seeders || a.name.localeCompare(b.name));
+  return rankCatalog(out);
 }
 
-export function modelDetail(db: IndexerDb, filesId: string, live: SeedClaimRow[]): ModelDetail | undefined {
-  const entry = buildEntry(db, filesId, live);
+export function modelDetail(db: IndexerDb, filesId: string, seeds: SeedState): ModelDetail | undefined {
+  const entry = buildEntry(db, filesId, seeds);
   if (!entry) return undefined;
   const manifests = db.manifestsFor(filesId).map((r) => JSON.parse(r.json) as SignedManifest);
+  const revocations = db.revocationsFor(filesId).map((r) => JSON.parse(r.json) as SignedRevocation);
   const blobs = requiredBlobs(db, filesId);
   const allHashes = new Set([...blobs.values()].flatMap((s) => [...s]));
-  const seeders: SeederView[] = live
+  // Only proven endpoints are handed out: the indexer never sends downloaders to an address
+  // whose owner didn't prove they run a seeder there.
+  const seeders: SeederView[] = seeds.proven
     .filter((c) => c.infohashes.some((h) => allHashes.has(h)))
-    .map((c) => ({ address: c.address, endpoint: c.endpoint, lastSeen: c.timestamp, infohashes: c.infohashes.filter((h) => allHashes.has(h)) }));
-  return { entry, manifests, seeders, torrents: db.storedTorrents([...allHashes]) };
+    .map((c) => ({
+      address: c.address,
+      endpoint: c.endpoint,
+      lastSeen: c.timestamp,
+      infohashes: c.infohashes.filter((h) => allHashes.has(h)),
+      passedAt: seeds.passed.get(`${c.address}|${c.endpoint}`) ?? null,
+    }))
+    .sort((a, b) => (b.passedAt ?? 0) - (a.passedAt ?? 0));
+  return { entry, manifests, revocations, seeders, torrents: db.storedTorrents([...allHashes]) };
+}
+
+/** Every manifest that contains a file with this SHA-256. */
+export function filesBySha(db: IndexerDb, sha256: string): FileMatch[] {
+  const out: FileMatch[] = [];
+  const revokedByFiles = new Map<string, Set<string>>();
+  for (const r of db.filesBySha(sha256)) {
+    const row = db.manifestRow(r.manifest_hash);
+    if (!row) continue;
+    const m = JSON.parse(row.json) as SignedManifest;
+    let revoked = revokedByFiles.get(r.files_id);
+    if (!revoked) revokedByFiles.set(r.files_id, (revoked = db.revokedHashes(r.files_id)));
+    const up = upstreamOf(m.body);
+    out.push({
+      sha256,
+      filesId: r.files_id,
+      manifestHash: r.manifest_hash,
+      name: row.name,
+      kind: m.body.kind,
+      publisher: row.publisher,
+      path: r.path,
+      ...(up ? { upstream: `${up.source}:${up.repo}@${up.revision}` } : {}),
+      revoked: revoked.has(r.manifest_hash),
+    });
+  }
+  return out;
 }

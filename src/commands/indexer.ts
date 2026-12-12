@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { challengePiece } from "../challenge.js";
+import { proveEndpoint } from "../proof.js";
 import { startIndexer } from "../indexer/index.js";
 
 const USAGE = `halo-share indexer --rpc <url> --registry <address> [options]
@@ -17,6 +19,12 @@ Options:
   --poll <ms>                 Chain poll interval (default 4000)
   --hf-witness                Check declared Hugging Face upstreams
   --challenge-interval <ms>   Piece challenge interval, 0 disables (default 300000)
+  --confirmations <n>         Stay this many blocks behind the head (default 10)
+  --allow-private-endpoints   Dial seed claims on private / loopback addresses (local test mesh only)
+  --proxy-secret-file <path>  Shared secret of a trusted gateway in front of this indexer (or
+                              HALO_INDEXER_PROXY_SECRET). Requests carrying x-halo-proxy-secret
+                              equal to it are taken to come from x-halo-client-ip; without it
+                              both headers are ignored.
 `;
 
 function int(value: string | undefined, name: string, fallback: number): number {
@@ -39,6 +47,9 @@ export async function cmdIndexer(args: string[]): Promise<number> {
       poll: { type: "string" },
       "hf-witness": { type: "boolean", default: false },
       "challenge-interval": { type: "string" },
+      confirmations: { type: "string" },
+      "allow-private-endpoints": { type: "boolean", default: false },
+      "proxy-secret-file": { type: "string" },
       help: { type: "boolean", default: false },
     },
   });
@@ -53,6 +64,8 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     return 2;
   }
   const challengeIntervalMs = int(values["challenge-interval"], "challenge-interval", 300_000);
+  const proxySecret = (values["proxy-secret-file"] ? readFileSync(values["proxy-secret-file"], "utf8") : (process.env.HALO_INDEXER_PROXY_SECRET ?? "")).trim();
+  if (values["proxy-secret-file"] && proxySecret.length < 16) throw new Error("--proxy-secret-file must hold a secret of at least 16 characters");
   const ix = await startIndexer({
     rpcUrl,
     registry,
@@ -64,6 +77,10 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     hfWitness: values["hf-witness"],
     challenge: challengeIntervalMs > 0 ? challengePiece : null,
     challengeIntervalMs,
+    prove: proveEndpoint,
+    confirmations: int(values.confirmations, "confirmations", 10),
+    allowPrivateEndpoints: values["allow-private-endpoints"],
+    ...(proxySecret ? { proxySecret } : {}),
     // Sync and challenge failures go to stderr with a timestamp, so a rate-limited RPC is visible.
     log: (m) => console.error(`${new Date().toISOString()} [indexer] ${m}`),
   });

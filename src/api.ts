@@ -1,4 +1,4 @@
-import type { SignedManifest } from "./manifest.js";
+import type { SignedManifest, SignedRevocation } from "./manifest.js";
 import type { TorrentInfo } from "./torrent.js";
 
 /**
@@ -6,33 +6,92 @@ import type { TorrentInfo } from "./torrent.js";
  * at any number of them (HALO_MODELS_INDEXERS=url1,url2). Nothing here is authoritative:
  * clients re-verify manifests and file hashes themselves.
  *
- *   GET  /health                     → { ok, registry, chainId, syncedBlock }
+ *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, confirmations, fingerprint, fingerprintBlock }
+ *   GET  /fingerprint?block=<n>      → { block, fingerprint }  (n <= syncedBlock), to compare indexers at one block
  *   GET  /catalog?q=<text>           → CatalogEntry[]
  *   GET  /models/:filesId            → ModelDetail            (404 if unknown)
+ *   GET  /files/:sha256              → FileMatch[]: every manifest that contains this file
  *   GET  /torrents/:infohash         → .torrent bytes (application/x-bittorrent)
  *   POST /torrents                   ← .torrent bytes; accepted only if a known manifest
  *                                      references that infohash and name/length match
  *                                      → { infohash }
- *   POST /seeds                      ← SignedSeedClaim JSON → { accepted: string[], rejected: string[] }
+ *   POST /seeds                      ← SignedSeedClaim JSON → { accepted, rejected, proof: "proven" | "pending" | "failed" }
+ *                                      The endpoint is dialled and must prove it belongs to the
+ *                                      claiming wallet (BEP 10 "halo_proof") before it is listed.
+ * Writes and probes are rate limited per caller IP (HTTP 429 with retry-after).
  *   GET  /points                     → PointsRow[]
  *   GET  /challenges?limit=<n>       → ChallengeResult[] (most recent first)
  */
 
+/** One manifest for a model, summarised so clients can apply their own trust without fetching each detail. */
+export interface ManifestSummary {
+  manifestHash: string;
+  publisher: string;
+  name: string;
+  license: string;
+  blockNumber: number;
+  logIndex: number;
+  /** Withdrawn by its own publisher with a signed revocation. */
+  revoked: boolean;
+  /** Addresses that attested this exact manifest on-chain (the publisher is not repeated here). */
+  attesters: string[];
+}
+
 export interface CatalogEntry {
   filesId: string;
-  name: string; // from the most recent manifest
+  /** From the earliest (block, logIndex) manifest that isn't revoked. Clients that trust a publisher pick that publisher's name instead (see manifests). */
+  name: string;
   /** "ollama" (an Ollama model), "files" (plain GGUF files) or "repo" (a repository snapshot, e.g. safetensors). Absent from older indexers: assume "ollama". */
   kind?: "ollama" | "files" | "repo";
   license: string;
   licenseRedistributable: boolean;
   totalSize: number;
-  manifestHash: string; // most recent
+  /** The manifest the name and licence come from (see name). */
+  manifestHash: string;
   publishers: string[];
-  attesters: string[]; // distinct addresses that attested on-chain (publishers count too)
-  upstreamVerified: boolean | null; // null = no upstream declared or not checked
+  /** Distinct addresses that attested on-chain (publishers count too). Never a ranking signal by itself: addresses are free. */
+  attesters: string[];
+  /** This indexer's own upstream check (a hint: clients check the upstream themselves). null = no upstream declared or not checked. */
+  upstreamVerified: boolean | null;
   /** The latest manifest's declared upstream ("huggingface:org/repo"), so clients know they can fall back to it. Absent from older indexers. */
   upstream?: string;
-  seeders: number; // live seed claims covering all of this model's blobs
+  /** Seeders covering all of this model's files whose endpoint is proven and whose latest challenge (in the last 30 min) passed. */
+  seeders: number;
+  /** Proven endpoints covering every file that haven't passed a challenge yet. Absent from older indexers. */
+  claimedSeeders?: number;
+  /** Every manifest for these files, oldest first. Absent from older indexers. */
+  manifests?: ManifestSummary[];
+  /** Manifests for these files disagree on the name or licence. */
+  publishersDisagree?: boolean;
+  /** Every manifest for these files was revoked by its publisher. */
+  revoked?: boolean;
+}
+
+/** A manifest that contains a given file (GET /files/:sha256). */
+export interface FileMatch {
+  sha256: string;
+  filesId: string;
+  manifestHash: string;
+  name: string;
+  kind: "ollama" | "files" | "repo";
+  publisher: string;
+  /** The file's path in that manifest. */
+  path: string;
+  /** Declared upstream ("huggingface:org/repo@commit"), unchecked. */
+  upstream?: string;
+  revoked: boolean;
+}
+
+export interface Health {
+  ok: boolean;
+  registry: string;
+  chainId: number;
+  syncedBlock: number;
+  /** Blocks this indexer stays behind the chain head. Absent from older indexers. */
+  confirmations?: number;
+  /** Digest of manifests, revocations and attestations up to fingerprintBlock. Absent from older indexers. */
+  fingerprint?: string;
+  fingerprintBlock?: number;
 }
 
 export interface SeederView {
@@ -40,11 +99,16 @@ export interface SeederView {
   endpoint: string;
   lastSeen: number;
   infohashes: string[];
+  /** Unix seconds of the latest passed challenge (last 30 min), or null if not challenged yet. Absent from older indexers. */
+  passedAt?: number | null;
 }
 
 export interface ModelDetail {
   entry: CatalogEntry;
   manifests: SignedManifest[];
+  /** Signed revocations for these files, so clients can verify them. Absent from older indexers. */
+  revocations?: SignedRevocation[];
+  /** Only endpoints that proved they belong to the claiming wallet. */
   seeders: SeederView[];
   torrents: string[]; // infohashes whose .torrent file this indexer can serve
 }

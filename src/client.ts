@@ -4,6 +4,8 @@ import {
   TORRENT_CONTENT_TYPE,
   type CatalogEntry,
   type ChallengeResult,
+  type FileMatch,
+  type Health,
   type ModelDetail,
   type PointsRow,
   type SeederView,
@@ -17,12 +19,7 @@ import {
  *   - POSTs go to all and succeed if at least one indexer accepted.
  */
 
-export interface Health {
-  ok: boolean;
-  registry: string;
-  chainId: number;
-  syncedBlock: number;
-}
+export type { Health } from "./api.js";
 
 export interface PostResult<T> {
   url: string;

@@ -108,6 +108,18 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     return new Response(JSON.stringify({ siblings }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
 
+  // Endpoint ownership: who really runs a seeder at each address.
+  const owners = new Map<string, string>([
+    ["10.0.0.1:6881", seederA.address],
+    ["10.0.0.2:6881", seederB.address],
+  ]);
+  const proveCalls: string[] = [];
+  const prove = async ({ endpoint }: { endpoint: string }) => {
+    proveCalls.push(endpoint);
+    const owner = owners.get(endpoint);
+    return owner ? { ok: true as const, address: owner, ip: endpoint.split(":")[0]!, ms: 1 } : { ok: false as const, error: "connection refused", ms: 1 };
+  };
+
   const logs: string[] = [];
   let ix: Awaited<ReturnType<typeof startIndexer>> | undefined;
   try {
@@ -141,6 +153,9 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       pollMs: 60_000,
       challenge,
       challengeIntervalMs: 3_600_000,
+      prove,
+      confirmations: 0,
+      allowPrivateEndpoints: true,
       hfWitness: true,
       fetchImpl: fetchStub,
       now: () => nowS,
@@ -150,11 +165,19 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     const base = ix.url;
     const filesId = main.signed.body.filesId;
 
-    await t.test("health reports sync state", async () => {
-      const h = await getJson<{ ok: boolean; chainId: number; syncedBlock: number }>(`${base}/health`);
+    await t.test("health reports sync state and a fingerprint that can be asked for at any synced block", async () => {
+      const h = await getJson<{ ok: boolean; chainId: number; syncedBlock: number; fingerprint: string; fingerprintBlock: number; confirmations: number }>(`${base}/health`);
       assert.equal(h.ok, true);
       assert.equal(h.chainId, 31337);
       assert.ok(h.syncedBlock > 0);
+      assert.equal(h.confirmations, 0);
+      assert.equal(h.fingerprintBlock, h.syncedBlock);
+      assert.match(h.fingerprint, /^0x[0-9a-f]{64}$/);
+      const same = await getJson<{ block: number; fingerprint: string }>(`${base}/fingerprint?block=${h.syncedBlock}`);
+      assert.equal(same.fingerprint, h.fingerprint);
+      const before = await getJson<{ block: number; fingerprint: string }>(`${base}/fingerprint?block=1`);
+      assert.notEqual(before.fingerprint, h.fingerprint);
+      assert.equal((await fetch(`${base}/fingerprint?block=${h.syncedBlock + 100}`)).status, 409);
     });
 
     await t.test("catalog shows the model with publisher + attester; forged manifest ignored", async () => {
@@ -170,6 +193,10 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.deepEqual(new Set(e.attesters), new Set([publisher.address, await attester.getAddress()]));
       assert.equal(e.upstreamVerified, null);
       assert.equal(e.seeders, 0);
+      assert.equal(e.publishersDisagree, false);
+      assert.equal(e.revoked, false);
+      assert.equal(e.manifests?.length, 1);
+      assert.deepEqual(e.manifests![0]!.attesters, [await attester.getAddress()]);
       assert.equal(e.totalSize, main.signed.body.files.reduce((n, f) => n + f.size, 0));
       const detail = await getJson<ModelDetail>(`${base}/models/${filesId}`);
       assert.equal(detail.manifests.length, 1);
@@ -214,66 +241,95 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     const claim = (w: Wallet | HDNodeWallet, endpoint: string, infohashes: string[]) =>
       signSeedClaim({ type: "halo-models/seed-claim", version: 1, address: w.address, endpoint, infohashes, timestamp: nowS }, w);
 
-    await t.test("seed claims: accepted, unknown infohashes rejected, endpoint hijack rejected", async () => {
+    await t.test("seed claims: only proven endpoints are listed; squatting someone else's endpoint never works", async () => {
       const unknown = "f".repeat(40);
+      // The hijacker claims A's endpoint first: the claim is queued, the proof answers with A's wallet, so it never lists.
+      const early = await post(`${base}/seeds`, JSON.stringify(await claim(hijacker, "10.0.0.1:6881", mainHashes)), "application/json");
+      assert.equal(early.status, 200);
+      assert.equal(early.json.proof, "pending");
+      await ix!.proofsSettled();
+      assert.equal((await getJson<ModelDetail>(`${base}/models/${filesId}`)).seeders.length, 0);
+
       const r = await post(`${base}/seeds`, JSON.stringify(await claim(seederA, "10.0.0.1:6881", [...mainHashes, unknown])), "application/json");
-      assert.equal(r.status, 200);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
       assert.deepEqual(new Set(r.json.accepted as string[]), new Set(mainHashes));
       assert.deepEqual(r.json.rejected, [unknown]);
+      await ix!.proofsSettled();
 
+      // Proven now: the hijacker can't take it over, and its stale claim is gone.
       const hijack = await post(`${base}/seeds`, JSON.stringify(await claim(hijacker, "10.0.0.1:6881", mainHashes)), "application/json");
       assert.equal(hijack.status, 409);
+
+      // Nobody answers at this address: stored, never listed.
+      const ghost = Wallet.createRandom();
+      await post(`${base}/seeds`, JSON.stringify(await claim(ghost, "10.0.0.9:6881", mainHashes)), "application/json");
+      await ix!.proofsSettled();
 
       const bad = await claim(seederB, "10.0.0.2:6881", mainHashes);
       bad.claim.endpoint = "10.0.0.3:6881"; // signature no longer matches
       assert.equal((await post(`${base}/seeds`, JSON.stringify(bad), "application/json")).status, 400);
 
+      // Proven but not challenged yet: listed for downloads, not yet counted as sharing.
       const e = (await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!;
-      assert.equal(e.seeders, 1);
+      assert.equal(e.seeders, 0);
+      assert.equal(e.claimedSeeders, 1);
       const d = await getJson<ModelDetail>(`${base}/models/${filesId}`);
-      assert.equal(d.seeders.length, 1);
-      assert.equal(d.seeders[0]!.address, seederA.address);
+      assert.deepEqual(d.seeders.map((x) => x.address), [seederA.address]);
+      assert.equal(d.seeders[0]!.passedAt, null);
       assert.deepEqual(new Set(d.torrents), new Set(mainHashes));
     });
 
-    await t.test("challenges award points with the scarcity bonus and an hourly cap", async () => {
+    await t.test("challenges: seeders count once they pass; points have a scarcity bonus and an hourly cap per wallet and per network", async () => {
       await ix!.challengeOnce();
       assert.equal(challengeCalls.length, 1);
       assert.equal(challengeCalls[0]!.endpoint, "10.0.0.1:6881");
       assert.ok(mainHashes.includes(challengeCalls[0]!.info.infohash));
       let pts = await getJson<PointsRow[]>(`${base}/points`);
       assert.deepEqual(pts, [{ address: seederA.address, points: 20, passed: 1, failed: 0 }]); // n=1 → 20
+      assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 1);
 
       // Second seeder covering the same blobs, failing its challenges.
       const r = await post(`${base}/seeds`, JSON.stringify(await claim(seederB, "10.0.0.2:6881", mainHashes)), "application/json");
       assert.equal(r.status, 200);
+      await ix!.proofsSettled();
       failEndpoints = new Set(["10.0.0.2:6881"]);
       await ix!.challengeOnce();
       pts = await getJson<PointsRow[]>(`${base}/points`);
       assert.deepEqual(pts.find((p) => p.address === seederA.address), { address: seederA.address, points: 35, passed: 2, failed: 0 }); // n=2 → 15
       assert.deepEqual(pts.find((p) => p.address === seederB.address), { address: seederB.address, points: 0, passed: 0, failed: 1 });
-      assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 2);
+      // B failed its latest challenge, so it isn't counted.
+      const e = (await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!;
+      assert.equal(e.seeders, 1);
+      assert.equal(e.claimedSeeders, 1);
 
+      // Now B serves pieces too, from the same /24 as A: together they share one hourly cap.
+      failEndpoints = new Set();
       for (let i = 0; i < 8; i++) await ix!.challengeOnce();
       pts = await getJson<PointsRow[]>(`${base}/points`);
-      assert.equal(pts.find((p) => p.address === seederA.address)!.points, 100); // capped per hour
-      assert.equal(pts.find((p) => p.address === seederA.address)!.passed, 10);
+      const a = pts.find((p) => p.address === seederA.address)!;
+      const b = pts.find((p) => p.address === seederB.address)!;
+      assert.equal(a.points + b.points, 100, "one cap for the whole /24 within the hour");
+      assert.equal(a.passed, 10);
+      assert.ok(b.passed >= 8);
+      assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 2);
 
       const recent = await getJson<ChallengeResult[]>(`${base}/challenges?limit=3`);
       assert.equal(recent.length, 3);
       assert.ok(recent.every((c) => typeof c.at === "number" && typeof c.address === "string"));
 
-      // An hour later the cap resets.
+      // An hour later the cap resets (claims re-posted, proofs still fresh).
       nowS += 3601;
       for (const w of [seederA, seederB]) {
         await post(`${base}/seeds`, JSON.stringify(await claim(w, w === seederA ? "10.0.0.1:6881" : "10.0.0.2:6881", mainHashes)), "application/json");
       }
+      await ix!.proofsSettled();
+      const before = (await getJson<PointsRow[]>(`${base}/points`)).reduce((n, p) => n + p.points, 0);
       await ix!.challengeOnce();
-      pts = await getJson<PointsRow[]>(`${base}/points`);
-      assert.equal(pts.find((p) => p.address === seederA.address)!.points, 115);
+      const after = (await getJson<PointsRow[]>(`${base}/points`)).reduce((n, p) => n + p.points, 0);
+      assert.equal(after - before, 30); // two seeders, n=2 → 15 each
     });
 
-    await t.test("seed claims expire; an expired endpoint can be claimed by someone else", async () => {
+    await t.test("seed claims expire; an expired endpoint is only listed again for the wallet that proves it", async () => {
       nowS += SEED_CLAIM_TTL_SECONDS + 1;
       assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 0);
       assert.equal((await getJson<ModelDetail>(`${base}/models/${filesId}`)).seeders.length, 0);
@@ -282,6 +338,27 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.equal(challengeCalls.length, before);
       const r = await post(`${base}/seeds`, JSON.stringify(await claim(hijacker, "10.0.0.1:6881", mainHashes)), "application/json");
       assert.equal(r.status, 200);
+      await ix!.proofsSettled();
+      assert.equal((await getJson<ModelDetail>(`${base}/models/${filesId}`)).seeders.length, 0);
+    });
+
+    await t.test("caps: endpoints per wallet", async () => {
+      const greedy = Wallet.createRandom();
+      for (let i = 0; i < 4; i++) {
+        const r = await post(`${base}/seeds`, JSON.stringify(await claim(greedy, `10.1.0.${i}:6881`, mainHashes)), "application/json");
+        assert.equal(r.status, 200);
+      }
+      const fifth = await post(`${base}/seeds`, JSON.stringify(await claim(greedy, "10.1.0.9:6881", mainHashes)), "application/json");
+      assert.equal(fifth.status, 429);
+      await ix!.proofsSettled();
+    });
+
+    await t.test("files by hash: every manifest containing a file", async () => {
+      const weights = main.signed.body.files.find((f) => f.mediaType === "application/vnd.ollama.image.model")!;
+      const hits = await getJson<Array<{ filesId: string; manifestHash: string; path: string; revoked: boolean }>>(`${base}/files/${weights.sha256}`);
+      assert.deepEqual(hits.map((h) => [h.filesId, h.manifestHash, h.path, h.revoked]), [[filesId, main.signed.manifestHash, weights.path, false]]);
+      assert.deepEqual(await getJson(`${base}/files/${"0".repeat(64)}`), []);
+      assert.equal((await fetch(`${base}/files/nothex`)).status, 400);
     });
 
     await t.test("misc HTTP behaviour", async () => {
