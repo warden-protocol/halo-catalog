@@ -54,6 +54,14 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         </div>
       </header>
 
+      {!!form.resetOnLoad?.length && (
+        <Notice tone="warn">
+          <span data-settings-reset>
+            Some saved settings couldn't be read and were set back to their defaults: {form.resetOnLoad.join(", ")}. Everything else was kept. Check them below and save.
+          </span>
+        </Notice>
+      )}
+
       <form
         className="form"
         onSubmit={(e) => {

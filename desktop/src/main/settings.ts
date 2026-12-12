@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { writeFileAtomic } from "../../../src/atomic.js";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import { getAddress, isAddress } from "ethers";
@@ -208,36 +208,117 @@ export function migrateIndexers(s: Settings): Settings {
   return { ...s, indexers: kept.length ? kept : [...DEFAULT_SETTINGS.indexers], rpcUrl };
 }
 
+/** What Settings calls each saved field, for "these were reset". */
+const FIELD_LABELS: Record<keyof Settings, string> = {
+  indexers: "indexers",
+  rpcUrl: "network (RPC) address",
+  registry: "registry address",
+  engine: "torrent engine",
+  listenPort: "listening port",
+  advertiseHost: "public address",
+  startAtLogin: "start at login",
+  shared: "shared models",
+  modelFolders: "model folders",
+  downloadDir: "download folder",
+  trusted: "trusted publishers",
+  dht: "DHT",
+  downloadLimit: "download limit",
+  uploadLimit: "upload limit",
+  dismissedTrusted: "removed built-in publishers",
+  resetOnLoad: "",
+};
+/** Lists where one bad entry costs only that entry, not the list. */
+const LIST_FIELDS = new Set<keyof Settings>(["indexers", "trusted"]);
+
+/**
+ * Read a saved settings file field by field: every field that validates is kept, and one that
+ * doesn't falls back to its default (a list loses only its bad entries). One bad value never
+ * costs the rest, in particular not the shared models, model folders or trusted publishers.
+ * `reset` names what was reset, in Settings' words.
+ */
+export function recoverSettings(raw: unknown, defaults: Settings = DEFAULT_SETTINGS): { settings: Settings; reset: string[] } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { settings: validateSettings({ ...defaults }), reset: ["everything (the settings file couldn't be read)"] };
+  const saved = raw as Record<string, unknown>;
+  let acc = validateSettings({ ...defaults });
+  const reset: string[] = [];
+  for (const key of Object.keys(FIELD_LABELS) as Array<keyof Settings>) {
+    if (key === "resetOnLoad" || !(key in saved)) continue;
+    const attempt = (value: unknown): Settings | null => {
+      try {
+        return validateSettings({ ...acc, [key]: value });
+      } catch {
+        return null;
+      }
+    };
+    const whole = attempt(saved[key]);
+    if (whole) {
+      acc = whole;
+      continue;
+    }
+    const value = saved[key];
+    if (LIST_FIELDS.has(key) && Array.isArray(value)) {
+      const good = value.filter((el) => attempt([el]) !== null);
+      const kept = attempt(good);
+      if (kept) {
+        acc = kept;
+        const dropped = value.length - good.length;
+        reset.push(`${FIELD_LABELS[key]} (${dropped} entr${dropped === 1 ? "y" : "ies"} dropped)`);
+        continue;
+      }
+    }
+    reset.push(FIELD_LABELS[key]);
+  }
+  return { settings: acc, reset };
+}
+
 export class SettingsStore {
   private current: Settings = { ...DEFAULT_SETTINGS };
   private readonly file: string;
+  /** What the last load() had to reset (shown in Settings until the next save). */
+  private reset: string[] = [];
 
   constructor(dir: string) {
     this.file = join(dir, "settings.json");
   }
 
   async load(): Promise<Settings> {
-    try {
-      const raw = JSON.parse(await readFile(this.file, "utf8"));
-      // A download folder that no longer validates falls back to the default; it never costs the other settings.
-      try {
-        validDownloadDir(raw?.downloadDir);
-      } catch {
-        delete raw.downloadDir;
-      }
-      this.current = withDefaultTrusted(migrateIndexers(validateSettings({ ...DEFAULT_SETTINGS, ...raw })));
-    } catch {
+    this.reset = [];
+    const text = await readFile(this.file, "utf8").catch(() => null);
+    if (text === null) {
+      // No settings yet: a first run.
       this.current = withDefaultTrusted({ ...DEFAULT_SETTINGS });
+      return this.get();
+    }
+    let raw: unknown = null;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      // Not JSON at all: recoverSettings reports it.
+    }
+    const { settings, reset } = recoverSettings(raw);
+    this.current = withDefaultTrusted(migrateIndexers(settings));
+    this.reset = reset;
+    if (reset.length) {
+      // Keep what was there, so nothing is lost when the next save overwrites the file.
+      await copyFile(this.file, `${this.file}.invalid`).catch(() => undefined);
+      console.warn(`settings: reset to default: ${reset.join(", ")} (the file as it was is kept as settings.json.invalid)`);
     }
     return this.get();
   }
 
+  /** What the last load() reset, in Settings' words. Empty after a save. */
+  resetOnLoad(): string[] {
+    return [...this.reset];
+  }
+
   get(): Settings {
-    return structuredClone(this.current);
+    const s = structuredClone(this.current);
+    return this.reset.length ? { ...s, resetOnLoad: [...this.reset] } : s;
   }
 
   async save(next: Settings): Promise<Settings> {
     const valid = validateSettings(next);
+    this.reset = [];
     this.current = withDefaultTrusted({ ...valid, dismissedTrusted: dismissedDefaults(this.current, valid) });
     await mkdir(dirname(this.file), { recursive: true });
     await writeFileAtomic(this.file, JSON.stringify(this.current, null, 2), { mode: 0o600 });
