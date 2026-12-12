@@ -1,4 +1,4 @@
-import type { CatalogEntry, FileMatch, ManifestSummary, ModelDetail, SeederView } from "../api.js";
+import type { CatalogEntry, CatalogProof, FileMatch, ManifestSummary, ModelDetail, ModelOnChain, SeederView } from "../api.js";
 import { licenseIsRedistributable, upstreamOf, type SignedManifest, type SignedRevocation } from "../manifest.js";
 import type { IndexerDb, SeedClaimRow } from "./db.js";
 
@@ -82,8 +82,22 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
       revoked: revoked.has(r.manifest_hash),
       attesters: (byManifest.get(r.manifest_hash) ?? []).filter((a) => a !== r.publisher),
       ...(u ? { upstream: `${u.source}:${u.repo}@${u.revision}`, upstreamVerified: r.upstream_verified === null ? null : r.upstream_verified === 1 } : {}),
+      ...(r.tx_hash ? { txHash: r.tx_hash, sender: r.sender ?? "" } : {}),
+      blockTime: r.block_time ?? null,
     };
   });
+  // The proof is the transaction of the manifest the entry is named by: the earliest manifest
+  // that still stands, i.e. the initial submission of the name and licence shown.
+  const proof: CatalogProof | null = named.tx_hash
+    ? {
+        manifestHash: named.manifest_hash,
+        txHash: named.tx_hash,
+        blockNumber: named.block_number,
+        blockTime: named.block_time ?? null,
+        publisher: named.publisher,
+        sender: named.sender ?? "",
+      }
+    : null;
   const seeders = covering.filter((c) => seeds.passed.has(`${c.address}|${c.endpoint}`)).length;
   return {
     filesId: named.files_id,
@@ -102,6 +116,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
     manifests,
     publishersDisagree: new Set(rows.map((r) => `${r.name}\u0000${r.license}`)).size > 1,
     revoked: live.length === 0,
+    ...(proof ? { proof } : {}),
   };
 }
 
@@ -143,7 +158,36 @@ export function modelDetail(db: IndexerDb, filesId: string, seeds: SeedState): M
       passedAt: seeds.passed.get(`${c.address}|${c.endpoint}`) ?? null,
     }))
     .sort((a, b) => (b.passedAt ?? 0) - (a.passedAt ?? 0));
-  return { entry, manifests, revocations, seeders, torrents: db.storedTorrents([...allHashes]) };
+  return { entry, manifests, revocations, onChain: onChainFor(db, filesId), seeders, torrents: db.storedTorrents([...allHashes]) };
+}
+
+/** Transactions, blocks and times of a model's manifests, vouches (not the publisher's own) and revocations. */
+export function onChainFor(db: IndexerDb, filesId: string): ModelOnChain {
+  const rows = db.manifestsFor(filesId);
+  const publisherOf = new Map(rows.map((r) => [r.manifest_hash, r.publisher]));
+  const ref = (r: { tx_hash?: string | null; block_number: number; block_time?: number | null; sender?: string | null }) => ({
+    txHash: r.tx_hash!,
+    blockNumber: r.block_number,
+    blockTime: r.block_time ?? null,
+    sender: r.sender ?? "",
+  });
+  return {
+    manifests: rows.filter((r) => r.tx_hash).map((r) => ({ manifestHash: r.manifest_hash, publisher: r.publisher, ...ref(r) })),
+    vouches: db
+      .attestationsFor(filesId)
+      .filter((a) => a.attester !== publisherOf.get(a.manifest_hash))
+      .map((a) => ({
+        manifestHash: a.manifest_hash,
+        attester: a.attester,
+        blockNumber: a.block_number,
+        blockTime: a.block_time ?? null,
+        ...(a.tx_hash ? { txHash: a.tx_hash } : {}),
+      })),
+    revocations: db
+      .revocationsFor(filesId)
+      .filter((r) => r.tx_hash)
+      .map((r) => ({ manifestHash: r.manifest_hash, publisher: r.publisher, ...ref(r) })),
+  };
 }
 
 /** Every manifest that contains a file with this SHA-256. */

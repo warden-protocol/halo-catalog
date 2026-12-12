@@ -26,6 +26,27 @@ import type { TorrentInfo } from "./torrent.js";
  *   GET  /challenges?limit=<n>       → ChallengeResult[] (most recent first)
  */
 
+/**
+ * Where a manifest, vouch or revocation sits on Base. The transaction is the on-chain proof: its
+ * calldata and log carry the full signed manifest. Absent from older indexers.
+ */
+export interface OnChainRef {
+  /** 0x + 64 hex. */
+  txHash: string;
+  blockNumber: number;
+  /** Unix seconds, from the block header. null until this indexer has read that block. */
+  blockTime: number | null;
+  /** The account that sent the transaction (a relayer may send a publisher's signed manifest). */
+  sender: string;
+}
+
+/** The initial submission of what a catalog entry shows: the manifest its name and licence come from. */
+export interface CatalogProof extends OnChainRef {
+  manifestHash: string;
+  /** The address that signed the manifest. */
+  publisher: string;
+}
+
 /** One manifest for a model, summarised so clients can apply their own trust without fetching each detail. */
 export interface ManifestSummary {
   manifestHash: string;
@@ -42,6 +63,12 @@ export interface ManifestSummary {
   upstream?: string;
   /** This indexer's witness verdict for that upstream (a hint). */
   upstreamVerified?: boolean | null;
+  /** The transaction that published it. Absent from older indexers, and until a pre-existing row is backfilled. */
+  txHash?: string;
+  /** Unix seconds of its block. null until known; absent from older indexers. */
+  blockTime?: number | null;
+  /** The account that sent the transaction. */
+  sender?: string;
 }
 
 export interface CatalogEntry {
@@ -72,6 +99,12 @@ export interface CatalogEntry {
   publishersDisagree?: boolean;
   /** Every manifest for these files was revoked by its publisher. */
   revoked?: boolean;
+  /**
+   * On-chain proof: the transaction that first published what this entry shows (the manifest its
+   * name and licence come from, see manifestHash). Absent from older indexers, and while the
+   * indexer has no transaction for that manifest yet.
+   */
+  proof?: CatalogProof;
 }
 
 /** A manifest that contains a given file (GET /files/:sha256). */
@@ -112,11 +145,33 @@ export interface SeederView {
   passedAt?: number | null;
 }
 
+/** A vouch (on-chain attestation) for one manifest, by someone other than its publisher. */
+export interface VouchRef {
+  manifestHash: string;
+  attester: string;
+  blockNumber: number;
+  blockTime: number | null;
+  /** Absent until a pre-existing row is backfilled. */
+  txHash?: string;
+}
+
+/** Where every manifest, vouch and revocation of a model sits on-chain. */
+export interface ModelOnChain {
+  /** By manifestHash, one per entry.manifests item that has a transaction. */
+  manifests: Array<OnChainRef & { manifestHash: string; publisher: string }>;
+  /** Vouches by addresses other than each manifest's publisher, oldest first. */
+  vouches: VouchRef[];
+  /** One per signed revocation that has a transaction. */
+  revocations: Array<OnChainRef & { manifestHash: string; publisher: string }>;
+}
+
 export interface ModelDetail {
   entry: CatalogEntry;
   manifests: SignedManifest[];
   /** Signed revocations for these files, so clients can verify them. Absent from older indexers. */
   revocations?: SignedRevocation[];
+  /** Transactions, blocks and times of every manifest, vouch and revocation. Absent from older indexers. */
+  onChain?: ModelOnChain;
   /** Only endpoints that proved they belong to the claiming wallet. */
   seeders: SeederView[];
   torrents: string[]; // infohashes whose .torrent file this indexer can serve

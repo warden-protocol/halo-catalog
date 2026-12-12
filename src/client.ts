@@ -7,6 +7,7 @@ import {
   type FileMatch,
   type Health,
   type ModelDetail,
+  type ModelOnChain,
   type PointsRow,
   type SeederView,
 } from "./api.js";
@@ -236,6 +237,7 @@ export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
         out.set(e.filesId, { ...e, publishers: [...e.publishers], attesters: [...e.attesters], ...(e.manifests ? { manifests: e.manifests.map((m) => ({ ...m })) } : {}) });
         continue;
       }
+      if (!prev.proof && e.proof) prev.proof = { ...e.proof };
       prev.publishers = union(prev.publishers, e.publishers);
       prev.attesters = union(prev.attesters, e.attesters);
       prev.seeders = Math.max(prev.seeders, e.seeders);
@@ -254,6 +256,9 @@ export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
           else {
             have.attesters = union(have.attesters, m.attesters);
             have.revoked = have.revoked || m.revoked;
+            // On-chain position: whichever indexer knows it (it's the same transaction for everyone).
+            if (!have.txHash && m.txHash) Object.assign(have, { txHash: m.txHash, sender: m.sender });
+            if (have.blockTime == null && m.blockTime != null) have.blockTime = m.blockTime;
           }
         }
         prev.manifests = [...byHash.values()].sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
@@ -269,6 +274,12 @@ export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
     e.manifestHash = named.manifestHash;
     e.revoked = live.length === 0;
     e.publishersDisagree = new Set(e.manifests.map((m) => `${m.name}\u0000${m.license}`)).size > 1;
+    // The proof follows the naming manifest.
+    if (named.txHash) {
+      e.proof = { manifestHash: named.manifestHash, txHash: named.txHash, blockNumber: named.blockNumber, blockTime: named.blockTime ?? e.proof?.blockTime ?? null, publisher: named.publisher, sender: named.sender ?? "" };
+    } else if (e.proof && e.proof.manifestHash !== named.manifestHash) {
+      delete e.proof;
+    }
   }
   return [...out.values()];
 }
@@ -290,5 +301,36 @@ export function mergeDetails(details: ModelDetail[]): ModelDetail {
     torrents = union(torrents, d.torrents);
   }
   const entry = mergeCatalogs([[first!.entry], ...rest.map((d) => [d.entry])])[0]!;
-  return { entry, manifests: [...manifests.values()], revocations: [...revocations.values()], seeders: [...seeders.values()], torrents };
+  const onChain = mergeOnChain(details.map((d) => d.onChain).filter((o): o is ModelOnChain => !!o));
+  return {
+    entry,
+    manifests: [...manifests.values()],
+    revocations: [...revocations.values()],
+    ...(onChain ? { onChain } : {}),
+    seeders: [...seeders.values()],
+    torrents,
+  };
+}
+
+/** Union of several indexers' on-chain listings (by manifest, vouch or revocation), keeping known times. */
+function mergeOnChain(list: ModelOnChain[]): ModelOnChain | null {
+  if (!list.length) return null;
+  const byKey = <T extends { blockNumber: number; blockTime: number | null; txHash?: string }>(items: T[], key: (x: T) => string): T[] => {
+    const out = new Map<string, T>();
+    for (const x of items) {
+      const k = key(x);
+      const have = out.get(k);
+      if (!have) out.set(k, { ...x });
+      else {
+        if (have.blockTime == null && x.blockTime != null) have.blockTime = x.blockTime;
+        if (!have.txHash && x.txHash) have.txHash = x.txHash;
+      }
+    }
+    return [...out.values()].sort((a, b) => a.blockNumber - b.blockNumber);
+  };
+  return {
+    manifests: byKey(list.flatMap((o) => o.manifests ?? []), (m) => m.manifestHash.toLowerCase()),
+    vouches: byKey(list.flatMap((o) => o.vouches ?? []), (v) => `${v.manifestHash.toLowerCase()}|${v.attester.toLowerCase()}`),
+    revocations: byKey(list.flatMap((o) => o.revocations ?? []), (r) => r.manifestHash.toLowerCase()),
+  };
 }

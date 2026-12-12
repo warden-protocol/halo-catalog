@@ -92,6 +92,12 @@ CREATE TABLE IF NOT EXISTS revocations (
 CREATE INDEX IF NOT EXISTS revocations_files ON revocations(files_id);
 
 -- Every file of every stored manifest, for "which models contain this file?".
+-- Block timestamps (unix seconds, from the block header), fetched once per block.
+CREATE TABLE IF NOT EXISTS block_times (
+  block_number INTEGER PRIMARY KEY,
+  time INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS manifest_files (
   sha256 TEXT NOT NULL,
   manifest_hash TEXT NOT NULL,
@@ -110,9 +116,30 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["seed_claims", "proof_tried_at", "INTEGER"],
   ["challenges", "net", "TEXT"], // network prefix (/24 or /64) of the seeder, for the points cap
   ["manifests", "witness_tried_at", "INTEGER"], // when the upstream witness last ran for a manifest it couldn't decide (NULL verdict)
+  // Where each event sits on-chain, for display and linking (the transaction is the on-chain proof).
+  // Never part of the fingerprint. NULL on rows stored before these columns existed, until backfilled.
+  ["manifests", "tx_hash", "TEXT"],
+  ["manifests", "sender", "TEXT"], // the account that sent the transaction (may be a relayer, not the publisher)
+  ["manifests", "block_time", "INTEGER"], // unix seconds, from the block header; NULL until fetched
+  ["attestations", "tx_hash", "TEXT"],
+  ["attestations", "sender", "TEXT"],
+  ["attestations", "block_time", "INTEGER"],
+  ["revocations", "tx_hash", "TEXT"],
+  ["revocations", "sender", "TEXT"],
+  ["revocations", "block_time", "INTEGER"],
 ];
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+
+/** Tables that carry an on-chain position (tx_hash, sender, block_time). */
+export const CHAIN_TABLES = ["manifests", "attestations", "revocations"] as const;
+
+/** Where an event sits on-chain. blockTime may be unknown until the block header is fetched. */
+export interface ChainRef {
+  txHash: string;
+  sender: string;
+  blockTime?: number | null;
+}
 
 export interface ManifestRow {
   manifest_hash: string;
@@ -125,6 +152,9 @@ export interface ManifestRow {
   log_index: number;
   json: string;
   upstream_verified: number | null;
+  tx_hash?: string | null;
+  sender?: string | null;
+  block_time?: number | null;
 }
 
 export interface TorrentRefRow {
@@ -157,6 +187,19 @@ export interface RevocationRow {
   block_number: number;
   log_index: number;
   json: string;
+  tx_hash?: string | null;
+  sender?: string | null;
+  block_time?: number | null;
+}
+
+export interface AttestationRow {
+  files_id: string;
+  manifest_hash: string;
+  attester: string;
+  block_number: number;
+  tx_hash: string | null;
+  sender: string | null;
+  block_time: number | null;
 }
 
 export interface FileMatchRow {
@@ -164,6 +207,17 @@ export interface FileMatchRow {
   manifest_hash: string;
   files_id: string;
   path: string;
+}
+
+/** A registry event as the backfill needs it (sender: the transaction's sender, or the attester). */
+export interface BackfillEvent {
+  kind: "published" | "attested";
+  filesId: string;
+  manifestHash: string;
+  sender: string;
+  blockNumber: number;
+  logIndex: number;
+  txHash: string;
 }
 
 export class IndexerDb {
@@ -197,6 +251,10 @@ export class IndexerDb {
         for (const f of m.body.files) ins.run(f.sha256, m.manifestHash.toLowerCase(), m.body.filesId.toLowerCase(), f.path);
       }
     }
+    // Version 3 added tx_hash / sender / block_time. Rows stored before have none; the indexer
+    // backfills them by re-reading those blocks' registry logs (Indexer.backfillChainRefs), from
+    // the first block that needs it. Nothing is re-derived, and the cursor doesn't move.
+    if (version < 3) this.db.prepare("DELETE FROM meta WHERE key = 'txBackfill'").run();
     if (version !== SCHEMA_VERSION) this.setMeta("schema", String(SCHEMA_VERSION));
   }
 
@@ -214,12 +272,12 @@ export class IndexerDb {
   }
 
   /** Returns false if the manifest was already stored (dedupe by manifestHash). */
-  insertManifest(m: SignedManifest, blockNumber: number, logIndex: number, upstreamVerified: boolean | null): boolean {
+  insertManifest(m: SignedManifest, blockNumber: number, logIndex: number, upstreamVerified: boolean | null, chain: ChainRef | null = null): boolean {
     const b = m.body;
     const res = this.db
       .prepare(
-        `INSERT OR IGNORE INTO manifests (manifest_hash, files_id, publisher, name, license, created_at, block_number, log_index, json, upstream_verified)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO manifests (manifest_hash, files_id, publisher, name, license, created_at, block_number, log_index, json, upstream_verified, tx_hash, sender, block_time)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         m.manifestHash.toLowerCase(),
@@ -232,6 +290,9 @@ export class IndexerDb {
         logIndex,
         JSON.stringify(m),
         upstreamVerified === null ? null : upstreamVerified ? 1 : 0,
+        chain?.txHash.toLowerCase() ?? null,
+        chain?.sender ?? null,
+        chain?.blockTime ?? this.blockTime(blockNumber) ?? null,
       );
     if (Number(res.changes) === 0) return false;
     const ins = this.db.prepare(
@@ -245,13 +306,25 @@ export class IndexerDb {
     return true;
   }
 
-  insertRevocation(r: SignedRevocation, blockNumber: number, logIndex: number): boolean {
+  insertRevocation(r: SignedRevocation, blockNumber: number, logIndex: number, chain: ChainRef | null = null): boolean {
     const res = this.db
       .prepare(
-        `INSERT OR IGNORE INTO revocations (manifest_hash, files_id, publisher, revokes, reason, block_number, log_index, json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO revocations (manifest_hash, files_id, publisher, revokes, reason, block_number, log_index, json, tx_hash, sender, block_time)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(r.manifestHash.toLowerCase(), r.body.filesId.toLowerCase(), r.body.publisher, JSON.stringify(r.body.revokes), r.body.reason, blockNumber, logIndex, JSON.stringify(r));
+      .run(
+        r.manifestHash.toLowerCase(),
+        r.body.filesId.toLowerCase(),
+        r.body.publisher,
+        JSON.stringify(r.body.revokes),
+        r.body.reason,
+        blockNumber,
+        logIndex,
+        JSON.stringify(r),
+        chain?.txHash.toLowerCase() ?? null,
+        chain?.sender ?? null,
+        chain?.blockTime ?? this.blockTime(blockNumber) ?? null,
+      );
     return Number(res.changes) > 0;
   }
 
@@ -324,10 +397,97 @@ export class IndexerDb {
     return !!this.db.prepare("SELECT 1 FROM manifests WHERE manifest_hash = ?").get(manifestHash.toLowerCase());
   }
 
-  insertAttestation(filesId: string, manifestHash: string, attester: string, blockNumber: number): void {
+  /** The first attestation of a (filesId, manifestHash, attester) is kept, with its transaction. */
+  insertAttestation(filesId: string, manifestHash: string, attester: string, blockNumber: number, chain: ChainRef | null = null): void {
     this.db
-      .prepare("INSERT OR IGNORE INTO attestations (files_id, manifest_hash, attester, block_number) VALUES (?, ?, ?, ?)")
-      .run(filesId.toLowerCase(), manifestHash.toLowerCase(), attester, blockNumber);
+      .prepare("INSERT OR IGNORE INTO attestations (files_id, manifest_hash, attester, block_number, tx_hash, sender, block_time) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(filesId.toLowerCase(), manifestHash.toLowerCase(), attester, blockNumber, chain?.txHash.toLowerCase() ?? null, chain?.sender ?? null, chain?.blockTime ?? this.blockTime(blockNumber) ?? null);
+  }
+
+  /** Attestations that match a stored manifest, oldest first (with their transactions). */
+  attestationsFor(filesId: string): AttestationRow[] {
+    return this.db
+      .prepare(
+        `SELECT a.* FROM attestations a
+         JOIN manifests m ON m.manifest_hash = a.manifest_hash AND m.files_id = a.files_id
+         WHERE a.files_id = ? ORDER BY a.block_number, a.attester`,
+      )
+      .all(filesId.toLowerCase()) as unknown as AttestationRow[];
+  }
+
+  // ---- on-chain positions (display only: never part of the fingerprint) ----------------
+
+  /** A block's timestamp, if fetched before. */
+  blockTime(blockNumber: number): number | undefined {
+    const row = this.db.prepare("SELECT time FROM block_times WHERE block_number = ?").get(blockNumber) as { time: number } | undefined;
+    return row ? Number(row.time) : undefined;
+  }
+
+  /** Remember a block's timestamp and fill it into every row of that block that lacks one. */
+  setBlockTime(blockNumber: number, time: number): void {
+    this.db.prepare("INSERT INTO block_times (block_number, time) VALUES (?, ?) ON CONFLICT(block_number) DO UPDATE SET time = excluded.time").run(blockNumber, time);
+    for (const t of CHAIN_TABLES) this.db.prepare(`UPDATE ${t} SET block_time = ? WHERE block_number = ? AND block_time IS NULL`).run(time, blockNumber);
+  }
+
+  /** Blocks with a stored event whose timestamp isn't known yet, oldest first. */
+  blocksMissingTime(limit: number): number[] {
+    const union = CHAIN_TABLES.map((t) => `SELECT block_number FROM ${t} WHERE block_time IS NULL`).join(" UNION ");
+    return (this.db.prepare(`SELECT block_number AS b FROM (${union}) ORDER BY b LIMIT ?`).all(limit) as { b: number }[]).map((r) => Number(r.b));
+  }
+
+  /** The lowest block above `after` holding a row stored without its transaction (rows from before schema 3). */
+  firstBlockMissingTx(after: number): number | undefined {
+    const union = CHAIN_TABLES.map((t) => `SELECT MIN(block_number) AS b FROM ${t} WHERE tx_hash IS NULL AND block_number > ?`).join(" UNION ALL ");
+    const row = this.db.prepare(`SELECT MIN(b) AS b FROM (${union})`).get(after, after, after) as { b: number | null };
+    return row.b === null ? undefined : Number(row.b);
+  }
+
+  /**
+   * Fill in transactions for rows stored without one, from re-read registry events in a block
+   * range. Manifests and revocations match by (block, logIndex, manifestHash). An attestation
+   * matches the first Attested event of that block for the same (filesId, manifestHash,
+   * attester), else the Published event that stored the manifest (a publisher's own vouch).
+   * Only empty fields are written. Returns the number of rows filled.
+   */
+  fillChainRefs(events: ReadonlyArray<BackfillEvent>): number {
+    if (!events.length) return 0;
+    const same = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
+    const lo = Math.min(...events.map((e) => e.blockNumber));
+    const hi = Math.max(...events.map((e) => e.blockNumber));
+    const published = new Map(events.filter((e) => e.kind === "published").map((e) => [`${e.blockNumber}:${e.logIndex}`, e]));
+    let n = 0;
+    for (const t of ["manifests", "revocations"] as const) {
+      const rows = this.db.prepare(`SELECT manifest_hash, block_number, log_index FROM ${t} WHERE tx_hash IS NULL AND block_number BETWEEN ? AND ?`).all(lo, hi) as {
+        manifest_hash: string;
+        block_number: number;
+        log_index: number;
+      }[];
+      const upd = this.db.prepare(`UPDATE ${t} SET tx_hash = ?, sender = ? WHERE manifest_hash = ? AND tx_hash IS NULL`);
+      for (const r of rows) {
+        const ev = published.get(`${r.block_number}:${r.log_index}`);
+        if (!ev || !same(ev.manifestHash, r.manifest_hash)) continue;
+        n += Number(upd.run(ev.txHash.toLowerCase(), ev.sender, r.manifest_hash).changes);
+      }
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT a.files_id, a.manifest_hash, a.attester, a.block_number, m.publisher, m.block_number AS m_block, m.log_index AS m_log FROM attestations a
+         LEFT JOIN manifests m ON m.manifest_hash = a.manifest_hash AND m.files_id = a.files_id
+         WHERE a.tx_hash IS NULL AND a.block_number BETWEEN ? AND ?`,
+      )
+      .all(lo, hi) as { files_id: string; manifest_hash: string; attester: string; block_number: number; publisher: string | null; m_block: number | null; m_log: number | null }[];
+    const upd = this.db.prepare("UPDATE attestations SET tx_hash = ?, sender = ? WHERE files_id = ? AND manifest_hash = ? AND attester = ? AND tx_hash IS NULL");
+    for (const r of rows) {
+      const explicit = events.find(
+        (e) => e.kind === "attested" && e.blockNumber === r.block_number && same(e.filesId, r.files_id) && same(e.manifestHash, r.manifest_hash) && same(e.sender, r.attester),
+      );
+      const own = r.publisher && same(r.publisher, r.attester) && r.m_block === r.block_number ? published.get(`${r.m_block}:${r.m_log}`) : undefined;
+      // Whichever came first in the block stored the row (later ones were ignored as duplicates).
+      const ev = [explicit, own].filter((e): e is BackfillEvent => !!e).sort((x, y) => x.logIndex - y.logIndex)[0];
+      if (!ev) continue;
+      n += Number(upd.run(ev.txHash.toLowerCase(), ev.sender, r.files_id, r.manifest_hash, r.attester).changes);
+    }
+    return n;
   }
 
   allFilesIds(): string[] {

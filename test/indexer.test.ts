@@ -130,8 +130,8 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     const upBad = await signedWithTorrents(publisher, 9, { hub: "huggingface", repo: "org/bad", commit: badCommit });
 
     // Published by a relayer (not the publisher), attested by a second wallet.
-    await publishManifest(registry, relayer, main.signed);
-    await attestManifest(registry, attester, main.signed.body.filesId, main.signed.manifestHash);
+    const mainTx = await publishManifest(registry, relayer, main.signed);
+    const attestTx = await attestManifest(registry, attester, main.signed.body.filesId, main.signed.manifestHash);
     // Attestation for an unknown manifestHash must not count.
     await attestManifest(registry, anvil.signer(3), main.signed.body.filesId, "0x" + "11".repeat(32));
     // Forged: same filesId, different body, signature from the original body.
@@ -198,7 +198,21 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.equal(e.manifests?.length, 1);
       assert.deepEqual(e.manifests![0]!.attesters, [await attester.getAddress()]);
       assert.equal(e.totalSize, main.signed.body.files.reduce((n, f) => n + f.size, 0));
+      // On-chain proof: the publish transaction, exactly the receipt's hash, with the real block time.
+      const receipt = (await anvil.provider.getTransactionReceipt(mainTx))!;
+      const block = (await anvil.provider.getBlock(receipt.blockNumber))!;
+      assert.equal(e.proof?.txHash, mainTx.toLowerCase());
+      assert.equal(e.proof?.blockNumber, receipt.blockNumber);
+      assert.equal(e.proof?.blockTime, block.timestamp);
+      assert.equal(e.proof?.publisher, publisher.address);
+      assert.equal(e.proof?.sender, await relayer.getAddress(), "a relayer sent the publisher's signed manifest");
+      assert.equal(e.manifests![0]!.txHash, mainTx.toLowerCase());
       const detail = await getJson<ModelDetail>(`${base}/models/${filesId}`);
+      assert.deepEqual(detail.onChain?.manifests.map((m) => m.txHash), [mainTx.toLowerCase()]);
+      assert.deepEqual(
+        detail.onChain?.vouches.map((v) => [v.attester, v.txHash]),
+        [[await attester.getAddress(), attestTx.toLowerCase()]],
+      );
       assert.equal(detail.manifests.length, 1);
       assert.equal(detail.manifests[0]!.signature, main.signed.signature);
       assert.ok(logs.some((l) => /invalid manifest/.test(l)));

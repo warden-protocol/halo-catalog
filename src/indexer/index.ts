@@ -77,6 +77,11 @@ const MAX_PROOFS_IN_FLIGHT = 8;
 /** An undecided upstream witness is retried no sooner than this. */
 export const REWITNESS_SECONDS = 10 * 60;
 const MAX_PROOFS_QUEUED = 256;
+/** Blocks per getLogs when backfilling transactions of rows stored before schema 3. */
+const BACKFILL_CHUNK = 2000;
+/** Block headers fetched per pass (in parallel batches of BLOCK_TIME_BATCH). */
+const BLOCK_TIMES_PER_PASS = 200;
+const BLOCK_TIME_BATCH = 10;
 
 /** round(10 * (1 + 1/n)): seeding a scarce blob (few live seeders) is worth more. */
 export function challengePoints(liveSeeders: number): number {
@@ -109,6 +114,7 @@ export class Indexer {
   private proofQueue: Array<{ address: string; endpoint: string }> = [];
   private proofKeys = new Set<string>();
   private proofIdle: Array<() => void> = [];
+  private lastEnrichError: string | null = null;
   readonly now: () => number;
   readonly log: (msg: string) => void;
 
@@ -158,10 +164,90 @@ export class Indexer {
     const events = await readRegistryEvents(this.provider, this.registry, from, head);
     for (const ev of events) {
       if (ev.kind === "published") await this.onPublished(ev);
-      else this.db.insertAttestation(ev.filesId, ev.manifestHash, getAddress(ev.attester), ev.blockNumber);
+      else {
+        const attester = getAddress(ev.attester);
+        this.db.insertAttestation(ev.filesId, ev.manifestHash, attester, ev.blockNumber, { txHash: ev.txHash, sender: attester });
+      }
     }
-    // Cursor only advances after every event in the range is stored.
+    // Cursor only advances after every event in the range is stored. Block times are fetched
+    // afterwards (enrich), so a failing header lookup never holds the cursor back.
     this.db.setMeta("cursor", String(head));
+  }
+
+  /**
+   * Display-only details that never hold back the sync: transactions for rows stored before the
+   * indexer recorded them, and block timestamps. Failures are logged and retried on the next pass.
+   */
+  async enrich(): Promise<void> {
+    const errors: string[] = [];
+    await this.backfillChainRefs().catch((err) => errors.push(`backfilling transactions: ${describeError(err)}`));
+    await this.fillBlockTimes().catch((err) => errors.push(`block times: ${describeError(err)}`));
+    const msg = errors.join("; ") || null;
+    if (msg && msg !== this.lastEnrichError) this.log(`${msg} (will retry)`);
+    this.lastEnrichError = msg;
+  }
+
+  /**
+   * Fetch the timestamp of every block holding a stored event that lacks one: one header per
+   * distinct block, remembered in the database. Stops at the first failure (the RPC is likely
+   * struggling) and leaves the rest for the next pass. Returns the number of blocks filled.
+   */
+  async fillBlockTimes(limit = BLOCK_TIMES_PER_PASS): Promise<number> {
+    const provider = this.provider;
+    if (!provider) return 0;
+    const blocks = this.db.blocksMissingTime(limit);
+    let filled = 0;
+    for (let i = 0; i < blocks.length; i += BLOCK_TIME_BATCH) {
+      const batch = await Promise.all(
+        blocks.slice(i, i + BLOCK_TIME_BATCH).map(async (b) => {
+          const known = this.db.blockTime(b);
+          if (known !== undefined) return { b, t: known };
+          const block = await provider.getBlock(b).catch(() => null);
+          return block ? { b, t: Number(block.timestamp) } : { b, t: null };
+        }),
+      );
+      for (const { b, t } of batch) {
+        if (t === null) continue;
+        this.db.setBlockTime(b, t);
+        filled++;
+      }
+      if (batch.some((x) => x.t === null)) throw new Error(`couldn't read block ${batch.find((x) => x.t === null)!.b}`);
+    }
+    return filled;
+  }
+
+  /**
+   * Rows stored before schema 3 have no transaction hash or sender. Re-read the registry logs of
+   * the blocks they sit in (one getLogs per 2000-block range that has any) and fill them in. A
+   * "txBackfill" cursor records how far this got, so each range is read once. Nothing derived from
+   * the chain changes, and the sync cursor doesn't move. Returns the number of rows filled.
+   */
+  async backfillChainRefs(maxRanges = 4): Promise<number> {
+    const provider = this.provider;
+    if (!provider) return 0;
+    const synced = this.syncedBlock();
+    let after = Number(this.db.getMeta("txBackfill") ?? -1);
+    let filled = 0;
+    for (let i = 0; i < maxRanges; i++) {
+      const start = this.db.firstBlockMissingTx(after);
+      if (start === undefined || start > synced) break;
+      const end = Math.min(start + BACKFILL_CHUNK - 1, synced);
+      const events = await readRegistryEvents(provider, this.registry, start, end, BACKFILL_CHUNK);
+      filled += this.db.fillChainRefs(
+        events.map((e) => ({
+          kind: e.kind,
+          filesId: e.filesId,
+          manifestHash: e.manifestHash,
+          sender: getAddress(e.kind === "published" ? e.sender : e.attester),
+          blockNumber: e.blockNumber,
+          logIndex: e.logIndex,
+          txHash: e.txHash,
+        })),
+      );
+      this.db.setMeta("txBackfill", String(end));
+      after = end;
+    }
+    return filled;
   }
 
   /**
@@ -191,7 +277,7 @@ export class Indexer {
     return { block, fingerprint: this.db.fingerprint(block) };
   }
 
-  private onRevocation(r: SignedRevocation, ev: { filesId: string; manifestHash: string; blockNumber: number; logIndex: number; txHash: string }) {
+  private onRevocation(r: SignedRevocation, ev: { filesId: string; manifestHash: string; blockNumber: number; logIndex: number; txHash: string; sender: string }) {
     try {
       verifyRevocation(r);
       if (r.body.filesId.toLowerCase() !== ev.filesId.toLowerCase()) throw new Error("event filesId != revocation filesId");
@@ -200,10 +286,10 @@ export class Indexer {
       this.log(`ignoring invalid revocation in tx ${ev.txHash}: ${(err as Error).message}`);
       return;
     }
-    this.db.insertRevocation(r, ev.blockNumber, ev.logIndex);
+    this.db.insertRevocation(r, ev.blockNumber, ev.logIndex, { txHash: ev.txHash, sender: getAddress(ev.sender) });
   }
 
-  private async onPublished(ev: { filesId: string; manifestHash: string; manifestJson: string; blockNumber: number; logIndex: number; txHash: string }) {
+  private async onPublished(ev: { filesId: string; manifestHash: string; manifestJson: string; blockNumber: number; logIndex: number; txHash: string; sender: string }) {
     let m: SignedManifest;
     let publisher: string;
     try {
@@ -222,10 +308,11 @@ export class Indexer {
     if (this.config.hfWitness && m.body.upstream) {
       upstreamVerified = await checkUpstream(m.body, this.config.fetchImpl ?? fetch);
     }
-    this.db.insertManifest(m, ev.blockNumber, ev.logIndex, upstreamVerified);
+    const chain = { txHash: ev.txHash, sender: getAddress(ev.sender) };
+    this.db.insertManifest(m, ev.blockNumber, ev.logIndex, upstreamVerified, chain);
     if (this.config.hfWitness && m.body.upstream) this.db.setWitness(m.manifestHash, upstreamVerified, this.now());
     // The signer of a manifest vouches for it: count them as an attester.
-    this.db.insertAttestation(m.body.filesId, m.manifestHash, publisher, ev.blockNumber);
+    this.db.insertAttestation(m.body.filesId, m.manifestHash, publisher, ev.blockNumber, chain);
   }
 
   // ---- torrents ----------------------------------------------------------------------
@@ -463,6 +550,7 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
   };
   const syncOnce = serial(async () => {
     await ix.sync();
+    await ix.enrich();
     await ix.rewitness();
   }, "sync");
   const challengeOnce = serial(() => ix.challengeRound(), "challenge round");

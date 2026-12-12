@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../src/api.js";
-import { IndexerDb } from "../src/indexer/db.js";
+import { IndexerDb, SCHEMA_VERSION } from "../src/indexer/db.js";
 import { observedIp, RateLimiter } from "../src/indexer/http.js";
 import { startIndexer } from "../src/indexer/index.js";
 import { expandIPv6, netPrefix } from "../src/indexer/net.js";
@@ -88,7 +88,7 @@ test("indexer db: an existing database from the previous version is migrated in 
 
   const db = new IndexerDb(path);
   try {
-    assert.equal(db.getMeta("schema"), "2");
+    assert.equal(db.getMeta("schema"), String(SCHEMA_VERSION));
     assert.equal(db.getMeta("cursor"), "42", "the sync cursor is kept: no resync needed");
     assert.deepEqual(db.filesBySha("cc".repeat(32)).map((r) => r.manifest_hash), [m.manifestHash]);
     const claim = db.getSeedClaim("0x1", "1.2.3.4:5")!;
