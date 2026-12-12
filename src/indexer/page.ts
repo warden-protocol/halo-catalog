@@ -132,6 +132,10 @@ td.nowrap{white-space:nowrap}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;font:12px/1.45 var(--mono)}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;overflow-wrap:anywhere;color:var(--ink)}
+.kv-stack{grid-template-columns:minmax(0,1fr);gap:2px}
+.kv-stack dd{margin-bottom:10px}
+.kv-stack dd:last-child{margin-bottom:0}
+.kv .help{margin-top:2px;font:11.5px/1.4 var(--sans);color:var(--muted)}
 .copy{display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);background:var(--paper);border-radius:6px;padding:0;margin-left:6px;color:var(--slate);cursor:pointer;vertical-align:middle;transition:transform 160ms var(--ease-out),border-color 150ms ease,color 150ms ease}
 .copy svg{width:13px;height:13px}
 .copy:active{transform:scale(.94)}
@@ -332,7 +336,7 @@ function txNode(hash, label) {
   const url = txUrl(chainId(), hash);
   const text = short(hash.toLowerCase(), 6, 4);
   return h("span", { class: "tx", title: hash },
-    h("span", { class: "muted" }, (label || "tx") + " "),
+    label === "" ? null : h("span", { class: "muted" }, (label || "tx") + " "),
     url ? extLink(url, text, "View the transaction on " + chainName(chainId())) : text,
     copyButton(hash.toLowerCase(), "transaction hash"));
 }
@@ -519,19 +523,20 @@ function card(title, sub, ...body) {
  * transaction that first published the manifest this page is named by; its calldata carries the
  * whole signed manifest. Omitted when the indexer doesn't report it (older indexers).
  */
+function proofOf(e) {
+  if (e.proof && isTxHash(e.proof.txHash)) return e.proof;
+  const m = (e.manifests || []).find((x) => x.manifestHash === e.manifestHash && isTxHash(x.txHash));
+  return m ? { txHash: m.txHash, blockNumber: m.blockNumber, blockTime: m.blockTime, publisher: m.publisher, sender: m.sender } : null;
+}
 function proofLine(e, d) {
-  let p = e.proof;
-  if (!p || !isTxHash(p.txHash)) {
-    const m = (e.manifests || []).find((x) => x.manifestHash === e.manifestHash && isTxHash(x.txHash));
-    p = m ? { txHash: m.txHash, blockNumber: m.blockNumber, blockTime: m.blockTime, publisher: m.publisher, sender: m.sender } : null;
-  }
+  const p = proofOf(e);
   if (!p) return null;
   const sender = isAddress(p.sender) && String(p.sender).toLowerCase() !== String(p.publisher).toLowerCase() ? p.sender : null;
   return h("div", { class: "proof", "data-proof": "" },
     h("span", { class: "k" }, "On-chain proof"),
     h("span", null, "Published on " + chainName(chainId())),
     h("span", { class: "sep", "aria-hidden": "true" }, "·"), whenNode(p.blockNumber, p.blockTime),
-    h("span", { class: "sep", "aria-hidden": "true" }, "·"), txNode(p.txHash),
+    h("span", { class: "sep", "aria-hidden": "true" }, "·"), txNode(p.txHash, "transaction"),
     isAddress(p.publisher) ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), h("span", null, h("span", { class: "muted" }, "signed by "), addr(p.publisher))] : null,
     sender ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), h("span", null, h("span", { class: "muted" }, "sent by "), addr(sender))] : null,
   );
@@ -542,7 +547,7 @@ function vouchList(vouches, manifestHash) {
   if (!mine.length) return null;
   const shown = mine.slice(0, 20);
   return h("ul", { class: "vouches", "aria-label": "Vouches" },
-    shown.map((v) => h("li", null, h("span", null, h("span", { class: "muted" }, "vouched by "), addr(v.attester)), whenNode(v.blockNumber, v.blockTime), txNode(v.txHash))),
+    shown.map((v) => h("li", null, h("span", null, h("span", { class: "muted" }, "vouched by "), addr(v.attester)), whenNode(v.blockNumber, v.blockTime), txNode(v.txHash, "Transaction"))),
     mine.length > shown.length ? h("li", { class: "muted" }, "and " + (mine.length - shown.length) + " more") : null);
 }
 
@@ -616,14 +621,14 @@ async function renderModel(filesId) {
       ),
       h("div", { class: "line1" },
         h("span", null, h("span", { class: "muted" }, "signed on-chain "), whenNode(m.blockNumber, m.blockTime)),
-        txNode(m.txHash),
+        txNode(m.txHash, "Transaction"),
       ),
-      h("div", { class: "line1 muted", title: m.manifestHash }, "manifest " + short(m.manifestHash, 10, 6), copyButton(m.manifestHash, "manifest hash")),
+      h("div", { class: "line1 muted", title: "Listing hash (fingerprint of the signed listing, not a transaction): " + m.manifestHash }, "Listing hash " + short(m.manifestHash, 10, 6), copyButton(m.manifestHash, "listing hash")),
       vouchList(oc.vouches || [], m.manifestHash),
       why.map((r) => {
         const ref = revRef.get(String(r.manifestHash).toLowerCase());
         return h("div", { class: "reason" }, "Revocation reason: ", h("span", { text: r.body.reason || "(none given)" }),
-          ref ? h("div", { class: "line1" }, h("span", null, h("span", { class: "muted" }, "revoked "), whenNode(ref.blockNumber, ref.blockTime)), txNode(ref.txHash)) : null);
+          ref ? h("div", { class: "line1" }, h("span", null, h("span", { class: "muted" }, "revoked "), whenNode(ref.blockNumber, ref.blockTime)), txNode(ref.txHash, "Transaction")) : null);
       }),
     );
   });
@@ -667,9 +672,18 @@ async function renderModel(filesId) {
       addr(s.address),
       s.passedAt ? h("span", { class: "seeded", text: "challenge passed " + ago(now - s.passedAt) }) : h("span", { class: "muted", text: "proven, not challenged yet" }),
     )))) : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the upstream or the DHT."));
-  const idCard = card("Identity", { cls: "c-id", sub: null }, h("div", { class: "body" }, h("dl", { class: "kv" },
-    h("dt", null, "filesId"), h("dd", { title: e.filesId }, short(e.filesId, 10, 6), copyButton(e.filesId, "filesId")),
-    h("dt", null, "manifest"), h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "manifest hash")),
+  const proof = proofOf(e);
+  const FILES_ID_HELP = "Fingerprint of this exact set of files (same files, same ID)";
+  const LISTING_HELP = "Fingerprint of the signed listing (name, licence, files, source); the publisher signs this";
+  const idCard = card("Identity", { cls: "c-id", sub: null }, h("div", { class: "body" }, h("dl", { class: "kv kv-stack" },
+    h("dt", { title: "The Base transaction that first published this listing" }, "Publish transaction · on-chain proof"),
+    h("dd", { "data-id": "publish-tx" }, proof
+      ? [txNode(proof.txHash, ""), h("div", { class: "help" }, whenNode(proof.blockNumber, proof.blockTime))]
+      : h("span", { class: "muted", text: "not reported by this indexer" })),
+    h("dt", { title: FILES_ID_HELP }, "Files ID"),
+    h("dd", { title: e.filesId }, short(e.filesId, 10, 6), copyButton(e.filesId, "Files ID"), h("div", { class: "help", text: FILES_ID_HELP })),
+    h("dt", { title: LISTING_HELP }, "Listing hash"),
+    h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "listing hash"), h("div", { class: "help", text: LISTING_HELP + ". Not a transaction hash." })),
     h("dt", null, "publishers"), h("dd", null, (e.publishers || []).map((p) => h("div", null, addr(p)))),
     h("dt", null, "attesters"), h("dd", { text: String((e.attesters || []).length), title: "Addresses are free: attester counts are shown, never used to rank" }),
     h("dt", null, "licence"), h("dd", null, h("span", { text: e.license }), h("span", { class: "muted" }, e.licenseRedistributable ? " · permits redistribution" : " · check before sharing")),
