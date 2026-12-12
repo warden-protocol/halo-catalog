@@ -36,3 +36,10 @@ test("atomic writes: overlapping saves of the same file never fail and leave no 
   assert.match(await readFile(file, "utf8"), /^\{"i":\d+\}$/);
   assert.deepEqual(await readdir(dir), ["cache.json"]);
 });
+
+test("network errors: a fake certificate is reported as interception, not 'fetch failed'", async () => {
+  const { networkError } = await import("../src/download.js");
+  const err = Object.assign(new TypeError("fetch failed"), { cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" } });
+  assert.match(networkError(err, "files.example").message, /intercepting the secure connection to files\.example/);
+  assert.match(networkError(Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }), "x.test").message, /Couldn't find x\.test/);
+});

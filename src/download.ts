@@ -72,6 +72,38 @@ function originOf(url: string): string {
   }
 }
 
+const CERT_ERRORS = new Set([
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_HAS_EXPIRED",
+  "CERT_UNTRUSTED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+/**
+ * Turn Node's bare "fetch failed" into something a person can act on. A certificate that isn't
+ * genuine almost always means the network is intercepting or blocking that host (some ISPs
+ * block whole Cloudflare ranges this way); the download is refused, never retried insecurely.
+ */
+export function networkError(err: unknown, host: string): Error {
+  const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+  if (e?.name === "AbortError" || e?.name === "TimeoutError") return err as Error;
+  const code = e?.cause?.code ?? "";
+  if (CERT_ERRORS.has(code)) {
+    return new DownloadError(
+      `Your network is intercepting the secure connection to ${host} (it answered with a certificate that isn't genuine), so the download was stopped. This is usually an internet provider or network block. Try another network or a VPN, or get the model from other testers in the Catalog.`,
+    );
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return new DownloadError(`Couldn't find ${host}. Check your internet connection.`);
+  if (code === "ECONNREFUSED" || code === "ECONNRESET" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_SOCKET") {
+    return new DownloadError(`The connection to ${host} failed (${code}). It may be blocked on this network, or temporarily down; try again, or use another network.`);
+  }
+  const detail = code || e?.cause?.message || (e?.message && e.message !== "fetch failed" ? e.message : "");
+  return new DownloadError(`Couldn't reach ${host}${detail ? ` (${detail})` : ""}.`);
+}
+
 /** GET with manual redirects: https only after the first hop, and auth headers only for their origin. */
 export async function fetchFollow(url: string, init: { headers?: Record<string, string>; authOrigin?: string; signal?: AbortSignal; method?: string }, fetchImpl: FetchImpl): Promise<Response> {
   let current = url;
@@ -85,7 +117,13 @@ export async function fetchFollow(url: string, init: { headers?: Record<string, 
       throw new DownloadError(`Refusing to download over an insecure connection (${u.protocol}//${u.host}).`);
     }
     const headers = u.origin === authOrigin ? auth : base;
-    const res = await fetchImpl(current, { method: init.method ?? "GET", headers, redirect: "manual", signal: init.signal });
+    let res: Response;
+    try {
+      res = await fetchImpl(current, { method: init.method ?? "GET", headers, redirect: "manual", signal: init.signal });
+    } catch (err) {
+      if (init.signal?.aborted) throw err; // cancelled or timed out: keep the original reason
+      throw networkError(err, u.host);
+    }
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
       await res.body?.cancel().catch(() => undefined);
       current = new URL(res.headers.get("location")!, current).href;
