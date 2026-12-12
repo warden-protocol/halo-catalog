@@ -128,9 +128,29 @@ export function canonicalManifest(set: VerifiedSet, trusted: TrustMap, attesters
 export function upstreamManifest(set: VerifiedSet, canonical: SignedManifest | null): SignedManifest | null {
   if (!canonical) return null;
   const checkable = (m: SignedManifest) => !!upstreamOf(m.body) || (m.body.kind === "ollama" && parseModelName(m.body.name).host === DEFAULT_HOST);
-  if (upstreamOf(canonical.body)) return canonical;
   const live = set.manifests.filter((m) => !set.revoked.has(m.manifestHash.toLowerCase()));
-  return live.find((m) => !!upstreamOf(m.body)) ?? (checkable(canonical) ? canonical : null);
+  const withUp = live.filter((m) => !!upstreamOf(m.body));
+  // Anyone can publish a listing for files they only know the fingerprints of, under any name,
+  // and copy the real source into it. A listing whose name is the source's own is preferred, so
+  // a squatter's earlier listing can't put its name on a match.
+  const agreeing = withUp.filter((m) => nameAgreesWithUpstream(m.body));
+  if (upstreamOf(canonical.body) && (nameAgreesWithUpstream(canonical.body) || !agreeing.length)) return canonical;
+  return agreeing[0] ?? withUp[0] ?? (checkable(canonical) ? canonical : null);
+}
+
+/**
+ * Is the listing's name the one its declared source implies? "hf.co/<org>/<repo>:<quant>" (or
+ * "<org>/<repo>" for a repo snapshot) for Hugging Face and ModelScope, "<model>:<tag>" for the
+ * Ollama library. Says nothing about whether the files match: that is the upstream check.
+ */
+export function nameAgreesWithUpstream(body: ModelManifestBody): boolean {
+  const up = upstreamOf(body);
+  if (!up) return false;
+  const name = body.name.toLowerCase();
+  const repo = up.repo.toLowerCase();
+  if (up.source === "ollama") return name === ollamaUpstreamName(up).toLowerCase() || name === `${repo}:${up.revision}`.toLowerCase();
+  if (body.kind === "repo") return name === repo;
+  return [`hf.co/${repo}:`, `huggingface.co/${repo}:`, `modelscope.cn/${repo}:`, `${repo}:`].some((p) => name.startsWith(p)) || name === repo;
 }
 
 export function attestersByHash(entry: CatalogEntry): Map<string, string[]> {
@@ -311,16 +331,28 @@ export interface Assessment {
   manifest: SignedManifest | null;
 }
 
-/** Assess a model from its (re-verified) detail. `upstream` is a check already run for the canonical manifest, if any. */
+/**
+ * Assess a model from its (re-verified) detail. `upstream` is a check already run for the
+ * manifest upstreamManifest() picks, if any. The manifest returned is the one the trust decision
+ * rests on: a trusted publisher's (or one a trusted address vouched for); else, when the files
+ * were confirmed against a named source, the listing named after that source (so an earlier,
+ * untrusted listing's name and licence never mask it); else the earliest.
+ */
 export function assess(detail: ModelDetail, filesId: string, trusted: TrustMap, upstream: UpstreamCheck | null = null): Assessment {
   const set = verifiedSet(detail, filesId);
-  const manifest = canonicalManifest(set, trusted, attestersByHash(detail.entry));
+  let manifest = canonicalManifest(set, trusted, attestersByHash(detail.entry));
   const revoked = set.manifests.length > 0 && set.manifests.every((m) => set.revoked.has(m.manifestHash.toLowerCase()));
   const trustedBy = revoked ? [] : trustedVouchers(detail.entry, trusted, set.revoked).filter((a) => {
     // Only count vouchers whose manifest we verified ourselves.
     return set.manifests.some((m) => !set.revoked.has(m.manifestHash.toLowerCase()) && (norm(m.body.publisher) === a || (attestersByHash(detail.entry).get(m.manifestHash.toLowerCase()) ?? []).some((x) => norm(x) === a)));
   });
   const reason = revoked ? null : trustedBy.length ? "trusted" : upstream?.match === true ? "upstream" : null;
+  if (reason === "upstream") {
+    // Only a listing named after the source it was confirmed against takes over the name: a later
+    // listing that adds a source under some other name still can't rename the files.
+    const checked = upstreamManifest(set, manifest);
+    if (checked && nameAgreesWithUpstream(checked.body)) manifest = checked;
+  }
   const names = new Set(set.manifests.map((m) => `${m.body.name}\u0000${m.body.license}`));
   const up = manifest ? upstreamOf(manifest.body) : null;
   return {

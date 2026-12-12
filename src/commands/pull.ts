@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { CatalogEntry, ModelDetail } from "../api.js";
 import { IndexerClient, offlineIndexer, type IndexerApi } from "../client.js";
-import { assess, attestersByHash, canonicalManifest, checkUpstreamMatch, describeAssessment, parseTrustedList, rankEntries, trustMap, unverifiedExplanation, verifiedSet, type Assessment, type TrustMap } from "../trust.js";
+import { assess, attestersByHash, canonicalManifest, checkUpstreamMatch, describeAssessment, parseTrustedList, upstreamManifest, rankEntries, trustMap, unverifiedExplanation, verifiedSet, type Assessment, type TrustMap } from "../trust.js";
 import { createEngine, listFlag, WebTorrentEngine, type TorrentEngine } from "../engine/index.js";
 import { sha256File } from "../hash.js";
 import { downloadVerified } from "../download.js";
@@ -199,9 +199,11 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
   const log = opts.log ?? (() => {});
   const trusted = opts.trusted ?? new Map();
   const { entry, detail, alternatives } = opts.manifest ? offlineDetail(opts.manifest) : await resolveModel(opts.indexer, opts.query, trusted);
-  const manifest = pickManifest(detail, entry.filesId, trusted);
   const assessment = assess(detail, entry.filesId, trusted);
   if (opts.gate) await opts.gate(assessment, detail);
+  // Installed under the listing the trust decision rests on: when the files were confirmed against a
+  // named source, that listing, not an earlier one someone else published under another name.
+  const manifest = assessment.reason === "upstream" && assessment.manifest ? assessment.manifest : pickManifest(detail, entry.filesId, trusted);
   if (assessment.lookalike) log(`warning: ${assessment.lookalike}`);
   if (assessment.publishersDisagree) log("warning: publishers gave these files different names or licences; using the most trusted one");
   if (assessment.revoked) log("warning: its publisher has revoked it");
@@ -437,7 +439,9 @@ export const PULL_USAGE = `pull <name|filesId> --indexer <url>[,<url>...] [--eng
  */
 async function cliGate(a: Assessment, detail: ModelDetail, trusted: TrustMap, allow: boolean): Promise<void> {
   if (!a.verified && !a.revoked && a.manifest) {
-    const up = await checkUpstreamMatch(a.manifest.body, { hfToken: process.env.HF_TOKEN }).catch(() => null);
+    // The listing whose source is checked: the one shown, or another that names the source (see upstreamManifest).
+    const checked = upstreamManifest(verifiedSet(detail, a.manifest.body.filesId), a.manifest) ?? a.manifest;
+    const up = await checkUpstreamMatch(checked.body, { hfToken: process.env.HF_TOKEN }).catch(() => null);
     if (up) {
       Object.assign(a, assess(detail, a.manifest.body.filesId, trusted, up));
     }

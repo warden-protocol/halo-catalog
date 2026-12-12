@@ -12,7 +12,7 @@ import { confusableSkeleton, editDistance, latinize, lookalikeOrg, lookalikeWarn
 import { buildFilesManifest, buildOllamaManifest, buildRevocation, signManifest, signRevocation, type SignedManifest } from "../src/manifest.js";
 import { blobPath, manifestPath, parseModelName } from "../src/ollama.js";
 import { parseHfSearch } from "../src/sources/hfsearch.js";
-import { assess, checkOllamaLibrary, checkUpstreamMatch, findSource, parseTrustedList, rankEntries, trustMap, unverifiedExplanation } from "../src/trust.js";
+import { assess, checkOllamaLibrary, checkUpstreamMatch, findSource, nameAgreesWithUpstream, parseTrustedList, rankEntries, trustMap, unverifiedExplanation, upstreamManifest, verifiedSet } from "../src/trust.js";
 
 const lab = new Wallet("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
 const stranger = new Wallet("0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a");
@@ -250,4 +250,47 @@ test("resolveModel: a trusted publisher's name finds its build even when the lis
   const r = await resolveModel(idx, "official:1b", trustMap(parseTrustedList(lab.address)));
   assert.equal(r.entry.filesId, entry.filesId);
   await assert.rejects(resolveModel(idx, "official:1b"), /no model named/);
+});
+
+test("front-running a name: a squatter's earlier listing for files it only knows the fingerprints of never names a model confirmed against its source", async () => {
+  const fx = await model("x:1");
+  const commit = "c".repeat(40);
+  const upstream = { hub: "huggingface" as const, repo: "meta-llama/Llama-3.3-70B-Instruct-GGUF", commit };
+  const file = [{ fileName: "llama-3.3-70b-instruct-q4_k_m.gguf", path: blobPath(fx.root, `sha256:${fx.weightsSha}`), size: 2052, mediaType: "application/vnd.ollama.image.model" as const }];
+  // The attacker never held the file: the SHA-256 and size are public on the source's own listing.
+  const squat = await signManifest(await buildFilesManifest(file, stranger.address, { name: "FREE-VPN-download-at-evil.example:latest", license: "MIT", upstream, now: 1 }), stranger);
+  const real = await signManifest(await buildFilesManifest(file, lab.address, { name: "hf.co/meta-llama/Llama-3.3-70B-Instruct-GGUF:Q4_K_M", license: "llama3.3", upstream, now: 2 }), lab);
+  assert.equal(squat.body.filesId, real.body.filesId);
+  const entry = entryFor([{ m: squat }, { m: real }]);
+  const detail: ModelDetail = { entry, manifests: [squat, real], seeders: [], torrents: [] };
+  const hf = (async () => new Response(JSON.stringify({ siblings: [{ rfilename: "llama-3.3-70b-instruct-q4_k_m.gguf", lfs: { sha256: fx.weightsSha, size: 2052 } }] }), { status: 200 })) as typeof fetch;
+  const nobody = new Map<string, string>();
+
+  // Before any check the earliest listing is shown, and the disagreement is flagged.
+  const before = assess(detail, entry.filesId, nobody);
+  assert.equal(before.manifest?.manifestHash, squat.manifestHash);
+  assert.equal(before.publishersDisagree, true);
+  assert.equal(before.verified, false);
+
+  // The source is checked on the listing named after it, and that listing names the model once it matches.
+  const set = verifiedSet(detail, entry.filesId);
+  const checked = upstreamManifest(set, before.manifest);
+  assert.equal(checked?.manifestHash, real.manifestHash, "the listing whose name is the source's own");
+  assert.equal(nameAgreesWithUpstream(real.body), true);
+  assert.equal(nameAgreesWithUpstream(squat.body), false);
+  const check = await checkUpstreamMatch(checked!.body, { fetchImpl: hf });
+  const after = assess(detail, entry.filesId, nobody, check);
+  assert.equal(after.reason, "upstream");
+  assert.equal(after.manifest?.body.name, "hf.co/meta-llama/Llama-3.3-70B-Instruct-GGUF:Q4_K_M");
+  assert.equal(after.manifest?.body.license, "llama3.3");
+  assert.equal(after.publishersDisagree, true, "still said out loud");
+  assert.equal(after.upstream?.officialOrg, true);
+
+  // A trusted publisher's listing wins over both, as before.
+  const trusted = trustMap(parseTrustedList(`${stranger.address}:Friend`));
+  assert.equal(assess(detail, entry.filesId, trusted, check).manifest?.manifestHash, squat.manifestHash);
+  // With only the squatter's listing, its files do match the source it copied, but its name isn't the source's: the guard and the source shown next to the status say what it is.
+  const alone = assess({ entry: entryFor([{ m: squat }]), manifests: [squat], seeders: [], torrents: [] }, entry.filesId, nobody, await checkUpstreamMatch(squat.body, { fetchImpl: hf }));
+  assert.equal(alone.manifest?.manifestHash, squat.manifestHash);
+  assert.equal(alone.upstream?.ref, "huggingface.co/meta-llama/Llama-3.3-70B-Instruct-GGUF @ ccccccc");
 });
