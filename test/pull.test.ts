@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import type { CatalogEntry, ModelDetail, SeederView } from "../src/api.js";
 import { IndexerClient } from "../src/client.js";
-import { prepareModel } from "../src/commands/publish.js";
+import { prepareFilesModel, prepareModel } from "../src/commands/publish.js";
+import { HashCache, hashModelFiles, scanGgufFolder } from "../src/folders.js";
+import { writeGguf } from "./gguf-fixture.js";
 import { pullModel } from "../src/commands/pull.js";
 import { startSeeder } from "../src/commands/seed.js";
 import { WebTorrentEngine } from "../src/engine/webtorrent.js";
@@ -189,6 +191,67 @@ test("pull: refuses to install when the downloaded bytes do not match the signed
     assert.ok(!staged.includes(`sha256-${weightsHex}`), "bad download must be deleted");
     assert.deepEqual(await readdir(join(target, "blobs")).catch(() => []), []);
   } finally {
+    await consumerEngine.stop();
+    await seederEngine.stop();
+    await idx.stop();
+  }
+});
+
+test("pull: a plain GGUF from a folder is seeded in place, downloaded, verified and installed into Ollama or a folder", async () => {
+  const lm = await mkdtemp(join(tmpdir(), "halo-pull-lm-"));
+  const w = await writeGguf(join(lm, "org", "Tiny-GGUF", "Tiny-Q4_K_M.gguf"), { arch: "qwen2", fileType: 15, dataBytes: 1024 * 1024 });
+  const scan = await scanGgufFolder(lm);
+  assert.equal(scan.models.length, 1);
+  const cache = new HashCache(null);
+  const linkDir = await mkdtemp(join(tmpdir(), "halo-pull-links-"));
+  const inputs = await hashModelFiles(scan.models[0]!, cache);
+  const prepared = await prepareFilesModel(inputs, publisher, { name: "tiny-q4_k_m:latest", license: "Apache-2.0", linkDir, now: 1_800_000_000 });
+  assert.equal(prepared.signed.body.kind, "files");
+  assert.ok(prepared.signed.body.files.every((f) => f.torrent));
+  const torrents = new Map([...prepared.torrents.values()].map((t) => [t.infohash, t.torrent]));
+  const idx = await fakeIndexer(prepared.signed, torrents);
+  const seederEngine = new WebTorrentEngine();
+  const consumerEngine = new WebTorrentEngine();
+  const reseedEngine = new WebTorrentEngine();
+  try {
+    await Promise.all([seederEngine.ready(), consumerEngine.ready(), reseedEngine.ready()]);
+    const indexer = new IndexerClient([idx.url]);
+    const emptyOllama = await mkdtemp(join(tmpdir(), "halo-pull-noollama-"));
+    const seeder = await startSeeder({
+      root: emptyOllama,
+      indexer,
+      engine: seederEngine,
+      signer: seederWallet,
+      claimIntervalMs: 0,
+      folders: { models: scan.models, hashCache: cache, linkDir },
+    });
+    assert.deepEqual(seeder.models.map((m) => m.kind), ["files"]);
+    assert.equal(seeder.infohashes.length, 1);
+
+    // Into Ollama (the default), without Ollama running.
+    const ollama = await mkdtemp(join(tmpdir(), "halo-pull-ollama-"));
+    const r = await pullModel({ root: ollama, query: "tiny-q4_k_m:latest", indexer, engine: consumerEngine, timeoutMs: 30_000 });
+    assert.equal(r.install.target, "ollama");
+    assert.equal(r.install.runCommand, "ollama run tiny-q4_k_m:latest");
+    assert.deepEqual((await listLocalModels(ollama)).map((m) => m.name), ["tiny-q4_k_m:latest"]);
+    const raw = JSON.parse(await readFile(manifestPath(ollama, parseModelName("tiny-q4_k_m:latest")), "utf8"));
+    assert.deepEqual(raw.layers, [{ mediaType: "application/vnd.ollama.image.model", digest: `sha256:${w.sha256}`, size: w.size }]);
+    assert.equal(JSON.parse(await readFile(blobPath(ollama, raw.config.digest), "utf8")).model_family, "qwen2");
+    // The source folder is untouched (seeded in place, never moved or copied).
+    assert.deepEqual(await readFile(w.path), w.bytes);
+
+    // Into a plain folder, keeping the original file name.
+    const folder = await mkdtemp(join(tmpdir(), "halo-pull-folder-"));
+    const f = await pullModel({ root: emptyOllama, query: prepared.signed.body.filesId, indexer, engine: consumerEngine, target: { kind: "folder", dir: folder }, timeoutMs: 30_000 });
+    assert.equal(f.install.where, folder);
+    assert.equal(f.downloaded.length, 1, "this root has no Ollama copy, so it came over BitTorrent");
+    assert.deepEqual(await readFile(join(folder, "Tiny-Q4_K_M.gguf")), w.bytes);
+
+    // The consumer that installed into Ollama can now seed the same GGUF model from Ollama.
+    const reseeder = await startSeeder({ root: ollama, indexer, engine: reseedEngine, signer: Wallet.createRandom(), claimIntervalMs: 0 });
+    assert.deepEqual(reseeder.models.map((m) => [m.name, m.kind, m.filesId]), [["tiny-q4_k_m:latest", "files", prepared.signed.body.filesId]]);
+  } finally {
+    await reseedEngine.stop();
     await consumerEngine.stop();
     await seederEngine.stop();
     await idx.stop();

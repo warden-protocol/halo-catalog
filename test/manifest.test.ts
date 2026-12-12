@@ -123,3 +123,19 @@ test("installs a verified package into another Ollama root", async () => {
   assert.deepEqual(await verifyFilesOnDisk(signed, target), []);
   assert.deepEqual((await listLocalModels(target)).map((m) => m.name), ["tiny:1b"]);
 });
+
+test("Ollama manifests keep the original EIP-712 typed data (old signatures stay valid)", async () => {
+  const fx = await fakeOllama();
+  const body = await buildOllamaManifest(fx.root, "tiny:1b", signer.address, { license: "Apache-2.0", now: 1_800_000_000 });
+  const manifestHash = computeManifestHash(body);
+  // Signed exactly as the first release did, with the type spelled out here.
+  const signature = await signer.signTypedData({ name: "Halo Models", version: "1", chainId: 8453 }, {
+    ModelManifest: [
+      { name: "manifestHash", type: "bytes32" },
+      { name: "filesId", type: "bytes32" },
+      { name: "name", type: "string" },
+      { name: "license", type: "string" },
+    ],
+  }, { manifestHash, filesId: body.filesId, name: body.name, license: body.license });
+  assert.equal(verifyManifest({ body, manifestHash, signature }), signer.address);
+});

@@ -1,10 +1,14 @@
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { JsonRpcProvider, NonceManager, type Signer } from "ethers";
 import { IndexerClient, type IndexerApi } from "../client.js";
 import { listFlag } from "../engine/index.js";
+import { HashCache, hashModelFiles, linkForSeeding, scanGgufFolder } from "../folders.js";
 import {
+  buildFilesManifest,
   buildOllamaManifest,
+  type GgufFileInput,
   licenseIsRedistributable,
   signManifest,
   type SignedManifest,
@@ -56,6 +60,41 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
   return { signed: await signManifest(body, signer), torrents };
 }
 
+export interface PrepareFilesOptions extends PrepareOptions {
+  /** The Ollama name the model installs under on the receiving side. */
+  name: string;
+  /** Where "sha256-<hex>" symlinks to the files are made (torrents are named after the hash). */
+  linkDir: string;
+}
+
+/**
+ * Plain GGUF files (LM Studio, Hugging Face cache, any folder): torrents straight from the
+ * files in place (through a symlink, never a copy), then a signed kind "files" manifest.
+ */
+export async function prepareFilesModel(inputs: GgufFileInput[], signer: Signer, opts: PrepareFilesOptions): Promise<PreparedModel> {
+  const publisher = await signer.getAddress();
+  const now = opts.now ?? Math.floor(Date.now() / 1000);
+  // Pass 1: policy + hashes (unless fast and every hash is already known).
+  const checked = await buildFilesManifest(inputs, publisher, { name: opts.name, license: opts.license, upstream: opts.upstream, trustHashes: opts.fast, now });
+  const torrents = new Map<string, BlobTorrent>();
+  for (const f of checked.files) {
+    const input = inputs.find((i) => i.fileName === f.path)!;
+    const dir = await linkForSeeding(opts.linkDir, input.path, f.sha256);
+    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers }));
+  }
+  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, { infohash: t.infohash, pieceLength: t.pieceLength }]));
+  const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.fileName)!.sha256 }));
+  const body = await buildFilesManifest(withHashes, publisher, {
+    name: opts.name,
+    license: opts.license,
+    upstream: opts.upstream,
+    trustHashes: true, // verified in pass 1
+    torrents: refs,
+    now,
+  });
+  return { signed: await signManifest(body, signer), torrents };
+}
+
 /**
  * POST every .torrent to the indexers. An indexer only accepts a torrent once it has
  * indexed a manifest that references it, so retry until each is accepted by at least one
@@ -83,6 +122,8 @@ export async function uploadTorrents(
 export interface PublishOptions extends PrepareOptions {
   root: string;
   name: string;
+  /** Publish these plain GGUF files (kind "files") instead of the Ollama model `name`. */
+  gguf?: { files: GgufFileInput[]; linkDir: string };
   signer: Signer; // connected to the chain; wrap in a NonceManager
   registry: string;
   indexer?: IndexerApi;
@@ -95,7 +136,9 @@ export interface PublishResult extends PreparedModel {
 }
 
 export async function publishModel(opts: PublishOptions): Promise<PublishResult> {
-  const prepared = await prepareModel(opts.root, opts.name, opts.signer, opts);
+  const prepared = opts.gguf
+    ? await prepareFilesModel(opts.gguf.files, opts.signer, { ...opts, linkDir: opts.gguf.linkDir })
+    : await prepareModel(opts.root, opts.name, opts.signer, opts);
   const txHash = await publishManifest(opts.registry, opts.signer, prepared.signed);
   const notUploaded = opts.indexer
     ? await uploadTorrents(opts.indexer, prepared.torrents.values(), { timeoutMs: opts.uploadTimeoutMs })
@@ -116,7 +159,8 @@ export function parseUpstream(value: string | undefined): Upstream | undefined {
 }
 
 export const PUBLISH_USAGE = `publish <model> --license <id> --rpc <url> --registry <address> --indexer <url>[,<url>...]
-        [--keystore <path>] [--upstream org/repo@<commit>] [--fast] [--tracker <announce-url> ...]`;
+        [--keystore <path>] [--upstream org/repo@<commit>] [--fast] [--tracker <announce-url> ...]
+  publish --gguf <file.gguf> [--name <ollama-name>] --license <id> ... (a plain GGUF file or split set, shared in place)`;
 
 export async function cmdPublish(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -131,9 +175,23 @@ export async function cmdPublish(args: string[]): Promise<number> {
       upstream: { type: "string" },
       fast: { type: "boolean", default: false },
       tracker: { type: "string", multiple: true },
+      gguf: { type: "string" },
+      name: { type: "string" },
     },
   });
-  const name = positionals[0];
+  let gguf: PublishOptions["gguf"];
+  let ggufName: string | undefined;
+  let ggufUpstream: Upstream | undefined;
+  if (values.gguf) {
+    const file = resolve(values.gguf);
+    const model = (await scanGgufFolder(dirname(file))).models.find((m) => m.files.some((f) => f.path === file && f.mediaType.endsWith("model")));
+    if (!model) throw new Error(`${values.gguf} is not a complete GGUF model (all parts of a split set must be next to it)`);
+    const base = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "halo-models");
+    gguf = { files: await hashModelFiles(model, await new HashCache(join(base, "hashes.json")).load()), linkDir: join(base, "seed-links") };
+    ggufName = values.name ?? model.suggestedName;
+    ggufUpstream = model.upstream ? { hub: "huggingface", ...model.upstream } : undefined;
+  }
+  const name = positionals[0] ?? ggufName;
   if (!name || !values.license || !values.rpc || !values.registry) {
     console.error(`usage: ${PUBLISH_USAGE}`);
     return 2;
@@ -157,9 +215,10 @@ export async function cmdPublish(args: string[]): Promise<number> {
       registry: values.registry,
       indexer,
       license: values.license,
-      upstream: parseUpstream(values.upstream),
-      fast: values.fast,
+      upstream: parseUpstream(values.upstream) ?? ggufUpstream,
+      fast: values.fast || !!gguf, // folder hashes were just computed (or come from the HF cache)
       trackers: listFlag(values.tracker),
+      gguf,
     });
     console.log(`name         ${r.signed.body.name}`);
     console.log(`filesId      ${r.signed.body.filesId}`);

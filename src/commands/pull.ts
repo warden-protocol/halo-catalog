@@ -5,16 +5,9 @@ import type { CatalogEntry, ModelDetail } from "../api.js";
 import { IndexerClient, type IndexerApi } from "../client.js";
 import { createEngine, listFlag, WebTorrentEngine, type TorrentEngine } from "../engine/index.js";
 import { sha256File } from "../hash.js";
-import { licenseIsRedistributable, verifyManifest, type SignedManifest } from "../manifest.js";
-import {
-  blobPath,
-  checkLayerPolicy,
-  formatModelRef,
-  installOllamaModel,
-  modelsRoot,
-  parseModelName,
-  parseOllamaManifest,
-} from "../ollama.js";
+import { installGgufFiles, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
+import { fileLayer, licenseIsRedistributable, verifyManifest, type ManifestFile, type SignedManifest } from "../manifest.js";
+import { blobPath, checkLayerPolicy, formatModelRef, installOllamaModel, modelsRoot, parseModelName } from "../ollama.js";
 import { checkTorrent } from "./seed.js";
 
 type Log = (msg: string) => void;
@@ -70,10 +63,13 @@ export function pickManifest(detail: ModelDetail, filesId: string): SignedManife
 }
 
 export interface PullOptions {
+  /** The Ollama models root (also where Ollama blobs we already have are found). */
   root: string;
   query: string; // model name or filesId
   indexer: IndexerApi;
   engine: TorrentEngine;
+  /** Where a plain-GGUF (kind "files") model goes. Default: install into Ollama at `root`. */
+  target?: InstallTarget;
   /** Per-blob download timeout. Default 30 min. */
   timeoutMs?: number;
   log?: Log;
@@ -84,41 +80,60 @@ export interface PullResult {
   filesId: string;
   manifest: SignedManifest;
   downloaded: string[]; // sha256 of blobs fetched over BitTorrent (others were already present)
+  install: InstallResult;
+}
+
+/** An existing local file with the expected policy, size and SHA-256, or null. */
+async function verifiedCopy(path: string, f: ManifestFile): Promise<boolean | null> {
+  const have = await checkLayerPolicy(path, fileLayer(f)).then(
+    () => sha256File(path),
+    () => null,
+  );
+  if (have === null) return null;
+  return have === f.sha256;
 }
 
 export async function pullModel(opts: PullOptions): Promise<PullResult> {
   const log = opts.log ?? (() => {});
+  const target: InstallTarget = opts.target ?? { kind: "ollama", root: opts.root };
   const { entry, detail, alternatives } = await resolveModel(opts.indexer, opts.query);
   const manifest = pickManifest(detail, entry.filesId);
   const b = manifest.body;
+  if (b.kind === "ollama" && target.kind !== "ollama") throw new Error(`${b.name} is an Ollama model; it can only be installed into Ollama`);
   log(
-    `${b.name}  filesId ${b.filesId}\n` +
+    `${b.name}  filesId ${b.filesId}  (${b.kind === "files" ? "plain GGUF" : "Ollama model"})\n` +
       `  publisher ${b.publisher}  attesters ${entry.attesters.length}  seeders ${detail.seeders.length}` +
       `  upstream ${b.upstream ? `${b.upstream.repo}@${b.upstream.commit.slice(0, 12)} (${entry.upstreamVerified === true ? "verified" : entry.upstreamVerified === false ? "MISMATCH" : "unchecked"})` : "none"}` +
       (alternatives ? `\n  ${alternatives} other build(s) share this name; picked the most trusted` : ""),
   );
   if (!licenseIsRedistributable(b.license)) log(`warning: licence "${b.license}" is not on the redistributable list; check it before using or resharing`);
 
-  const ollama = parseOllamaManifest(b.ollamaManifest);
-  const layers = new Map([ollama.config, ...ollama.layers].map((l) => [l.digest, l]));
-  const staging = join(opts.root, ".halo-staging");
+  const staging = stagingDir(target);
   await mkdir(staging, { recursive: true });
   const sources = new Map<string, string>();
+  const reused = new Set<string>();
   const downloaded: string[] = [];
 
   for (const f of b.files) {
     const digest = `sha256:${f.sha256}`;
-    const layer = layers.get(digest)!;
-    const installed = blobPath(opts.root, digest);
-    const have = await checkLayerPolicy(installed, layer).then(
-      () => sha256File(installed),
-      () => null,
-    );
-    if (have === f.sha256) {
-      sources.set(digest, installed);
+    // Already here? An Ollama blob with this hash, or (folder target) the file itself.
+    const candidates = [blobPath(opts.root, digest), ...(target.kind === "folder" && b.kind === "files" ? [join(target.dir, f.path)] : [])];
+    let found: string | null = null;
+    for (const c of candidates) {
+      const ok = await verifiedCopy(c, f);
+      if (ok === true) {
+        found = c;
+        break;
+      }
+      if (ok === false && c === candidates[0] && target.kind === "ollama") {
+        throw new Error(`${c} exists with the right size but the wrong sha256; remove it and retry`);
+      }
+    }
+    if (found) {
+      sources.set(digest, found);
+      reused.add(digest);
       continue;
     }
-    if (have !== null) throw new Error(`${installed} exists with the right size but the wrong sha256; remove it and retry`);
     if (!f.torrent) throw new Error(`manifest has no torrent reference for ${f.path}`);
 
     const buf = await opts.indexer.torrent(f.torrent.infohash);
@@ -134,14 +149,7 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     } finally {
       await opts.engine.remove(infohash); // release the file before hashing / moving it
     }
-    let ok = false;
-    try {
-      await checkLayerPolicy(staged, layer);
-      ok = (await sha256File(staged)) === f.sha256;
-    } catch {
-      ok = false;
-    }
-    if (!ok) {
+    if ((await verifiedCopy(staged, f)) !== true) {
       await unlink(staged).catch(() => undefined);
       throw new Error(`refusing to install: ${f.path} does not match the signed sha256 (deleted the download)`);
     }
@@ -149,13 +157,24 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     downloaded.push(f.sha256);
   }
 
-  await installOllamaModel(opts.root, parseModelName(b.name), b.ollamaManifest, sources, { move: true });
-  log(`installed ${b.name}`);
-  return { name: b.name, filesId: b.filesId, manifest, downloaded };
+  let install: InstallResult;
+  if (b.kind === "ollama") {
+    await installOllamaModel(opts.root, parseModelName(b.name), b.ollamaManifest, sources, { move: true });
+    install = { target: "ollama", where: b.name, runCommand: `ollama run ${b.name}` };
+  } else {
+    const files: VerifiedGgufFile[] = b.files.map((f) => {
+      const digest = `sha256:${f.sha256}`;
+      return { fileName: f.path, sha256: f.sha256, size: f.size, mediaType: f.mediaType, path: sources.get(digest)!, keepSource: reused.has(digest) };
+    });
+    install = await installGgufFiles(files, b.name, target);
+  }
+  log(install.target === "ollama" ? `installed ${b.name}` : `saved ${b.name} to ${install.where}`);
+  return { name: b.name, filesId: b.filesId, manifest, downloaded, install };
 }
 
 export const PULL_USAGE = `pull <name|filesId> --indexer <url>[,<url>...] [--engine webtorrent|transmission]
-     [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--dht]`;
+     [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--dht]
+     [--to <folder>]   (plain GGUF models: save the files in a folder instead of installing into Ollama)`;
 
 export async function cmdPull(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -169,6 +188,7 @@ export async function cmdPull(args: string[]): Promise<number> {
       port: { type: "string" },
       timeout: { type: "string" },
       dht: { type: "boolean", default: false },
+      to: { type: "string" },
     },
   });
   const query = positionals[0];
@@ -196,6 +216,7 @@ export async function cmdPull(args: string[]): Promise<number> {
       indexer,
       engine,
       timeoutMs: values.timeout ? Number(values.timeout) * 1000 : undefined,
+      ...(values.to ? { target: { kind: "folder" as const, dir: values.to } } : {}),
       log: (m) => console.log(m),
     });
     return 0;

@@ -3,69 +3,118 @@ import { parseArgs } from "node:util";
 import type { Signer } from "ethers";
 import { IndexerClient, type IndexerApi } from "../client.js";
 import { createEngine, listFlag, type TorrentEngine } from "../engine/index.js";
-import { buildOllamaManifest, verifyManifest, type ManifestFile } from "../manifest.js";
-import { listLocalModels, modelsRoot } from "../ollama.js";
+import { homedir } from "node:os";
+import { HashCache, hashModelFiles, linkForSeeding, scanGgufFolder, type LocalGgufModel } from "../folders.js";
+import { buildOllamaManifest, computeFilesId, verifyManifest, type ManifestFile, type SignedManifest } from "../manifest.js";
+import { digestHex, listLocalModels, MEDIA_MODEL, MEDIA_PROJECTOR, modelsRoot, readOllamaManifest, type OllamaManifest } from "../ollama.js";
 import { MAX_INFOHASHES_PER_CLAIM, signSeedClaim, type SignedSeedClaim } from "../protocol.js";
 import { createBlobTorrent, readTorrent } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
 
 export const SEED_CLAIM_INTERVAL_MS = 5 * 60 * 1000;
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 type Log = (msg: string) => void;
 
 export interface SeedableModel {
+  /** The local name: the Ollama model name, or a folder model's id ("gguf:<path>"). */
   name: string;
   filesId: string;
+  kind: "ollama" | "files";
   files: ManifestFile[]; // from a verified catalog manifest; carries torrent refs
+  /** Directory holding "sha256-<hex>" for each file, by sha256 (Ollama blobs dir, or a link dir). */
+  dirs: Map<string, string>;
+}
+
+/** Plain GGUF models found in folders, and how to reach them for seeding. */
+export interface FolderSources {
+  models: LocalGgufModel[];
+  hashCache: HashCache;
+  /** Where "sha256-<hex>" symlinks to the real files are made. */
+  linkDir: string;
+}
+
+/** The kind "files" identity of an Ollama model: its GGUF weights and projectors only. */
+export function ggufFilesIdOfOllamaModel(manifest: OllamaManifest): { filesId: string; files: OllamaManifest["layers"] } | null {
+  const layers = manifest.layers.filter((l) => l.mediaType === MEDIA_MODEL || l.mediaType === MEDIA_PROJECTOR);
+  if (!layers.some((l) => l.mediaType === MEDIA_MODEL)) return null;
+  return { filesId: computeFilesId(layers.map((l) => ({ sha256: digestHex(l.digest), size: l.size }))), files: layers };
+}
+
+/** Verified catalog manifests for a filesId, best first (torrent refs for every file, then newest). */
+async function catalogManifests(indexer: IndexerApi, filesId: string, label: string, log: Log): Promise<SignedManifest[]> {
+  const detail = await indexer.model(filesId).catch((err: Error) => {
+    log(`skip ${label}: ${err.message}`);
+    return null;
+  });
+  if (!detail) return [];
+  const verified = detail.manifests.filter((s) => {
+    try {
+      verifyManifest(s);
+      return s.body.filesId === filesId;
+    } catch {
+      return false;
+    }
+  });
+  if (verified.length === 0) log(`skip ${label}: the indexer returned no valid manifest for ${filesId}`);
+  return verified.sort(
+    (a, b) => Number(b.body.files.every((f) => f.torrent)) - Number(a.body.files.every((f) => f.torrent)) || b.body.createdAt - a.body.createdAt,
+  );
 }
 
 /**
- * Local Ollama models whose content (filesId, computed from the local blobs) is in the
- * catalog, paired with the torrent refs from a manifest we verified ourselves.
+ * Local models whose content (filesId, computed from local files) is in the catalog,
+ * paired with the torrent refs from a manifest we verified ourselves. An Ollama model is
+ * matched both as itself and as plain GGUF weights (so a GGUF published from LM Studio can
+ * be seeded from Ollama, and vice versa); folder models are matched as plain GGUF.
  */
-export async function findSeedableModels(root: string, indexer: IndexerApi, log: Log = () => {}): Promise<SeedableModel[]> {
+export async function findSeedableModels(root: string, indexer: IndexerApi, log: Log = () => {}, folders?: FolderSources): Promise<SeedableModel[]> {
   const out: SeedableModel[] = [];
+  const blobs = join(root, "blobs");
   for (const m of await listLocalModels(root)) {
     let filesId: string;
     try {
       // Policy check + filesId from Ollama's content-addressed blob names (no re-hash; the engine verifies pieces).
-      filesId = (await buildOllamaManifest(root, m.name, "0x0000000000000000000000000000000000000000", { license: "-", trustBlobNames: true })).filesId;
+      filesId = (await buildOllamaManifest(root, m.name, ZERO_ADDRESS, { license: "-", trustBlobNames: true })).filesId;
     } catch (err) {
       log(`skip ${m.name}: ${(err as Error).message}`);
       continue;
     }
-    const detail = await indexer.model(filesId).catch((err: Error) => {
-      log(`skip ${m.name}: ${err.message}`);
-      return null;
-    });
-    if (!detail) {
-      log(`skip ${m.name}: not in the catalog (filesId ${filesId})`);
+    const best = (await catalogManifests(indexer, filesId, m.name, log))[0];
+    if (best) {
+      out.push({ name: m.name, filesId, kind: "ollama", files: best.body.files, dirs: new Map(best.body.files.map((f) => [f.sha256, blobs])) });
       continue;
     }
-    const verified = detail.manifests.filter((s) => {
-      try {
-        verifyManifest(s);
-        return s.body.filesId === filesId;
-      } catch {
-        return false;
+    const { manifest } = await readOllamaManifest(root, m.ref);
+    const gguf = ggufFilesIdOfOllamaModel(manifest);
+    const asFiles = gguf ? (await catalogManifests(indexer, gguf.filesId, m.name, () => {}))[0] : undefined;
+    if (asFiles) {
+      out.push({ name: m.name, filesId: gguf!.filesId, kind: "files", files: asFiles.body.files, dirs: new Map(asFiles.body.files.map((f) => [f.sha256, blobs])) });
+      continue;
+    }
+    log(`skip ${m.name}: not in the catalog (filesId ${filesId})`);
+  }
+  for (const fm of folders?.models ?? []) {
+    try {
+      const inputs = await hashModelFiles(fm, folders!.hashCache);
+      const filesId = computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })));
+      const best = (await catalogManifests(indexer, filesId, fm.id, log))[0];
+      if (!best) {
+        log(`skip ${fm.id}: not in the catalog (filesId ${filesId})`);
+        continue;
       }
-    });
-    if (verified.length === 0) {
-      log(`skip ${m.name}: the indexer returned no valid manifest for ${filesId}`);
-      continue;
+      const dirs = new Map<string, string>();
+      for (const f of inputs) dirs.set(f.sha256!, await linkForSeeding(folders!.linkDir, f.path, f.sha256!));
+      out.push({ name: fm.id, filesId, kind: "files", files: best.body.files, dirs });
+    } catch (err) {
+      log(`skip ${fm.id}: ${(err as Error).message}`);
     }
-    // Prefer a manifest with torrent refs for every file, then the most recent.
-    verified.sort(
-      (a, b) =>
-        Number(b.body.files.every((f) => f.torrent)) - Number(a.body.files.every((f) => f.torrent)) || b.body.createdAt - a.body.createdAt,
-    );
-    out.push({ name: m.name, filesId, files: verified[0]!.body.files });
   }
   return out;
 }
 
 /** Get a blob's .torrent from the indexers, or rebuild it locally (deterministic), and check it. */
-export async function torrentForBlob(root: string, file: ManifestFile, indexer: IndexerApi, trackers: string[] = []): Promise<Buffer> {
+export async function torrentForFile(dir: string, file: ManifestFile, indexer: IndexerApi, trackers: string[] = []): Promise<Buffer> {
   let buf = file.torrent ? await indexer.torrent(file.torrent.infohash).catch(() => null) : null;
   if (buf) {
     const ok = await checkTorrent(buf, file).then(
@@ -74,9 +123,14 @@ export async function torrentForBlob(root: string, file: ManifestFile, indexer: 
     );
     if (!ok) buf = null;
   }
-  if (!buf) buf = (await createBlobTorrent(join(root, file.path), file.size, { announce: trackers })).torrent;
+  if (!buf) buf = (await createBlobTorrent(join(dir, `sha256-${file.sha256}`), file.size, { announce: trackers })).torrent;
   await checkTorrent(buf, file);
   return buf;
+}
+
+/** torrentForFile for a file of an Ollama model (in `<root>/blobs`). */
+export function torrentForBlob(root: string, file: ManifestFile, indexer: IndexerApi, trackers: string[] = []): Promise<Buffer> {
+  return torrentForFile(join(root, "blobs"), file, indexer, trackers);
 }
 
 /** A blob torrent must be single-file, named after the blob, of the right size, and match the manifest's ref. */
@@ -106,6 +160,8 @@ export interface SeederOptions {
   trackers?: string[];
   /** Re-post seed claims this often (default 5 min). 0 = only once. */
   claimIntervalMs?: number;
+  /** Plain GGUF models in folders to seed too. */
+  folders?: FolderSources;
   log?: Log;
 }
 
@@ -122,18 +178,18 @@ export interface Seeder {
 /** Seed every local model the catalog knows, in place, and keep posting seed claims. */
 export async function startSeeder(opts: SeederOptions): Promise<Seeder> {
   const log = opts.log ?? (() => {});
-  const blobs = join(opts.root, "blobs");
   const endpoint = opts.engine.endpoint();
   if (!endpoint) throw new Error("the torrent engine has no reachable endpoint");
-  const models = await findSeedableModels(opts.root, opts.indexer, log);
+  const models = await findSeedableModels(opts.root, opts.indexer, log, opts.folders);
   const seeded = new Set<string>();
   for (const m of models) {
     for (const f of m.files) {
       try {
-        const buf = await torrentForBlob(opts.root, f, opts.indexer, opts.trackers);
+        const dir = m.dirs.get(f.sha256)!;
+        const buf = await torrentForFile(dir, f, opts.indexer, opts.trackers);
         const infohash = (await readTorrent(buf)).infohash;
         if (seeded.has(infohash)) continue;
-        await opts.engine.seed(buf, blobs);
+        await opts.engine.seed(buf, dir);
         seeded.add(infohash);
       } catch (err) {
         log(`cannot seed ${f.path} of ${m.name}: ${(err as Error).message}`);
@@ -171,7 +227,16 @@ export async function startSeeder(opts: SeederOptions): Promise<Seeder> {
 }
 
 export const SEED_USAGE = `seed --indexer <url>[,<url>...] [--engine webtorrent|transmission] [--port <n>] [--advertise <host>]
-     [--peer host:port ...] [--tracker <announce-url> ...] [--keystore <path>] [--dht]`;
+     [--peer host:port ...] [--tracker <announce-url> ...] [--keystore <path>] [--dht]
+     [--folder <dir> ...]   (also seed plain .gguf files found in these folders, e.g. ~/.lmstudio/models)`;
+
+/** Hash cache and symlink folder for the CLI (the desktop app keeps its own in its data folder). */
+export async function cliFolderSources(folders: string[]): Promise<FolderSources | undefined> {
+  if (folders.length === 0) return undefined;
+  const base = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "halo-models");
+  const models = (await Promise.all(folders.map((f) => scanGgufFolder(f)))).flatMap((s) => s.models);
+  return { models, hashCache: await new HashCache(join(base, "hashes.json")).load(), linkDir: join(base, "seed-links") };
+}
 
 export async function cmdSeed(args: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -185,6 +250,7 @@ export async function cmdSeed(args: string[]): Promise<number> {
       tracker: { type: "string", multiple: true },
       keystore: { type: "string" },
       dht: { type: "boolean", default: false },
+      folder: { type: "string", multiple: true },
     },
   });
   const indexerUrls = listFlag(values.indexer);
@@ -201,7 +267,8 @@ export async function cmdSeed(args: string[]): Promise<number> {
   const log = (m: string) => console.log(m);
   let seeder: Seeder | undefined;
   try {
-    seeder = await startSeeder({ root: modelsRoot(), indexer, engine, signer, trackers: listFlag(values.tracker), log });
+    const folders = await cliFolderSources(listFlag(values.folder));
+    seeder = await startSeeder({ root: modelsRoot(), indexer, engine, signer, trackers: listFlag(values.tracker), folders, log });
   } catch (err) {
     await engine.stop();
     throw err;
