@@ -1,6 +1,6 @@
 {
   "name": "halo-models-desktop",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Halo Models: share Ollama models peer-to-peer (proof-of-concept desktop app)",
   "main": "dist/main/index.mjs",
