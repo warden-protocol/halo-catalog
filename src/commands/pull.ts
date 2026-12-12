@@ -135,7 +135,14 @@ function checkTarget(b: SignedManifest["body"], target: InstallTarget): void {
 }
 
 /** Download one blob over BitTorrent, giving up when nothing arrives for `stallMs`. */
-async function peerDownload(engine: TorrentEngine, buf: Buffer, infohash: string, dir: string, timeoutMs: number, stallMs: number | null): Promise<void> {
+async function peerDownload(
+  engine: TorrentEngine,
+  source: Buffer | { name: string; length: number },
+  infohash: string,
+  dir: string,
+  timeoutMs: number,
+  stallMs: number | null,
+): Promise<void> {
   let last = Date.now();
   let stalled = false;
   const timer = stallMs
@@ -147,7 +154,10 @@ async function peerDownload(engine: TorrentEngine, buf: Buffer, infohash: string
       }, Math.min(5_000, stallMs))
     : undefined;
   try {
-    await engine.download(buf, dir, { timeoutMs, onProgress: () => (last = Date.now()) });
+    const o = { timeoutMs, onProgress: () => (last = Date.now()) };
+    if (Buffer.isBuffer(source)) await engine.download(source, dir, o);
+    else if (engine instanceof WebTorrentEngine) await engine.downloadByInfohash(infohash, source, dir, o);
+    else throw new Error("this torrent engine needs the .torrent file");
   } catch (err) {
     throw stalled ? new Error(`no data from peers for ${Math.round(stallMs! / 1000)} s`) : err;
   } finally {
@@ -232,8 +242,9 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       continue;
     }
 
-    const buf = await opts.indexer.torrent(f.torrent.infohash);
-    if (!buf) {
+    const buf = await opts.indexer.torrent(f.torrent.infohash).catch(() => null);
+    const byInfohash = !buf && opts.engine instanceof WebTorrentEngine;
+    if (!buf && !byInfohash) {
       const path = await fetchUpstream(f, "no indexer serves its .torrent");
       if (path) {
         sources.set(digest, path);
@@ -241,7 +252,9 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       }
       throw new Error(`no indexer serves the .torrent for ${f.torrent.infohash}`);
     }
-    const checked = await checkTorrent(buf, f);
+    // Without the .torrent (indexers offline), the built-in engine gets its metadata from peers on the DHT.
+    if (byInfohash) log(`  no indexer serves the .torrent for ${f.path}; asking peers on the DHT`);
+    const checked = buf ? await checkTorrent(buf, f) : f.torrent.infohash;
     if (opts.engine instanceof WebTorrentEngine) {
       for (const s of seeders) opts.engine.addPeer(s.endpoint);
     }
@@ -251,7 +264,7 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     const stallMs = mayUpstream ? (seeders.length ? (opts.stallMs ?? 120_000) : Math.min(opts.stallMs ?? 120_000, NO_SEEDERS_STALL_MS)) : null;
     let failure: string | null = null;
     try {
-      await peerDownload(opts.engine, buf, checked, staging, opts.timeoutMs ?? 30 * 60 * 1000, stallMs);
+      await peerDownload(opts.engine, buf ?? { name: `sha256-${f.sha256}`, length: f.size }, checked, staging, opts.timeoutMs ?? 30 * 60 * 1000, byInfohash ? (stallMs ?? 10 * 60_000) : stallMs);
     } catch (err) {
       failure = `peers failed (${(err as Error).message})`;
     } finally {
@@ -312,7 +325,7 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
 }
 
 export const PULL_USAGE = `pull <name|filesId> --indexer <url>[,<url>...] [--engine webtorrent|transmission]
-     [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--dht]
+     [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--no-dht]
      [--to <folder> | --hf-cache]   (where it goes; GGUF models default to Ollama, repositories to the HF cache)
      [--no-upstream] [--stall <seconds>]   (upstream fallback when peers are missing or stall; on by default)
   pull --from <source> [--get <quant|file>] [--include <glob> ...] [--exclude <glob> ...] [--list]
@@ -339,7 +352,7 @@ export async function cmdPull(args: string[]): Promise<number> {
       tracker: { type: "string", multiple: true },
       port: { type: "string" },
       timeout: { type: "string" },
-      dht: { type: "boolean", default: false },
+      "no-dht": { type: "boolean", default: false },
       to: { type: "string" },
       "hf-cache": { type: "boolean", default: false },
       ollama: { type: "boolean", default: false },
@@ -379,7 +392,7 @@ export async function cmdPull(args: string[]): Promise<number> {
     port: values.port ? Number(values.port) : undefined,
     peers: listFlag(values.peer),
     trackers: listFlag(values.tracker),
-    dht: values.dht,
+    dht: !values["no-dht"],
   });
   const stop = () => {
     engine.stop().finally(() => process.exit(130));

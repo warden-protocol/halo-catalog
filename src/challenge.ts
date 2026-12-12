@@ -25,7 +25,7 @@ export function pickPiece(info: TorrentInfo, rand: () => number = Math.random): 
   return Math.min(Math.max(i, 0), n - 1);
 }
 
-function parseEndpoint(endpoint: string): { host: string; port: number } {
+export function parseEndpoint(endpoint: string): { host: string; port: number } {
   const m = /^\[([^\]]+)\]:(\d+)$/.exec(endpoint) ?? /^([^:]+):(\d+)$/.exec(endpoint);
   const port = m ? Number(m[2]) : NaN;
   if (!m || !m[1] || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -34,7 +34,7 @@ function parseEndpoint(endpoint: string): { host: string; port: number } {
   return { host: m[1], port };
 }
 
-function newPeerId(): Buffer {
+export function newPeerId(): Buffer {
   return Buffer.concat([Buffer.from(PEER_ID_PREFIX, "ascii"), randomBytes(20 - PEER_ID_PREFIX.length)]);
 }
 

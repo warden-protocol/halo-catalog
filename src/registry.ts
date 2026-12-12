@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Contract, ContractFactory, Interface, toUtf8Bytes, toUtf8String, type Provider, type Signer } from "ethers";
-import type { SignedManifest } from "./manifest.js";
+import type { SignedManifest, SignedRevocation } from "./manifest.js";
 
 /**
  * Client for the ownerless ModelRegistry contract (contracts/src/ModelRegistry.sol).
@@ -40,7 +40,8 @@ function assertRegistryEvent(registry: string, receipt: { hash: string; logs: Re
   }
 }
 
-export async function publishManifest(registry: string, signer: Signer, m: SignedManifest): Promise<string> {
+/** Publish a signed manifest, or a signed revocation (kind "revoke"), to the registry. */
+export async function publishManifest(registry: string, signer: Signer, m: SignedManifest | SignedRevocation): Promise<string> {
   await assertRegistryContract(registry, signer);
   const c = new Contract(registry, REGISTRY_ABI, signer);
   const tx = await c.getFunction("publish")(m.body.filesId, m.manifestHash, toUtf8Bytes(JSON.stringify(m)));

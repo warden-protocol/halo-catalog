@@ -262,7 +262,7 @@ export async function startSeeder(opts: SeederOptions): Promise<Seeder> {
 }
 
 export const SEED_USAGE = `seed --indexer <url>[,<url>...] [--engine webtorrent|transmission] [--port <n>] [--advertise <host>]
-     [--peer host:port ...] [--tracker <announce-url> ...] [--keystore <path>] [--dht]
+     [--peer host:port ...] [--tracker <announce-url> ...] [--keystore <path>] [--no-dht]
      [--folder <dir> ...]   (also seed .gguf files and safetensors model folders found here, e.g. ~/.lmstudio/models
                              or ~/.cache/huggingface/hub)`;
 
@@ -286,7 +286,7 @@ export async function cmdSeed(args: string[]): Promise<number> {
       peer: { type: "string", multiple: true },
       tracker: { type: "string", multiple: true },
       keystore: { type: "string" },
-      dht: { type: "boolean", default: false },
+      "no-dht": { type: "boolean", default: false },
       folder: { type: "string", multiple: true },
     },
   });
@@ -299,7 +299,8 @@ export async function cmdSeed(args: string[]): Promise<number> {
     advertise: values.advertise,
     peers: listFlag(values.peer),
     trackers: listFlag(values.tracker),
-    dht: values.dht,
+    dht: !values["no-dht"],
+    proofSigner: signer,
   });
   const log = (m: string) => console.log(m);
   let seeder: Seeder | undefined;

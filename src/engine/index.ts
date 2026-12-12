@@ -1,3 +1,4 @@
+import type { ProofSigner } from "../protocol.js";
 import { TransmissionEngine } from "./transmission.js";
 import type { TorrentEngine } from "./types.js";
 import { WebTorrentEngine } from "./webtorrent.js";
@@ -12,7 +13,10 @@ export interface EngineConfig {
   advertise?: string;
   trackers?: string[];
   peers?: string[];
+  /** Mainline DHT for the built-in engine. Default on (HALO_MODELS_DHT=0 turns it off). */
   dht?: boolean;
+  /** Wallet that answers indexers' endpoint ownership proofs (built-in engine only). */
+  proofSigner?: ProofSigner;
   /** Transmission RPC URL / credentials (HALO_TRANSMISSION_URL, _USER, _PASS also work). */
   transmissionUrl?: string;
   transmissionUser?: string;
@@ -40,7 +44,8 @@ export async function createEngine(cfg: EngineConfig): Promise<TorrentEngine> {
     host: cfg.advertise,
     trackers: cfg.trackers,
     peers: cfg.peers,
-    dht: cfg.dht ?? false,
+    dht: cfg.dht ?? process.env.HALO_MODELS_DHT !== "0",
+    proofSigner: cfg.proofSigner,
   });
   await e.ready();
   return e;

@@ -139,3 +139,24 @@ test("Ollama manifests keep the original EIP-712 typed data (old signatures stay
   }, { manifestHash, filesId: body.filesId, name: body.name, license: body.license });
   assert.equal(verifyManifest({ body, manifestHash, signature }), signer.address);
 });
+
+test("revocations: signed with their own typed data, verified, and only apply to the same publisher's manifests", async () => {
+  const { buildRevocation, signRevocation, verifyRevocation, revokes, verifyManifest: vm } = await import("../src/manifest.js");
+  const { Wallet: W } = await import("ethers");
+  const pub = W.createRandom();
+  const other = W.createRandom();
+  const filesId = `0x${"ab".repeat(32)}` as const;
+  const target = { manifestHash: `0x${"cd".repeat(32)}`, body: { filesId, publisher: pub.address } };
+  const r = await signRevocation(buildRevocation(filesId, [target.manifestHash.toUpperCase().replace("0X", "0x")], pub.address, "wrong licence", 1_800_000_000), pub);
+  assert.equal(verifyRevocation(r), pub.address);
+  assert.ok(revokes(r, target));
+  assert.ok(!revokes(r, { ...target, body: { ...target.body, publisher: other.address } }), "can't revoke another publisher's manifest");
+  assert.ok(!revokes(r, { ...target, manifestHash: `0x${"ef".repeat(32)}` }));
+  // Tampering breaks the hash or the signature; a revocation never passes as a model manifest.
+  assert.throws(() => verifyRevocation({ ...r, body: { ...r.body, reason: "changed" } }), /manifestHash/);
+  const forged = await signRevocation(buildRevocation(filesId, [target.manifestHash], other.address), other);
+  assert.throws(() => verifyRevocation({ ...forged, body: { ...forged.body, publisher: pub.address } }));
+  assert.throws(() => vm(r as never), /unsupported manifest/);
+  assert.throws(() => buildRevocation(filesId, [], pub.address), /1 to 64/);
+  assert.throws(() => buildRevocation(filesId, ["0x12"], pub.address), /bad manifestHash/);
+});

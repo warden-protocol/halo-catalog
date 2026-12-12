@@ -4,7 +4,10 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Wallet } from "ethers";
 import { WebTorrentEngine } from "../src/engine/webtorrent.js";
+import { proveEndpoint } from "../src/proof.js";
+import { signEndpointProof, verifyEndpointProof } from "../src/protocol.js";
 import { createBlobTorrent } from "../src/torrent.js";
 
 async function blobDir(content: Buffer) {
@@ -48,6 +51,67 @@ test("two WebTorrent engines: A seeds a blob in place, B downloads it via addPee
   }
   // stop() never deletes data
   assert.ok((await readFile(a.path)).equals(content));
+});
+
+test("endpoint proof: the seeder's engine signs a fresh nonce with its wallet; nobody else's wallet passes", async () => {
+  const content = Buffer.concat([Buffer.from("GGUF"), randomBytes(600 * 1024)]);
+  const a = await blobDir(content);
+  const bt = await createBlobTorrent(a.path, content.length);
+  const wallet = Wallet.createRandom();
+  const seeder = new WebTorrentEngine({ proofSigner: wallet });
+  const plain = new WebTorrentEngine();
+  const leecher = new WebTorrentEngine();
+  try {
+    await Promise.all([seeder.ready(), plain.ready(), leecher.ready()]);
+    await seeder.seed(bt.torrent, a.dir);
+    await plain.seed(bt.torrent, a.dir);
+    const ok = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: bt.infohash, timeoutMs: 10_000 });
+    assert.ok(ok.ok, !ok.ok ? ok.error : "");
+    assert.equal(ok.ok && ok.address, wallet.address);
+    assert.equal(ok.ok && ok.ip, "127.0.0.1");
+    // An engine without a wallet can't prove anything; a torrent it doesn't have isn't even accepted.
+    const none = await proveEndpoint({ endpoint: plain.endpoint()!, infohash: bt.infohash, timeoutMs: 5_000 });
+    assert.equal(none.ok, false);
+    const other = await proveEndpoint({ endpoint: seeder.endpoint()!, infohash: "ab".repeat(20), timeoutMs: 3_000 });
+    assert.equal(other.ok, false);
+    const closed = await proveEndpoint({ endpoint: "127.0.0.1:1", infohash: bt.infohash, timeoutMs: 3_000 });
+    assert.equal(closed.ok, false);
+
+    // A proof is bound to its nonce and infohash, and to the wallet that signed it.
+    const nonce = "11".repeat(32);
+    const p = await signEndpointProof(wallet, bt.infohash, nonce);
+    assert.equal(verifyEndpointProof(p, nonce, bt.infohash), wallet.address);
+    assert.throws(() => verifyEndpointProof(p, "22".repeat(32), bt.infohash), /different request/);
+    assert.throws(() => verifyEndpointProof({ ...p, proof: { ...p.proof, address: Wallet.createRandom().address } }, nonce, bt.infohash), /signature/);
+
+    // Infohash only: metadata comes from the peer (BEP 9), then the bytes, checked as usual.
+    const target = join(await mkdtemp(join(tmpdir(), "halo-engine-magnet-")), "staging");
+    leecher.addPeer(seeder.endpoint()!);
+    await leecher.downloadByInfohash(bt.infohash, { name: a.name, length: content.length }, target, { timeoutMs: 30_000 });
+    assert.ok((await readFile(join(target, a.name))).equals(content));
+  } finally {
+    await leecher.stop();
+    await plain.stop();
+    await seeder.stop();
+  }
+});
+
+test("infohash-only download refuses metadata that doesn't describe the signed file", async () => {
+  const content = randomBytes(300 * 1024);
+  const a = await blobDir(content);
+  const bt = await createBlobTorrent(a.path, content.length);
+  const seeder = new WebTorrentEngine();
+  const leecher = new WebTorrentEngine();
+  try {
+    await Promise.all([seeder.ready(), leecher.ready()]);
+    await seeder.seed(bt.torrent, a.dir);
+    leecher.addPeer(seeder.endpoint()!);
+    const target = join(await mkdtemp(join(tmpdir(), "halo-engine-magnet-bad-")), "staging");
+    await assert.rejects(leecher.downloadByInfohash(bt.infohash, { name: a.name, length: content.length + 1 }, target, { timeoutMs: 20_000 }), /doesn't match/);
+  } finally {
+    await leecher.stop();
+    await seeder.stop();
+  }
 });
 
 test("seed refuses a file that does not match the torrent, without touching it", async () => {

@@ -53,3 +53,54 @@ export function verifySeedClaim(s: SignedSeedClaim, nowSeconds = Math.floor(Date
   if (recovered !== getAddress(c.address)) throw new Error("bad signature");
   return recovered;
 }
+
+// ── Endpoint ownership proof ─────────────────────────────────────────────────
+
+/**
+ * A seed claim names an endpoint ("host:port"). Before an indexer counts it, or hands it to
+ * downloaders, it dials that endpoint itself and asks, over the BitTorrent connection (a BEP 10
+ * extension message), for a wallet signature over a fresh nonce. Only the program actually
+ * listening there can answer, and it answers with its own wallet: claiming someone else's
+ * address gets you their signature (or none), never yours.
+ */
+export const ENDPOINT_PROOF_EXTENSION = "halo_proof";
+
+export interface EndpointProof {
+  type: "halo-models/endpoint-proof";
+  version: 1;
+  address: string;
+  infohash: string;
+  nonce: string; // 32 random bytes, hex, chosen by the indexer
+}
+
+export const PROOF_NONCE = /^[0-9a-f]{64}$/;
+
+export function endpointProofMessage(p: EndpointProof): string {
+  const json = canonicalize(p);
+  if (!json) throw new Error("proof cannot be canonicalized");
+  return `halo-models endpoint proof\n${json}`;
+}
+
+/** What signs proofs: a wallet (ethers Signer or anything with the same two methods). */
+export interface ProofSigner {
+  getAddress(): Promise<string>;
+  signMessage(message: string): Promise<string>;
+}
+
+export async function signEndpointProof(signer: ProofSigner, infohash: string, nonce: string): Promise<{ proof: EndpointProof; signature: string }> {
+  if (!PROOF_NONCE.test(nonce)) throw new Error("bad nonce");
+  if (!/^[0-9a-f]{40}$/.test(infohash)) throw new Error("bad infohash");
+  const proof: EndpointProof = { type: "halo-models/endpoint-proof", version: 1, address: getAddress(await signer.getAddress()), infohash, nonce };
+  return { proof, signature: await signer.signMessage(endpointProofMessage(proof)) };
+}
+
+/** Check a proof answers our nonce for our infohash and is signed by the address it names. Returns that address. */
+export function verifyEndpointProof(p: { proof: EndpointProof; signature: string }, nonce: string, infohash: string): string {
+  const x = p?.proof;
+  if (x?.type !== "halo-models/endpoint-proof" || x.version !== 1) throw new Error("not an endpoint proof");
+  if (x.nonce !== nonce || x.infohash !== infohash) throw new Error("proof answers a different request");
+  if (typeof p.signature !== "string" || typeof x.address !== "string") throw new Error("malformed proof");
+  const recovered = getAddress(verifyMessage(endpointProofMessage(x), p.signature));
+  if (recovered !== getAddress(x.address)) throw new Error("bad proof signature");
+  return recovered;
+}

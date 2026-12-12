@@ -1,6 +1,8 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import WebTorrent from "webtorrent";
+import type { ProofSigner } from "../protocol.js";
+import { haloProofExtension } from "../proof.js";
 import { readTorrent } from "../torrent.js";
 import type { DownloadOptions, TorrentEngine } from "./types.js";
 
@@ -19,8 +21,14 @@ import type { DownloadOptions, TorrentEngine } from "./types.js";
 export interface WebTorrentEngineOptions {
   /** TCP port for incoming BitTorrent connections (0 = random). */
   torrentPort?: number;
-  /** Enable the mainline DHT. Default false (the PoC mesh uses trackers / explicit peers). */
-  dht?: boolean;
+  /**
+   * Enable the mainline DHT, so peers are found without any indexer. Default false here (tests
+   * and a local mesh); the CLI and the app turn it on. An object passes options to the DHT
+   * (e.g. `{ bootstrap: [...] }`). Its UDP port is the same number as the TCP port.
+   */
+  dht?: boolean | Record<string, unknown>;
+  /** Wallet that answers indexers' endpoint ownership proofs (BEP 10 "halo_proof"). */
+  proofSigner?: ProofSigner;
   /** Local Service Discovery, UPnP, NAT-PMP, uTP. Default false. */
   lsd?: boolean;
   natTraversal?: boolean;
@@ -51,6 +59,7 @@ export class WebTorrentEngine implements TorrentEngine {
     this.client = new WebTorrent({
       torrentPort: opts.torrentPort ?? 0,
       dht: opts.dht ?? false,
+      ...(opts.dht && opts.torrentPort ? { dhtPort: opts.torrentPort } : {}),
       lsd: opts.lsd ?? false,
       natUpnp: opts.natTraversal ?? false,
       natPmp: opts.natTraversal ?? false,
@@ -109,14 +118,34 @@ export class WebTorrentEngine implements TorrentEngine {
     let entry = this.torrents.get(info.infohash);
     const torrent = entry ? entry.torrent : await this.add(buf, dir, info.infohash, {});
     if (entry && entry.dir !== dir) throw new Error(`torrent ${info.infohash} is already active in ${entry.dir}`);
+    await this.waitDone(torrent, info.infohash, info.name, info.length, opts);
+  }
+
+  /**
+   * Download a blob knowing only its infohash: the torrent's metadata comes from peers found on
+   * the DHT (BEP 9), so this works with every indexer offline. The metadata must describe the
+   * expected single file (name "sha256-<hex>", exact length) or the download is dropped.
+   */
+  async downloadByInfohash(infohash: string, expect: { name: string; length: number }, dir: string, opts: DownloadOptions = {}): Promise<void> {
+    if (!/^[0-9a-f]{40}$/.test(infohash)) throw new Error("bad infohash");
+    await this.listening;
+    const existing = this.torrents.get(infohash);
+    const torrent = existing ? existing.torrent : await this.add(`magnet:?xt=urn:btih:${infohash}`, dir, infohash, {}, opts.timeoutMs);
+    if (torrent.name !== expect.name || torrent.length !== expect.length || torrent.files?.length !== 1) {
+      await this.remove(infohash);
+      throw new Error(`peers sent metadata for ${infohash} that doesn't match the signed file`);
+    }
+    await this.waitDone(torrent, infohash, expect.name, expect.length, opts);
+  }
+
+  private async waitDone(torrent: any, infohash: string, name: string, length: number, opts: DownloadOptions): Promise<void> {
     await new Promise((r) => setImmediate(r));
     if (torrent.done) return;
     if (torrent._startAsDeselected) torrent.select(0, torrent.pieces.length - 1);
 
     await new Promise<void>((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
-      const report = () =>
-        opts.onProgress?.({ infohash: info.infohash, downloaded: torrent.downloaded, total: info.length, peers: torrent.numPeers });
+      const report = () => opts.onProgress?.({ infohash, downloaded: torrent.downloaded, total: length, peers: torrent.numPeers });
       const cleanup = () => {
         if (timer) clearTimeout(timer);
         torrent.removeListener("download", report);
@@ -135,14 +164,12 @@ export class WebTorrentEngine implements TorrentEngine {
       };
       const onClose = () => {
         cleanup();
-        reject(new Error(`torrent ${info.infohash} was closed before completing`));
+        reject(new Error(`torrent ${infohash} was closed before completing`));
       };
       if (opts.timeoutMs) {
         timer = setTimeout(() => {
           cleanup();
-          this.remove(info.infohash).finally(() =>
-            reject(new Error(`download of ${info.name} timed out after ${opts.timeoutMs} ms (${torrent.numPeers} peers)`)),
-          );
+          this.remove(infohash).finally(() => reject(new Error(`download of ${name} timed out after ${opts.timeoutMs} ms (${torrent.numPeers} peers)`)));
         }, opts.timeoutMs);
       }
       torrent.on("download", report);
@@ -167,7 +194,7 @@ export class WebTorrentEngine implements TorrentEngine {
     await new Promise<void>((resolve) => this.client.destroy(() => resolve()));
   }
 
-  private add(buf: Buffer, dir: string, infohash: string, extra: Record<string, unknown>): Promise<any> {
+  private add(buf: Buffer | string, dir: string, infohash: string, extra: Record<string, unknown>, timeoutMs?: number): Promise<any> {
     return new Promise((resolve, reject) => {
       const torrent = this.client.add(buf, {
         path: dir,
@@ -176,7 +203,25 @@ export class WebTorrentEngine implements TorrentEngine {
         ...extra,
       });
       this.torrents.set(infohash, { torrent, dir });
+      // Answer indexers' ownership proofs on every connection for this torrent.
+      if (this.opts.proofSigner) {
+        const ext = haloProofExtension(this.opts.proofSigner, infohash);
+        torrent.on("wire", (wire: any) => {
+          try {
+            wire.use(ext);
+          } catch {
+            // Never let a proof problem break the transfer.
+          }
+        });
+      }
+      // Waiting for metadata from peers (infohash only) can take forever with nobody around.
+      const timer = timeoutMs
+        ? setTimeout(() => {
+            this.remove(infohash).finally(() => reject(new Error(`nobody sent the metadata for ${infohash} within ${timeoutMs} ms`)));
+          }, timeoutMs)
+        : undefined;
       const onError = (err: Error) => {
+        clearTimeout(timer);
         this.torrents.delete(infohash);
         reject(err);
       };
@@ -185,6 +230,7 @@ export class WebTorrentEngine implements TorrentEngine {
         for (const p of this.peers) torrent.addPeer(p);
       });
       torrent.once("ready", () => {
+        clearTimeout(timer);
         torrent.removeListener("error", onError);
         torrent.on("error", (err: Error) => console.error(`webtorrent ${infohash}: ${err.message}`));
         resolve(torrent);

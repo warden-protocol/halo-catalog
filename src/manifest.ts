@@ -526,3 +526,110 @@ export async function verifyFilesOnDisk(m: SignedManifest, root: string): Promis
 export function licenseIsRedistributable(license: string): boolean {
   return REDISTRIBUTABLE_LICENSES.has(license);
 }
+
+// ── Revocations (kind "revoke") ──────────────────────────────────────────────
+
+/**
+ * A publisher withdraws manifests it signed earlier. There is no delete in the registry: a
+ * revocation is just another signed message published with `publish(filesId, manifestHash,
+ * manifest)`, where filesId is the model's and manifestHash is the revocation's own hash.
+ * Indexers and apps mark a manifest revoked only when the revocation's signer is that
+ * manifest's publisher, so nobody can revoke someone else's manifest. The files stay listed
+ * (no delisting); interfaces show "Revoked by publisher" and stop treating them as verified.
+ */
+export interface RevocationBody {
+  version: typeof MANIFEST_VERSION;
+  kind: "revoke";
+  /** The model whose manifests are revoked. */
+  filesId: `0x${string}`;
+  /** manifestHashes (by this publisher, for this filesId) that are withdrawn. */
+  revokes: `0x${string}`[];
+  /** A short, plain reason shown to users ("wrong licence", "corrupted upload"). */
+  reason: string;
+  createdAt: number;
+  publisher: string;
+}
+
+export interface SignedRevocation {
+  body: RevocationBody;
+  manifestHash: `0x${string}`;
+  signature: string;
+}
+
+export const MAX_REVOKES = 64;
+export const MAX_REVOKE_REASON = 280;
+
+/** Its own primary type naming the kind, listing what is revoked, so a wallet shows exactly that. */
+export const EIP712_TYPES_REVOKE = {
+  ModelRevocation: [
+    { name: "manifestHash", type: "bytes32" },
+    { name: "filesId", type: "bytes32" },
+    { name: "kind", type: "string" },
+    { name: "revokes", type: "bytes32[]" },
+    { name: "reason", type: "string" },
+  ],
+};
+
+const HASH32 = /^0x[0-9a-f]{64}$/;
+
+function revocationTyped(b: RevocationBody, manifestHash: string) {
+  return { manifestHash, filesId: b.filesId, kind: b.kind, revokes: b.revokes, reason: b.reason };
+}
+
+export function buildRevocation(filesId: string, revokes: string[], publisher: string, reason = "", now?: number): RevocationBody {
+  const body: RevocationBody = {
+    version: MANIFEST_VERSION,
+    kind: "revoke",
+    filesId: filesId.toLowerCase() as `0x${string}`,
+    revokes: [...new Set(revokes.map((h) => h.toLowerCase() as `0x${string}`))].sort(),
+    reason: reason.trim(),
+    createdAt: now ?? Math.floor(Date.now() / 1000),
+    publisher: getAddress(publisher),
+  };
+  checkRevocation(body);
+  return body;
+}
+
+function checkRevocation(b: RevocationBody): void {
+  if (b.version !== MANIFEST_VERSION || b.kind !== "revoke") throw new Error("not a revocation");
+  if (typeof b.filesId !== "string" || !HASH32.test(b.filesId)) throw new Error("bad filesId");
+  if (!Array.isArray(b.revokes) || b.revokes.length === 0 || b.revokes.length > MAX_REVOKES) throw new Error("a revocation names 1 to 64 manifests");
+  for (const h of b.revokes) if (typeof h !== "string" || !HASH32.test(h)) throw new Error(`bad manifestHash ${String(h)}`);
+  if (new Set(b.revokes).size !== b.revokes.length) throw new Error("duplicate manifestHash");
+  if (typeof b.reason !== "string" || b.reason.length > MAX_REVOKE_REASON) throw new Error("reason is too long");
+  if (!Number.isSafeInteger(b.createdAt)) throw new Error("bad createdAt");
+  const extra = Object.keys(b).filter((k) => !["version", "kind", "filesId", "revokes", "reason", "createdAt", "publisher"].includes(k));
+  if (extra.length) throw new Error(`unexpected field ${extra[0]}`);
+}
+
+export async function signRevocation(body: RevocationBody, signer: Signer): Promise<SignedRevocation> {
+  const address = getAddress(await signer.getAddress());
+  if (getAddress(body.publisher) !== address) throw new Error("publisher does not match signer");
+  checkRevocation(body);
+  const manifestHash = canonicalHash(body);
+  const signature = await signer.signTypedData(EIP712_DOMAIN, EIP712_TYPES_REVOKE, revocationTyped(body, manifestHash));
+  return { body, manifestHash, signature };
+}
+
+/** Verify a revocation's structure, hash and signature. Returns the publisher (signer) address. */
+export function verifyRevocation(r: SignedRevocation): string {
+  const b = r.body;
+  checkRevocation(b);
+  if (canonicalHash(b) !== r.manifestHash) throw new Error("manifestHash does not match body");
+  const recovered = getAddress(verifyTypedData(EIP712_DOMAIN, EIP712_TYPES_REVOKE, revocationTyped(b, r.manifestHash), r.signature));
+  if (recovered !== getAddress(b.publisher)) throw new Error(`signature is from ${recovered}, not the publisher`);
+  return recovered;
+}
+
+export function isRevocation(m: unknown): m is SignedRevocation {
+  return !!m && typeof m === "object" && (m as SignedRevocation).body?.kind === "revoke";
+}
+
+/** Does this verified revocation withdraw this manifest? Only its own publisher can. */
+export function revokes(r: SignedRevocation, m: { manifestHash: string; body: { filesId: string; publisher: string } }): boolean {
+  return (
+    getAddress(r.body.publisher) === getAddress(m.body.publisher) &&
+    r.body.filesId.toLowerCase() === m.body.filesId.toLowerCase() &&
+    r.body.revokes.includes(m.manifestHash.toLowerCase() as `0x${string}`)
+  );
+}
