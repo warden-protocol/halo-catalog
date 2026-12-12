@@ -8,11 +8,11 @@
     "halo-share": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && cp src/ModelRegistry.abi.json src/ModelRegistry.bytecode.txt dist/",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "test": "tsx --test test/*.test.ts",
+    "test": "tsx --import ./test/setup.ts --test test/*.test.ts",
     "cli": "tsx src/cli.ts",
-    "mesh": "tsx scripts/mesh-demo.ts"
+    "mesh": "tsx --import ./test/setup.ts scripts/mesh-demo.ts"
   },
   "engines": {
     "node": ">=22.19"
