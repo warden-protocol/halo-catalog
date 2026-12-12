@@ -3,15 +3,17 @@ import type { OllamaStatus, WalletInfo } from "../shared/api.js";
 import { ActivityScreen } from "./screens/Activity.js";
 import { DiscoverScreen } from "./screens/Discover.js";
 import { FirstRun } from "./screens/FirstRun.js";
+import { GetModelScreen } from "./screens/GetModel.js";
 import { ModelsScreen } from "./screens/Models.js";
 import { SettingsScreen } from "./screens/Settings.js";
 import { api, errorText, shortAddress } from "./ui.js";
 
-type Tab = "models" | "discover" | "activity" | "settings";
+type Tab = "models" | "get" | "discover" | "activity" | "settings";
 
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
   { id: "models", label: "My models", hint: "Share what you have" },
-  { id: "discover", label: "Discover", hint: "Find models to download" },
+  { id: "get", label: "Get a model", hint: "Hugging Face, Ollama, ModelScope, links" },
+  { id: "discover", label: "Discover", hint: "Shared by testers" },
   { id: "activity", label: "Activity", hint: "Sharing and points" },
   { id: "settings", label: "Settings", hint: "Network and wallet" },
 ];
@@ -45,9 +47,8 @@ export function App() {
     return () => window.clearInterval(t);
   }, []);
 
-  const ollamaReady = ollama ? ollama.modelsDirExists || ollama.apiReachable : null;
-
-  if (!welcomed || ollamaReady === false) {
+  // Ollama is optional: models can live in LM Studio, the Hugging Face cache or any folder.
+  if (!welcomed) {
     return (
       <FirstRun
         ollama={ollama}
@@ -91,8 +92,12 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-foot">
-          <div className={`dot ${ollama?.apiReachable ? "dot-ok" : "dot-warn"}`} />
-          <span>{ollama?.apiReachable ? "Ollama is running" : "Ollama isn't running"}</span>
+          {ollama?.apiReachable && (
+            <>
+              <div className="dot dot-ok" />
+              <span>Ollama is running</span>
+            </>
+          )}
           {wallet ? (
             <div className="wallet-chip" title={wallet.address}>
               Wallet {shortAddress(wallet.address)}
@@ -102,7 +107,8 @@ export function App() {
       </aside>
       <main className="content" id="content">
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
-        {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} />}
+        {tab === "get" && <GetModelScreen onOpenSettings={() => setTab("settings")} />}
+        {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} onOpenGet={() => setTab("get")} />}
         {tab === "activity" && <ActivityScreen />}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}
       </main>

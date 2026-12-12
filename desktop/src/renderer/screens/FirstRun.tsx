@@ -20,29 +20,31 @@ export function FirstRun({
         <div className="spectrum-rule hero-rule" aria-hidden="true" />
         <h1>Welcome to Halo Models</h1>
         <p className="lead">
-          Share the AI models you already have with other testers, and download theirs. Every download is checked against the publisher's
-          signed fingerprint before it reaches Ollama.
+          Share the AI models you already have with other testers, and download theirs or get new ones from Hugging Face, the Ollama library
+          or ModelScope. Every download is checked file by file before it's saved. It works with whatever you use to run models: Ollama, LM
+          Studio, llama.cpp, transformers or MLX.
         </p>
 
         <ol className="steps">
-          <li className={ollamaReady ? "done" : ollamaReady === false ? "todo" : ""} data-step="ollama">
-            <div className="step-title">Ollama</div>
-            {ollamaReady === null && <div className="step-body">Looking for Ollama…</div>}
-            {ollamaReady && (
+          <li className={ollama ? "done" : ""} data-step="models">
+            <div className="step-title">Your models</div>
+            {ollama === null && <div className="step-body">Looking for models on this Mac…</div>}
+            {ollama && (
               <div className="step-body">
-                Found it{ollama?.modelCount ? ` — ${ollama.modelCount} model${ollama.modelCount === 1 ? "" : "s"} on this Mac` : ""}.
-                {!ollama?.apiReachable && " (It isn't running right now, which is fine for sharing.)"}
-              </div>
-            )}
-            {ollamaReady === false && (
-              <div className="step-body">
-                <p>
-                  Halo Models works together with Ollama, the free app that runs AI models on your Mac. Install it, open it once, then come back
-                  here — this screen updates by itself.
-                </p>
-                <button type="button" className="btn btn-primary" onClick={() => void api().openOllamaDownload()}>
-                  Get Ollama
-                </button>
+                {ollamaReady
+                  ? `Found Ollama${ollama.modelCount ? ` with ${ollama.modelCount} model${ollama.modelCount === 1 ? "" : "s"}` : ""}. `
+                  : ""}
+                You can add folders with model files (LM Studio, the Hugging Face cache, anything else) in Settings, or get a model from
+                Hugging Face, the Ollama library or ModelScope. You don't need any particular app.
+                {!ollamaReady && (
+                  <>
+                    {" "}
+                    <button type="button" className="link" onClick={() => void api().openOllamaDownload()}>
+                      Get Ollama
+                    </button>{" "}
+                    if you'd like a simple way to run them.
+                  </>
+                )}
               </div>
             )}
           </li>
@@ -61,7 +63,7 @@ export function FirstRun({
           </li>
         </ol>
 
-        <button type="button" className="btn btn-primary btn-large" id="get-started" disabled={!ollamaReady || !wallet} onClick={onDone}>
+        <button type="button" className="btn btn-primary btn-large" id="get-started" disabled={!wallet} onClick={onDone}>
           Get started
         </button>
       </div>

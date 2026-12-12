@@ -1,8 +1,9 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
+import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
 import { Core } from "./core.js";
+import { TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 
@@ -31,7 +32,14 @@ async function main() {
   const settings = new SettingsStore(dataDir);
   await settings.load();
   const wallet = new LocalWallet(dataDir, safeStorage);
+  const tokens = new TokenStore(dataDir, safeStorage);
+  await tokens.load();
   const core = new Core({
+    hfToken: () => tokens.get(),
+    addModelFolder: async (path: string) => {
+      const current = settings.get();
+      if (!current.modelFolders.includes(path)) await settings.save({ ...current, modelFolders: [...current.modelFolders, path] });
+    },
     dataDir,
     settings: () => settings.get(),
     signer: () => wallet.signer(),
@@ -46,7 +54,7 @@ async function main() {
   });
 
   lockDownSession();
-  registerIpc(core, settings, wallet);
+  registerIpc(core, settings, wallet, tokens);
   syncLoginItem(settings.get().startAtLogin);
 
   // Create the wallet in the background so first run feels instant.
@@ -182,7 +190,40 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown) {
   });
 }
 
-function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet) {
+const GET_SOURCES = new Set<GetSource>(["huggingface", "ollama", "modelscope", "url"]);
+const GET_TARGETS = new Set<GetTarget>(["ollama", "hf-cache", "folder"]);
+
+function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore) {
+  handle(IPC.hfSearch, (raw) => {
+    const r = raw as { query?: unknown; format?: unknown };
+    const query = typeof r?.query === "string" ? r.query.slice(0, 300) : "";
+    const format = r?.format === "gguf" || r?.format === "safetensors" ? r.format : "any";
+    return core.hfSearch({ query, format });
+  });
+  handle(IPC.sourceLookup, (raw) => {
+    const r = raw as { source?: unknown; input?: unknown; sha256?: unknown };
+    if (!r || !GET_SOURCES.has(r.source as GetSource) || typeof r.input !== "string" || r.input.length > 2048) throw new Error("Bad request");
+    const sha256 = typeof r.sha256 === "string" && r.sha256.trim() ? r.sha256.trim().slice(0, 80) : undefined;
+    return core.sourceLookup({ source: r.source as GetSource, input: r.input, ...(sha256 ? { sha256 } : {}) });
+  });
+  handle(IPC.sourceDownload, async (raw) => {
+    const r = raw as { key?: unknown; optionId?: unknown; target?: unknown };
+    if (!r || typeof r.key !== "string" || typeof r.optionId !== "string" || !GET_TARGETS.has(r.target as GetTarget)) throw new Error("Bad request");
+    const req = { key: r.key, optionId: r.optionId, target: r.target as GetTarget };
+    if (req.target === "folder") {
+      // The folder always comes from the native picker, never from the page.
+      const dir = await chooseFolder("Save the model in this folder");
+      if (dir) core.sourceDownload(req, dir);
+      return;
+    }
+    core.sourceDownload(req);
+  });
+  handle(IPC.hfTokenSet, () => tokens.isSet());
+  handle(IPC.setHfToken, async (raw) => {
+    if (raw !== null && (typeof raw !== "string" || raw.length > 300)) throw new Error("Bad request");
+    await tokens.set(raw as string | null);
+    return tokens.isSet();
+  });
   handle(IPC.version, () => app.getVersion());
   handle(IPC.ollamaStatus, () => core.ollamaStatus());
   handle(IPC.openOllamaDownload, () => shell.openExternal(OLLAMA_DOWNLOAD_URL));

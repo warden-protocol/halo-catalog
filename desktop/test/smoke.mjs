@@ -96,9 +96,9 @@ async function run(win) {
   assert.deepEqual(await js("[typeof require, typeof process, typeof window.haloModels.listModels]"), ["undefined", "undefined", "function"]);
   assert.equal(await js("fetch('https://example.com').then(() => 'loaded', () => 'blocked')"), "blocked");
 
-  // First run: Ollama found (fixture dir), wallet created, then Get started.
+  // First run: models found (Ollama fixture dir; Ollama itself is optional), wallet created, then Get started.
   await waitFor(() => js("!!document.querySelector('#first-run')"), "first-run screen");
-  await waitFor(() => js("document.querySelector('[data-step=ollama]')?.classList.contains('done')"), "Ollama detected");
+  await waitFor(() => js("document.querySelector('[data-step=models]')?.classList.contains('done')"), "models step done");
   const wallet = await js("window.haloModels.wallet()");
   assert.match(wallet.address, /^0x[0-9a-fA-F]{40}$/);
   assert.equal(wallet.keychainProtected, false);
@@ -165,11 +165,17 @@ async function run(win) {
   assert.deepEqual(afterRemove.modelFolders, []);
   assert.equal((await js("window.haloModels.listModels()")).length, 1);
 
-  // Discover offers Hugging Face downloads; a bad name gets a plain answer without any network call.
-  await js("document.querySelector('[data-tab=discover]').click()");
-  await waitFor(() => js("!!document.querySelector('#hf-lookup')"), "Hugging Face panel");
+  // Get a model offers Hugging Face search and the other sources; bad input gets a plain answer without any network call.
+  await js("document.querySelector('[data-tab=get]').click()");
+  await waitFor(() => js("!!document.querySelector('#hf-search')"), "Hugging Face search");
+  for (const s of ["ollama", "modelscope", "url", "huggingface"]) await js(`document.querySelector('[data-source=${s}]').click()`);
   const badHf = await js("window.haloModels.hfList('not a model').then(() => 'ok', (e) => e.message)");
   assert.match(badHf, /Hugging Face model/);
+  const badLink = await js("window.haloModels.sourceLookup({ source: 'url', input: 'http://example.org/a.gguf' }).then(() => 'ok', (e) => e.message)");
+  assert.match(badLink, /https/);
+  const badPickle = await js("window.haloModels.sourceLookup({ source: 'url', input: 'https://example.org/pytorch_model.bin' }).then(() => 'ok', (e) => e.message)");
+  assert.match(badPickle, /Pickle/);
+  assert.equal(await js("window.haloModels.hfTokenSet()"), false);
   await js("document.querySelector('[data-tab=settings]').click()");
 
   // Backup is available on demand only.

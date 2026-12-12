@@ -30,6 +30,8 @@ export interface CatalogEntry {
   publishers: string[];
   attesters: string[]; // distinct addresses that attested on-chain (publishers count too)
   upstreamVerified: boolean | null; // null = no upstream declared or not checked
+  /** The latest manifest's declared upstream ("huggingface:org/repo"), so clients know they can fall back to it. Absent from older indexers. */
+  upstream?: string;
   seeders: number; // live seed claims covering all of this model's blobs
 }
 

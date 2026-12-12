@@ -7,8 +7,8 @@
  * npm dependencies are mirrored in desktop/package.json so electron-builder ships them.
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir, networkInterfaces } from "node:os";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { homedir, networkInterfaces, totalmem } from "node:os";
 import { join } from "node:path";
 import { formatEther, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry } from "../../../src/api.js";
@@ -21,14 +21,18 @@ import {
   SEED_CLAIM_INTERVAL_MS,
   seedableFiles,
   seedableOllamaModel,
+  seedableRepo,
   torrentForFile,
   type SeedableModel,
 } from "../../../src/commands/seed.js";
 import { createEngine, type DownloadOptions, type TorrentEngine } from "../../../src/engine/index.js";
 import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFolder, type LocalGgufModel } from "../../../src/folders.js";
 import { downloadHfModel, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
+import { hfHubCache } from "../../../src/hfcache.js";
 import type { InstallTarget } from "../../../src/install.js";
-import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, type GgufFileInput, type Upstream } from "../../../src/manifest.js";
+import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, type GgufFileInput, type RepoUpstream, type Upstream } from "../../../src/manifest.js";
+import { hashRepoFiles, repoHashesKnown, scanRepoFolder, type LocalRepoModel } from "../../../src/repos.js";
+import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, searchHf, type GetOption, type SourceListing } from "../../../src/sources/index.js";
 import { blobPath, listLocalModels, MEDIA_MODEL, MEDIA_PROJECTOR, modelsRoot, parseModelName, readOllamaManifest } from "../../../src/ollama.js";
 import { readTorrent } from "../../../src/torrent.js";
 import { isPrivateAddress, localIPv4, openRouterPort, routerHelp, type PortMapping } from "../../../src/reach.js";
@@ -39,13 +43,20 @@ import type {
   CatalogResult,
   DetectedFolder,
   DownloadStatus,
+  GetOptionView,
+  GetSource,
   HfDownloadRequest,
+  HfSearchRequest,
+  HfSearchView,
   HfListingView,
   LocalModel,
   OllamaStatus,
   Reachability,
   Settings,
   ShareState,
+  SourceDownloadRequest,
+  SourceListingView,
+  SourceLookupRequest,
 } from "../shared/api.js";
 
 type AppWallet = Wallet | HDNodeWallet;
@@ -56,6 +67,10 @@ export interface CoreOptions {
   signer: () => Promise<AppWallet>;
   onModelsChanged: () => void;
   onDownload: (status: DownloadStatus) => void;
+  /** Hugging Face token for gated models (sent to huggingface.co only). */
+  hfToken?: () => string | undefined;
+  /** Add a folder to the scanned model folders (after saving a model there). */
+  addModelFolder?: (path: string) => Promise<void>;
   log?: (msg: string) => void;
 }
 
@@ -68,7 +83,8 @@ interface GgufRecord {
 /** What a local model is shared as. */
 type ShareSource =
   | { kind: "ollama"; id: string; name: string; size: number }
-  | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: Upstream; folder?: LocalGgufModel; record?: GgufRecord };
+  | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: Upstream; folder?: LocalGgufModel; record?: GgufRecord }
+  | { kind: "repo"; id: string; name: string; size: number; upstream?: RepoUpstream; repo: LocalRepoModel };
 
 interface ShareEntry {
   state: ShareState;
@@ -105,8 +121,9 @@ export class Core {
   private readonly recordsFile: string;
   private records = new Map<string, GgufRecord>();
   private recordsLoaded: Promise<void>;
-  private folderScan: { at: number; key: string; models: LocalGgufModel[]; missing: string[] } | null = null;
+  private folderScan: { at: number; key: string; models: LocalGgufModel[]; repos: LocalRepoModel[]; missing: string[] } | null = null;
   private hfListings = new Map<string, HfListing>();
+  private sourceListings = new Map<string, SourceListing>();
 
   constructor(private readonly opts: CoreOptions) {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
@@ -182,12 +199,19 @@ export class Core {
   }
 
   /** Scan the configured folders (cached briefly: a walk of a big folder is not free). */
-  private async folderModels(maxAgeMs = 20_000): Promise<{ models: LocalGgufModel[]; missing: string[] }> {
+  private async folderModels(maxAgeMs = 20_000): Promise<{ models: LocalGgufModel[]; repos: LocalRepoModel[]; missing: string[] }> {
     const folders = this.opts.settings().modelFolders;
     const key = folders.join("\n");
     if (this.folderScan && this.folderScan.key === key && Date.now() - this.folderScan.at < maxAgeMs) return this.folderScan;
     const scans = await Promise.all(folders.map((f) => scanGgufFolder(f)));
-    const value = { at: Date.now(), key, models: scans.flatMap((x) => x.models), missing: scans.filter((x) => !x.exists).map((x) => x.folder) };
+    const repoScans = await Promise.all(folders.map((f) => scanRepoFolder(f)));
+    const value = {
+      at: Date.now(),
+      key,
+      models: scans.flatMap((x) => x.models),
+      repos: repoScans.flatMap((x) => x.models),
+      missing: scans.filter((x) => !x.exists).map((x) => x.folder),
+    };
     this.folderScan = value;
     return value;
   }
@@ -197,6 +221,14 @@ export class Core {
     await this.hashCacheLoaded;
     if (!hashesKnown(m, this.hashCache)) return null;
     const inputs = await hashModelFiles(m, this.hashCache);
+    return computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })));
+  }
+
+  /** filesId of a repository, when every hash is already known (HF cache LFS blobs, or hashed before). */
+  private async repoFilesId(m: LocalRepoModel): Promise<string | null> {
+    await this.hashCacheLoaded;
+    if (!repoHashesKnown(m, this.hashCache)) return null;
+    const inputs = await hashRepoFiles(m, this.hashCache);
     return computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })));
   }
 
@@ -221,6 +253,7 @@ export class Core {
         location: "Ollama",
         upstream: record?.upstream ? record.upstream.repo : null,
         fileCount: 0,
+        format: record ? "gguf" : "ollama",
         size: m.size,
         filesId: share?.filesId ?? listed ?? (record ? id.ggufFilesId : id.filesId),
         notShareable: id.notShareable,
@@ -241,6 +274,7 @@ export class Core {
         location: tilde(fm.dir),
         upstream: fm.upstream?.repo ?? null,
         fileCount: fm.files.length,
+        format: "gguf",
         size: fm.size,
         filesId: share?.filesId ?? filesId,
         notShareable: null,
@@ -248,6 +282,27 @@ export class Core {
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
         suggestedLicense: suggestLicense((fm.upstream?.repo.split("/")[1] ?? fm.stem).toLowerCase()),
+      });
+    }
+    for (const rm of (await this.folderModels()).repos) {
+      // Hashing a big repository is left for when sharing is switched on (HF cache weights are named by hash anyway).
+      const filesId = await this.repoFilesId(rm).catch(() => null);
+      const share = this.shares.get(rm.id);
+      out.push({
+        id: rm.id,
+        name: rm.name,
+        source: rm.source,
+        location: tilde(rm.dir),
+        upstream: rm.upstream ? `${rm.upstream.source === "modelscope" ? "ModelScope " : ""}${rm.upstream.repo}` : null,
+        fileCount: rm.files.length,
+        format: "safetensors",
+        size: rm.size,
+        filesId: share?.filesId ?? filesId,
+        notShareable: rm.incomplete ? `Some files are missing (${rm.incomplete}).` : null,
+        inCatalog: filesId ? inCatalog.has(filesId.toLowerCase()) : false,
+        shareState: share?.state ?? "off",
+        shareMessage: share?.message ?? null,
+        suggestedLicense: suggestLicense((rm.name.split("/").pop() ?? rm.name).toLowerCase()),
       });
     }
     return out;
@@ -284,18 +339,24 @@ export class Core {
       const id = await this.identify(m.name, m.size);
       for (const x of [id.filesId, id.ggufFilesId]) if (x) installed.add(x.toLowerCase());
     }
-    for (const fm of (await this.folderModels()).models) {
+    const scanned = await this.folderModels();
+    for (const fm of scanned.models) {
       const x = await this.folderFilesId(fm);
+      if (x) installed.add(x.toLowerCase());
+    }
+    for (const rm of scanned.repos) {
+      const x = await this.repoFilesId(rm).catch(() => null);
       if (x) installed.add(x.toLowerCase());
     }
     const items: CatalogItem[] = entries.map((e) => ({
       filesId: e.filesId,
       name: e.name,
-      format: e.kind === "files" ? "gguf" : "ollama",
+      format: e.kind === "files" ? "gguf" : e.kind === "repo" ? "safetensors" : "ollama",
       license: e.license,
       licenseRedistributable: e.licenseRedistributable ?? licenseIsRedistributable(e.license),
       size: e.totalSize,
       seeders: e.seeders,
+      upstream: e.upstream ?? null,
       trust:
         e.upstreamVerified === true
           ? { kind: "verified-upstream" }
@@ -469,6 +530,12 @@ export class Core {
   /** Work out what a local model id is shared as. */
   private async shareSource(id: string): Promise<ShareSource> {
     await this.recordsLoaded;
+    if (id.startsWith("repo:")) {
+      const rm = (await this.folderModels(0)).repos.find((m) => m.id === id);
+      if (!rm) throw new Error("This model is no longer in its folder.");
+      if (rm.incomplete) throw new Error(`Some of its files are missing (${rm.incomplete}).`);
+      return { kind: "repo", id, name: rm.name, size: rm.size, upstream: rm.upstream, repo: rm };
+    }
     if (id.startsWith("gguf:")) {
       const fm = (await this.folderModels(0)).models.find((m) => m.id === id);
       if (!fm) throw new Error("This file is no longer in its folder.");
@@ -496,6 +563,19 @@ export class Core {
     });
   }
 
+  /** Hashes of a repository: free for HF cache weights, otherwise hashed once (with progress) and cached. */
+  private async repoInputs(src: Extract<ShareSource, { kind: "repo" }>) {
+    await this.hashCacheLoaded;
+    let lastPct = -1;
+    return hashRepoFiles(src.repo, this.hashCache, (done, total) => {
+      const pct = total ? Math.floor((done / total) * 100) : 100;
+      if (pct !== lastPct && !repoHashesKnown(src.repo, this.hashCache)) {
+        lastPct = pct;
+        this.setShareState(src.id, { state: "checking", message: `Checking the files… ${pct}%` });
+      }
+    });
+  }
+
   /**
    * Switch sharing on for one local model. If its content is already in the catalog we
    * just seed (no transaction). Otherwise we publish a signed manifest first, which costs
@@ -508,10 +588,15 @@ export class Core {
     this.setShareState(id, { state: "checking", message: "Checking the catalog…" });
     let filesIds: string[];
     let inputs: GgufFileInput[] | null = null;
+    let repoInputs: Awaited<ReturnType<typeof hashRepoFiles>> | null = null;
     if (src.kind === "ollama") {
       const ident = await this.identify(src.name, src.size);
       if (!ident.filesId) throw new Error(ident.notShareable ?? "This model can't be shared.");
       filesIds = [ident.filesId, ...(ident.ggufFilesId ? [ident.ggufFilesId] : [])];
+    } else if (src.kind === "repo") {
+      repoInputs = await this.repoInputs(src);
+      filesIds = [computeFilesId(repoInputs.map((f) => ({ sha256: f.sha256!, size: f.size })))];
+      this.setShareState(id, { state: "checking", message: "Checking the catalog…" });
     } else {
       inputs = await this.filesInputs(src);
       filesIds = [computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })))];
@@ -551,6 +636,7 @@ export class Core {
           fast: true,
           uploadTimeoutMs: 90_000,
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
+          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: src.upstream } } : {}),
         });
         this.log(`published ${src.name} tx ${r.txHash}`);
       } catch (err) {
@@ -572,7 +658,10 @@ export class Core {
       const engine = await this.getEngine();
       const src = await this.shareSource(id);
       let seedable: SeedableModel | null;
-      if (src.kind === "files" && src.folder) {
+      if (src.kind === "repo") {
+        await this.hashCacheLoaded;
+        seedable = await seedableRepo(src.repo, this.hashCache, indexer, this.linkDir, (m) => this.log(m));
+      } else if (src.kind === "files" && src.folder) {
         seedable = await seedableFiles(id, await this.filesInputs(src), indexer, this.linkDir, (m) => this.log(m));
       } else {
         seedable = await seedableOllamaModel(this.root, src.name, indexer, (m) => this.log(m));
@@ -705,8 +794,9 @@ export class Core {
             };
           },
         });
-        const target: InstallTarget = toFolder ? { kind: "folder", dir: toFolder } : { kind: "ollama", root: this.root };
-        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, target, log: (m) => this.log(m) });
+        // Repositories default to the Hugging Face cache (when they came from Hugging Face); GGUF models to Ollama.
+        const target: InstallTarget | undefined = toFolder ? { kind: "folder", dir: toFolder } : entry?.kind === "repo" ? undefined : { kind: "ollama", root: this.root };
+        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, ...(target ? { target } : {}), hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
         this.filesIdCache.delete(result.name);
         const b = result.manifest.body;
         if (b.kind === "files" && result.install.target === "ollama") {
@@ -715,14 +805,22 @@ export class Core {
             ...(b.upstream ? { upstream: b.upstream } : {}),
           });
         }
-        if (result.install.target === "folder") this.folderScan = null;
+        if (result.install.target !== "ollama") {
+          await this.opts.addModelFolder?.(result.install.target === "hf-cache" ? hfHubCache() : toFolder!).catch(() => undefined);
+          this.folderScan = null;
+        }
         emit({
           name: result.name,
           phase: "done",
           downloaded: last.total || last.downloaded,
           ...(result.install.runCommand ? { runCommand: result.install.runCommand } : {}),
-          ...(result.install.target === "folder" ? { savedTo: tilde(result.install.where) } : {}),
-          message: result.install.target === "ollama" ? "Installed in Ollama" : `Saved to ${tilde(result.install.where)}`,
+          ...(result.install.target !== "ollama" ? { savedTo: tilde(result.install.where) } : {}),
+          message:
+            result.install.target === "ollama"
+              ? "Installed in Ollama"
+              : result.install.target === "hf-cache"
+                ? "Saved to the Hugging Face cache"
+                : `Saved to ${tilde(result.install.where)}`,
         });
         this.opts.onModelsChanged();
       } catch (err) {
@@ -736,7 +834,7 @@ export class Core {
   /** Look up a Hugging Face repo's GGUF files (pinned to the current commit). Called from the main process only. */
   async hfList(input: string): Promise<HfListingView> {
     const ref = parseHfRef(input);
-    const listing = await listHfGguf(ref, fetch, AbortSignal.timeout(30_000)).catch((err: Error) => {
+    const listing = await listHfGguf(ref, fetch, AbortSignal.timeout(30_000), this.opts.hfToken?.()).catch((err: Error) => {
       throw new Error(/fetch failed|ENOTFOUND|ECONNREFUSED|timeout/i.test(err.message) ? "Couldn't reach Hugging Face. Check your internet connection." : err.message);
     });
     this.hfListings.set(`${listing.repo}@${listing.commit}`, listing);
@@ -775,6 +873,7 @@ export class Core {
       try {
         const target: InstallTarget = toFolder ? { kind: "folder", dir: toFolder } : { kind: "ollama", root: this.root };
         const r = await downloadHfModel(listing, model, target, {
+          token: this.opts.hfToken?.(),
           onProgress: (n, total) => emit({ phase: n >= total ? "installing" : "downloading", downloaded: n }),
         });
         if (r.target === "ollama") {
@@ -791,6 +890,107 @@ export class Core {
           message: r.target === "ollama" ? "Installed in Ollama" : `Saved to ${tilde(r.where)}`,
           ...(r.runCommand ? { runCommand: r.runCommand } : {}),
           ...(r.target === "folder" ? { savedTo: tilde(r.where) } : { shareId: r.where, suggestedLicense: suggestLicense(listing.repo.split("/")[1]!.toLowerCase()) }),
+        });
+        this.opts.onModelsChanged();
+      } catch (err) {
+        emit({ phase: "error", message: shortError(err) });
+      }
+    })();
+  }
+
+  // ── Get a model (Hugging Face, Ollama library, ModelScope, a link) ──────
+
+  /** Search Hugging Face as the user types; empty words show popular models; a pasted id or link comes back as `ref`. */
+  async hfSearch(req: HfSearchRequest): Promise<HfSearchView> {
+    const query = req.query.trim();
+    const ref = hfRefFromPaste(query);
+    if (ref) return { ref: `${ref.repo}${ref.revision !== "main" ? `@${ref.revision}` : ""}${ref.file ? `#${ref.file}` : ""}`, popular: false, results: [] };
+    const results = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: 24 }, { token: this.opts.hfToken?.() });
+    return { ref: null, popular: !query, results };
+  }
+
+  /** List what can be downloaded from a source, with the variant advice for this Mac. */
+  async sourceLookup(req: SourceLookupRequest): Promise<SourceListingView> {
+    let input = req.input.trim();
+    let wantFile: string | undefined;
+    if (req.source === "huggingface" && input.includes("#")) [input, wantFile] = input.split("#", 2) as [string, string];
+    const listing = await lookupSource(req.source, input, { hfToken: this.opts.hfToken?.(), sha256: req.sha256, signal: AbortSignal.timeout(45_000) }).catch((err: Error) => {
+      throw new Error(friendlySourceError(req.source, err.message, !!this.opts.hfToken?.()));
+    });
+    const key = `${listing.source}:${listing.repo}@${listing.pinned || "-"}`;
+    this.sourceListings.set(key, listing);
+    if (req.source === "huggingface" && !wantFile) wantFile = parseHfRef(input).file;
+    const memory = totalmem();
+    const gguf = listing.options.filter((o): o is Extract<GetOption, { kind: "gguf" }> => o.kind === "gguf");
+    const advice = new Map(adviseGguf(gguf, memory).map((a) => [a.id, a]));
+    // A pasted file link picks that variant.
+    const picked = wantFile ? gguf.find((o) => o.files.some((f) => f.path === wantFile)) : undefined;
+    const local = new Set((await listLocalModels(this.root)).map((m) => m.name));
+    const options: GetOptionView[] = listing.options.map((o) => {
+      const a = advice.get(o.id);
+      return {
+        id: o.id,
+        kind: o.kind,
+        label: o.label,
+        size: o.size,
+        files: o.files.map((f) => ({ path: f.path, size: f.size, role: f.role })),
+        targets: o.targets,
+        ...("installName" in o ? { installName: o.installName, installed: local.has(o.installName) } : {}),
+        ...(o.kind === "gguf" ? { quant: o.quant } : {}),
+        ...(a ? { group: a.group, fit: a.fit, hint: a.hint, recommended: picked ? picked.id === o.id : a.recommended } : {}),
+        ...(o.kind === "snapshot" && o.incomplete ? { incomplete: o.incomplete } : {}),
+      };
+    });
+    return { key, source: listing.source, repo: listing.repo, pinned: listing.pinned, options, refused: listing.refused, incomplete: listing.incomplete, memory };
+  }
+
+  /** Download one option of a looked-up listing and install it; offers sharing when done. */
+  sourceDownload(req: SourceDownloadRequest, folder?: string): void {
+    const listing = this.sourceListings.get(req.key);
+    const option = listing?.options.find((o) => o.id === req.optionId);
+    if (!listing || !option) throw new Error("Look the model up again, then download.");
+    if (!option.targets.includes(req.target)) throw new Error("That destination isn't available for this model.");
+    const id = `get:${req.key}:${req.optionId}`;
+    const current = this.downloadsById.get(id);
+    if (current && current.phase !== "done" && current.phase !== "error") return;
+    const name = "installName" in option ? option.installName : listing.repo;
+    let last: DownloadStatus = { filesId: id, name, source: listing.source as GetSource, phase: "downloading", downloaded: 0, total: option.size ?? 0, peers: 0 };
+    const emit = (patch: Partial<DownloadStatus>) => {
+      last = { ...last, ...patch };
+      this.emitDownload(last);
+    };
+    emit({});
+    void (async () => {
+      try {
+        const target: InstallTarget = req.target === "ollama" ? { kind: "ollama", root: this.root } : req.target === "hf-cache" ? { kind: "hf-cache", cache: hfHubCache() } : { kind: "folder", dir: folder! };
+        const r = await downloadOption(listing, option, target, {
+          onProgress: (n, total) => emit({ phase: option.size !== null && n >= option.size ? "installing" : "downloading", downloaded: n, total: option.size ?? total }),
+        });
+        let shareId: string | undefined;
+        const s = r.share;
+        if (s.kind === "ollama") {
+          shareId = s.name;
+          this.filesIdCache.delete(s.name);
+          if (option.kind !== "ollama") {
+            // A GGUF installed into Ollama is shared as plain GGUF files, with its upstream.
+            await this.rememberGguf(s.name, {
+              files: r.files.map((f, i) => ({ fileName: f.path.split("/").pop()!, sha256: f.sha256, size: f.size, mediaType: option.files[i]!.mediaType as typeof MEDIA_MODEL })),
+              ...(listing.ggufUpstream ? { upstream: listing.ggufUpstream } : {}),
+            });
+          }
+        } else if (s.kind === "files" || s.kind === "repo") {
+          await this.opts.addModelFolder?.(r.target === "hf-cache" ? hfHubCache() : folder!).catch(() => undefined);
+          this.folderScan = null;
+          shareId = s.kind === "repo" ? `repo:${s.dir}` : `gguf:${await realpath(join(s.dir, s.fileNames[0]!)).catch(() => join(s.dir, s.fileNames[0]!))}`;
+        }
+        emit({
+          phase: "done",
+          downloaded: option.size ?? last.downloaded,
+          message: r.target === "ollama" ? "Installed in Ollama" : r.target === "hf-cache" ? "Saved to the Hugging Face cache" : `Saved to ${tilde(r.where)}`,
+          ...(r.runCommand ? { runCommand: r.runCommand } : {}),
+          ...(r.target !== "ollama" ? { savedTo: tilde(r.where) } : {}),
+          ...(shareId ? { shareId, suggestedLicense: suggestLicense((listing.repo.split("/").pop() ?? listing.repo).toLowerCase()) } : {}),
+          ...(s.kind === "none" ? { shareNote: s.reason } : {}),
         });
         this.opts.onModelsChanged();
       } catch (err) {
@@ -887,6 +1087,15 @@ function friendlyPolicyError(msg: string): string {
   if (/too large/.test(msg)) return "One of its small files is unusually large, so it isn't shared.";
   if (/no weights/.test(msg)) return "It has no model weights.";
   if (/ENOENT|size mismatch/.test(msg)) return "Some of its files are missing or incomplete on disk.";
+  return msg;
+}
+
+function friendlySourceError(source: GetSource, msg: string, hasToken: boolean): string {
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout|aborted/i.test(msg)) {
+    return `Couldn't reach ${source === "huggingface" ? "Hugging Face" : source === "modelscope" ? "ModelScope" : source === "ollama" ? "the Ollama library" : "that website"}. Check your internet connection.`;
+  }
+  if (source === "huggingface" && /login|licence|token/i.test(msg) && !hasToken) return "This model is gated: it needs a Hugging Face token. Add one in Settings, and accept the model's licence on huggingface.co.";
+  if (/answered 429/.test(msg)) return "Too many requests right now. Wait a minute and try again.";
   return msg;
 }
 

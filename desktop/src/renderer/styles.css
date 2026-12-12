@@ -961,3 +961,133 @@ details summary {
   display: grid;
   gap: 4px;
 }
+
+/* Get a model */
+.finder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.finder .field-row {
+  align-items: center;
+}
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--paper);
+}
+.result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+}
+.result + .result {
+  border-top: 1px solid var(--line);
+}
+.result.active {
+  background: var(--mist);
+  border-left-color: var(--action);
+}
+.result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.result-main .model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.result-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.listing {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.listing-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.variants {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.group-title {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate);
+  margin: 4px 0;
+}
+.variant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  cursor: pointer;
+}
+.variant + .variant {
+  margin-top: 6px;
+}
+.variant.on {
+  border-color: var(--action);
+}
+.variant.dim {
+  opacity: 0.6;
+}
+.variant-name {
+  font-family: var(--mono);
+  font-size: 13px;
+  min-width: 90px;
+}
+.option.embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.destination {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.file-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.file-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: baseline;
+}
+.refused summary {
+  color: var(--warn);
+}

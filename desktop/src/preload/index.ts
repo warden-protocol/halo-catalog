@@ -33,6 +33,12 @@ const api: HaloModelsApi = {
   getSettings: () => invoke(IPC.getSettings),
   saveSettings: (s) => invoke(IPC.saveSettings, s),
   copy: (text) => invoke(IPC.copy, String(text)),
+  hfSearch: (req) => invoke(IPC.hfSearch, { query: String(req.query ?? ""), format: req.format === "gguf" || req.format === "safetensors" ? req.format : "any" }),
+  sourceLookup: (req) =>
+    invoke(IPC.sourceLookup, { source: String(req.source), input: String(req.input), ...(req.sha256 ? { sha256: String(req.sha256) } : {}) }),
+  sourceDownload: (req) => invoke(IPC.sourceDownload, { key: String(req.key), optionId: String(req.optionId), target: String(req.target) }),
+  hfTokenSet: () => invoke(IPC.hfTokenSet),
+  setHfToken: (token) => invoke(IPC.setHfToken, token === null ? null : String(token)),
   onModelsChanged: (cb) => subscribe<LocalModel[]>(IPC.modelsChanged, cb),
   onDownload: (cb) => subscribe<DownloadStatus>(IPC.downloadEvent, cb),
 };

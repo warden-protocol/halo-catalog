@@ -1,5 +1,5 @@
 import type { CatalogEntry, ModelDetail, SeederView } from "../api.js";
-import { licenseIsRedistributable, type SignedManifest } from "../manifest.js";
+import { licenseIsRedistributable, upstreamOf, type SignedManifest } from "../manifest.js";
 import type { IndexerDb, SeedClaimRow } from "./db.js";
 
 /**
@@ -36,6 +36,7 @@ export function buildEntry(db: IndexerDb, filesId: string, live: SeedClaimRow[])
   const upstreamVerified = flags.includes(1) ? true : flags.includes(0) ? false : null;
   const blobs = requiredBlobs(db, filesId);
   const latestManifest = JSON.parse(latest.json) as SignedManifest;
+  const up = upstreamOf(latestManifest.body);
   return {
     filesId: latest.files_id,
     name: latest.name,
@@ -47,6 +48,7 @@ export function buildEntry(db: IndexerDb, filesId: string, live: SeedClaimRow[])
     publishers,
     attesters,
     upstreamVerified,
+    ...(up ? { upstream: `${up.source}:${up.repo}` } : {}),
     seeders: live.filter((c) => coversAll(c, blobs)).length,
   };
 }

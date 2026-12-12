@@ -57,6 +57,8 @@ export type ShareState =
   | "error";
 
 export type ModelSource = "ollama" | "folder" | "huggingface";
+/** What the model's files are: GGUF (Ollama, LM Studio, llama.cpp) or a safetensors repository (transformers, MLX, vLLM). */
+export type ModelFormat = "ollama" | "gguf" | "safetensors";
 
 export interface LocalModel {
   /** Stable id used for sharing: the Ollama name, or "gguf:<path>" for a file in a folder. */
@@ -70,6 +72,7 @@ export interface LocalModel {
   upstream: string | null;
   /** Number of files (split parts and projectors count). */
   fileCount: number;
+  format: ModelFormat;
   size: number;
   filesId: string | null;
   /** Why the model cannot be shared (file policy), or null if it can. */
@@ -89,12 +92,14 @@ export type TrustLevel =
 export interface CatalogItem {
   filesId: string;
   name: string;
-  /** Plain GGUF files (can also be saved into a folder) or an Ollama model. */
-  format: "gguf" | "ollama";
+  /** Plain GGUF files (can also be saved into a folder), an Ollama model, or a safetensors repository. */
+  format: "gguf" | "ollama" | "safetensors";
   license: string;
   licenseRedistributable: boolean;
   size: number;
   seeders: number;
+  /** Where it was published originally; downloads fall back to it when nobody is sharing. */
+  upstream: string | null;
   trust: TrustLevel;
   installed: boolean;
   indexer: string;
@@ -109,10 +114,10 @@ export interface CatalogResult {
 export type DownloadPhase = "queued" | "finding" | "downloading" | "verifying" | "installing" | "done" | "error";
 
 export interface DownloadStatus {
-  /** The catalog filesId, or "hf:<repo>@<commit>:<file>" for a Hugging Face download. */
+  /** The catalog filesId, "hf:<repo>@<commit>:<file>" for a Hugging Face download, or "get:<listing>:<option>" from Get a model. */
   filesId: string;
   name: string;
-  source?: "peers" | "huggingface";
+  source?: "peers" | "huggingface" | "modelscope" | "ollama" | "url";
   phase: DownloadPhase;
   downloaded: number;
   total: number;
@@ -124,6 +129,8 @@ export interface DownloadStatus {
   /** After a Hugging Face download into Ollama: the local model id to share, and a licence guess. */
   shareId?: string;
   suggestedLicense?: string;
+  /** Why the download can't be shared as is. */
+  shareNote?: string;
 }
 
 export interface HfModelView {
@@ -150,6 +157,86 @@ export interface HfDownloadRequest {
   modelId: string;
   /** "ollama" (default) installs into Ollama; "folder" asks for a folder and saves the files there. */
   target: "ollama" | "folder";
+}
+
+// ── Get a model ─────────────────────────────────────────────────────────────
+
+export type GetSource = "huggingface" | "ollama" | "modelscope" | "url";
+export type GetTarget = "ollama" | "hf-cache" | "folder";
+
+export interface HfSearchRequest {
+  query: string;
+  format: "gguf" | "safetensors" | "any";
+}
+
+export interface HfSearchItem {
+  id: string;
+  author: string;
+  /** A well-known lab or quantizer. */
+  official: boolean;
+  downloads: number;
+  likes: number;
+  lastModified: string | null;
+  gated: boolean;
+  formats: Array<"gguf" | "safetensors">;
+}
+
+export interface HfSearchView {
+  /** Set when the input was a repo id or link: open it directly. */
+  ref: string | null;
+  /** True when no search words were given and these are popular models. */
+  popular: boolean;
+  results: HfSearchItem[];
+}
+
+export interface SourceLookupRequest {
+  source: GetSource;
+  input: string;
+  /** Direct link: the expected SHA-256, if known. */
+  sha256?: string;
+}
+
+export interface GetFileView {
+  path: string;
+  size: number | null;
+  role: string;
+}
+
+export interface GetOptionView {
+  id: string;
+  kind: "gguf" | "snapshot" | "ollama" | "file";
+  label: string;
+  size: number | null;
+  files: GetFileView[];
+  targets: GetTarget[];
+  installName?: string;
+  quant?: string | null;
+  /** GGUF: quant family for grouping ("Q4", "Q8", "Full precision"). */
+  group?: string;
+  recommended?: boolean;
+  fit?: "fits" | "tight" | "too-big" | "unknown";
+  hint?: string;
+  incomplete?: string;
+  installed?: boolean;
+}
+
+export interface SourceListingView {
+  key: string;
+  source: GetSource;
+  repo: string;
+  /** Pinned commit / digest, for display. */
+  pinned: string;
+  options: GetOptionView[];
+  refused: Array<{ path: string; size: number | null; reason: string }>;
+  incomplete: string[];
+  /** This Mac's memory, for the variant hints. */
+  memory: number;
+}
+
+export interface SourceDownloadRequest {
+  key: string;
+  optionId: string;
+  target: GetTarget;
 }
 
 export interface SeedingRow {
@@ -245,6 +332,14 @@ export interface HaloModelsApi {
   onDownload(cb: (status: DownloadStatus) => void): () => void;
   /** Re-run the router port opening and the reachability test. */
   checkReach(): Promise<Reachability>;
+  /** Search Hugging Face (empty query: popular models). A pasted repo id or link comes back as `ref`. */
+  hfSearch(req: HfSearchRequest): Promise<HfSearchView>;
+  sourceLookup(req: SourceLookupRequest): Promise<SourceListingView>;
+  /** Starts a download (progress through onDownload). "folder" asks for the folder in the main process. */
+  sourceDownload(req: SourceDownloadRequest): Promise<void>;
+  /** Whether a Hugging Face token is saved (the token itself never comes back to the page). */
+  hfTokenSet(): Promise<boolean>;
+  setHfToken(token: string | null): Promise<boolean>;
 }
 
 export const IPC = {
@@ -269,6 +364,11 @@ export const IPC = {
   getSettings: "hm:get-settings",
   saveSettings: "hm:save-settings",
   copy: "hm:copy",
+  hfSearch: "hm:hf-search",
+  sourceLookup: "hm:source-lookup",
+  sourceDownload: "hm:source-download",
+  hfTokenSet: "hm:hf-token-set",
+  setHfToken: "hm:set-hf-token",
   modelsChanged: "hm:models-changed",
   downloadEvent: "hm:download-event",
 } as const;

@@ -1,0 +1,546 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
+import { api, CopyButton, errorText, formatBytes, Notice, Progress } from "../ui.js";
+import { LICENSES } from "./Models.js";
+
+const SOURCES: Array<{ id: GetSource; label: string }> = [
+  { id: "huggingface", label: "Hugging Face" },
+  { id: "ollama", label: "Ollama library" },
+  { id: "modelscope", label: "ModelScope" },
+  { id: "url", label: "Direct link" },
+];
+
+const TARGET_LABELS: Record<GetTarget, string> = { ollama: "Ollama", "hf-cache": "Hugging Face cache", folder: "A folder…" };
+const TARGET_HINTS: Record<GetTarget, string> = {
+  ollama: "Ready for `ollama run`. Ollama doesn't need to be running.",
+  "hf-cache": "Where transformers, MLX, vLLM and LM Studio look for Hugging Face models.",
+  folder: "Pick any folder. Files keep their names, for llama.cpp, LM Studio or your own tools.",
+};
+
+export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const [source, setSource] = useState<GetSource>("huggingface");
+  const [listing, setListing] = useState<SourceListingView | null>(null);
+  const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [downloads, setDownloads] = useState<Record<string, DownloadStatus>>({});
+
+  useEffect(() => {
+    void api()
+      .downloads()
+      .then((list) => setDownloads(Object.fromEntries(list.map((d) => [d.filesId, d]))));
+    return api().onDownload((d) => setDownloads((prev) => ({ ...prev, [d.filesId]: d })));
+  }, []);
+
+  const open = async (src: GetSource, input: string, sha256?: string) => {
+    setLoading(input);
+    setError(null);
+    try {
+      setListing(await api().sourceLookup({ source: src, input, ...(sha256 ? { sha256 } : {}) }));
+    } catch (e) {
+      setListing(null);
+      setError(errorText(e));
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  return (
+    <section className="screen" id="get">
+      <header className="screen-head">
+        <div>
+          <h2>Get a model</h2>
+          <p className="sub">
+            Download a model straight from where it's published. Every file is checked against its fingerprint before it's saved, and you can share
+            it with other testers afterwards. Use it in Ollama, LM Studio, llama.cpp, transformers, MLX, or anything that reads model files.
+          </p>
+        </div>
+      </header>
+      {!listing && (
+        <div className="segmented" role="radiogroup" aria-label="Where to get it from">
+          {SOURCES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={source === s.id}
+              data-source={s.id}
+              className={source === s.id ? "on" : ""}
+              onClick={() => {
+                setSource(s.id);
+                setError(null);
+              }}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <Notice tone="error">
+          {error}
+          {/token/i.test(error) && (
+            <>
+              {" "}
+              <button type="button" className="link" onClick={onOpenSettings}>
+                Open Settings
+              </button>
+            </>
+          )}
+        </Notice>
+      )}
+      {listing ? (
+        <ListingPanel listing={listing} downloads={downloads} onBack={() => setListing(null)} />
+      ) : source === "huggingface" ? (
+        <HfFinder busy={loading} onOpen={(input) => void open("huggingface", input)} />
+      ) : (
+        <SimpleLookup key={source} source={source} busy={loading !== null} onLookup={(input, sha) => void open(source, input, sha)} />
+      )}
+    </section>
+  );
+}
+
+// ── Hugging Face search ──────────────────────────────────────────────────────
+
+function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [format, setFormat] = useState<"any" | "gguf" | "safetensors">("gguf");
+  const [view, setView] = useState<HfSearchView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [active, setActive] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setSearching(true);
+    const t = window.setTimeout(() => {
+      api()
+        .hfSearch({ query, format })
+        .then(
+          (v) => {
+            if (!alive) return;
+            setError(null);
+            setActive(0);
+            if (v.ref) {
+              setView(null);
+              onOpen(v.ref);
+              return;
+            }
+            setView(v);
+          },
+          (e) => alive && setError(errorText(e)),
+        )
+        .finally(() => alive && setSearching(false));
+    }, 300);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, format]);
+
+  const results = view?.results ?? [];
+  const onKey = (e: KeyboardEvent) => {
+    if (!results.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = Math.max(0, Math.min(results.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
+      setActive(next);
+      listRef.current?.querySelectorAll<HTMLElement>("[data-hf-result]")[next]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      onOpen(results[active]!.id);
+    }
+  };
+
+  return (
+    <div className="finder">
+      <div className="field-row">
+        <input
+          className="search"
+          type="search"
+          autoFocus
+          value={query}
+          placeholder="Search Hugging Face — try “qwen”, “llama 3.2” or paste a link"
+          aria-label="Search Hugging Face"
+          id="hf-search"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <div className="segmented" role="radiogroup" aria-label="Format">
+          {(["gguf", "safetensors", "any"] as const).map((f) => (
+            <button key={f} type="button" role="radio" aria-checked={format === f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>
+              {f === "gguf" ? "GGUF" : f === "safetensors" ? "Safetensors" : "Any"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="small muted">
+        {format === "gguf"
+          ? "GGUF runs in Ollama, LM Studio and llama.cpp."
+          : format === "safetensors"
+            ? "Full models for transformers, MLX and vLLM, saved to the Hugging Face cache or a folder."
+            : "Every model, any format."}{" "}
+        A repo name like <code>org/model</code> or any huggingface.co link opens it directly.
+      </p>
+      {error && <Notice tone="error">{error}</Notice>}
+      <h3 className="section-title">{view?.popular ? "Popular right now" : query.trim() ? (searching ? "Searching…" : `Results for “${query.trim()}”`) : "Loading…"}</h3>
+      {view && results.length === 0 && !searching && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any”.</Notice>}
+      <ul className="results" ref={listRef} role="listbox" aria-label="Models on Hugging Face" data-testid="hf-results">
+        {results.map((r, i) => (
+          <ResultRow key={r.id} item={r} active={i === active} busy={busy === r.id} onHover={() => setActive(i)} onOpen={() => onOpen(r.id)} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function compact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;
+  return String(n);
+}
+
+function updated(iso: string | null): string {
+  if (!iso) return "";
+  const days = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
+  if (!Number.isFinite(days)) return "";
+  if (days < 1) return "updated today";
+  if (days < 30) return `updated ${days} d ago`;
+  if (days < 365) return `updated ${Math.floor(days / 30)} mo ago`;
+  return `updated ${Math.floor(days / 365)} y ago`;
+}
+
+function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem; active: boolean; busy: boolean; onHover: () => void; onOpen: () => void }) {
+  const [author, name] = item.id.split("/");
+  return (
+    <li
+      role="option"
+      aria-selected={active}
+      tabIndex={-1}
+      data-hf-result={item.id}
+      className={`result${active ? " active" : ""}`}
+      onMouseEnter={onHover}
+      onClick={onOpen}
+    >
+      <div className="result-main">
+        <div className="row-title">
+          <span className="model-name">
+            <span className="muted">{author}/</span>
+            {name}
+          </span>
+          {item.official && <span className="badge badge-verified" title="A well-known lab or model publisher.">Official</span>}
+          {item.gated && <span className="badge badge-unverified" title="Needs a Hugging Face token and licence approval.">Gated</span>}
+        </div>
+        <div className="small muted">
+          ↓ {compact(item.downloads)} · ♥ {compact(item.likes)}
+          {item.lastModified ? ` · ${updated(item.lastModified)}` : ""}
+        </div>
+      </div>
+      <div className="result-tags">
+        {item.formats.map((f) => (
+          <span key={f} className="pill">
+            {f === "gguf" ? "GGUF" : "safetensors"}
+          </span>
+        ))}
+        <span className="small muted">{busy ? "Opening…" : "Open →"}</span>
+      </div>
+    </li>
+  );
+}
+
+// ── Other sources ────────────────────────────────────────────────────────────
+
+function SimpleLookup({ source, busy, onLookup }: { source: GetSource; busy: boolean; onLookup: (input: string, sha256?: string) => void }) {
+  const [input, setInput] = useState("");
+  const [sha, setSha] = useState("");
+  const copy: Record<Exclude<GetSource, "huggingface">, { title: string; body: string; placeholder: string }> = {
+    ollama: {
+      title: "From the Ollama library",
+      body: "Type a model from ollama.com/library, like llama3.2:3b or qwen3:8b. It downloads straight from the library, no Ollama app needed, and goes into Ollama or a folder as a GGUF file.",
+      placeholder: "llama3.2:3b",
+    },
+    modelscope: {
+      title: "From ModelScope",
+      body: "Paste a ModelScope model like Qwen/Qwen2.5-0.5B-Instruct or its modelscope.cn link. Every file comes with a fingerprint, and the download is pinned to one version.",
+      placeholder: "org/model-name",
+    },
+    url: {
+      title: "From a direct link",
+      body: "Paste an https:// link to one .gguf or .safetensors file. If the publisher lists its SHA-256, add it and the file is refused unless it matches. The SHA-256 is always worked out, so you can check it.",
+      placeholder: "https://example.org/model-Q4_K_M.gguf",
+    },
+  };
+  const c = copy[source as Exclude<GetSource, "huggingface">];
+  return (
+    <div className="panel" data-panel={`get-${source}`}>
+      <h4>{c.title}</h4>
+      <p>{c.body}</p>
+      <form
+        className="field-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (input.trim()) onLookup(input.trim(), source === "url" ? sha.trim() || undefined : undefined);
+        }}
+      >
+        <input className="search" value={input} placeholder={c.placeholder} aria-label={c.title} autoFocus onChange={(e) => setInput(e.target.value)} />
+        <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()}>
+          {busy ? "Looking…" : "Look up"}
+        </button>
+      </form>
+      {source === "url" && (
+        <label className="field">
+          <span>Expected SHA-256 (optional)</span>
+          <input value={sha} placeholder="64 hexadecimal characters" onChange={(e) => setSha(e.target.value)} spellCheck={false} />
+        </label>
+      )}
+    </div>
+  );
+}
+
+// ── What can be downloaded ───────────────────────────────────────────────────
+
+function sourceName(s: GetSource): string {
+  return s === "huggingface" ? "Hugging Face" : s === "modelscope" ? "ModelScope" : s === "ollama" ? "Ollama library" : "Link";
+}
+
+function ListingPanel({ listing, downloads, onBack }: { listing: SourceListingView; downloads: Record<string, DownloadStatus>; onBack: () => void }) {
+  const gguf = listing.options.filter((o) => o.kind === "gguf");
+  const others = listing.options.filter((o) => o.kind !== "gguf");
+  const [view, setView] = useState<"gguf" | "snapshot">(gguf.length ? "gguf" : "snapshot");
+  const snapshot = others.find((o) => o.kind === "snapshot");
+  const showToggle = gguf.length > 0 && !!snapshot;
+  return (
+    <div className="listing" data-listing={listing.key}>
+      <div className="listing-head">
+        <button type="button" className="link small" onClick={onBack}>
+          ← Back
+        </button>
+        <div>
+          <div className="model-name">{listing.repo}</div>
+          <div className="small muted">
+            {sourceName(listing.source)}
+            {listing.pinned ? ` · version ${listing.pinned.slice(0, 12)}` : ""}
+          </div>
+        </div>
+      </div>
+      {listing.options.length === 0 && (
+        <Notice tone="warn">
+          Nothing here can be downloaded safely.
+          {listing.refused.length ? " The model's files are in formats that can run code, or aren't on the list of safe types (see below)." : " It has no model files we can check."}
+        </Notice>
+      )}
+      {showToggle && (
+        <div className="segmented" role="radiogroup" aria-label="Which files">
+          <button type="button" role="radio" aria-checked={view === "gguf"} className={view === "gguf" ? "on" : ""} onClick={() => setView("gguf")}>
+            GGUF ({gguf.length})
+          </button>
+          <button type="button" role="radio" aria-checked={view === "snapshot"} className={view === "snapshot" ? "on" : ""} onClick={() => setView("snapshot")}>
+            Full model (safetensors)
+          </button>
+        </div>
+      )}
+      {gguf.length > 0 && (!showToggle || view === "gguf") && <VariantPicker listing={listing} options={gguf} downloads={downloads} />}
+      {others
+        .filter((o) => o.kind !== "snapshot" || !showToggle || view === "snapshot")
+        .map((o) => (
+          <OptionCard key={o.id} listing={listing} option={o} download={downloads[`get:${listing.key}:${o.id}`]} />
+        ))}
+      {listing.refused.length > 0 && (
+        <details className="refused" open={listing.options.length === 0}>
+          <summary>
+            {listing.refused.length} file{listing.refused.length === 1 ? "" : "s"} skipped for safety
+          </summary>
+          <ul className="file-list">
+            {listing.refused.map((r) => (
+              <li key={r.path}>
+                <code>{r.path}</code>
+                <span className="small warn">{r.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {listing.incomplete.length > 0 && <p className="small muted">Skipped {listing.incomplete.length} model(s) with missing parts.</p>}
+    </div>
+  );
+}
+
+function VariantPicker({ listing, options, downloads }: { listing: SourceListingView; options: GetOptionView[]; downloads: Record<string, DownloadStatus> }) {
+  const initial = options.find((o) => o.recommended)?.id ?? options[0]!.id;
+  const [selected, setSelected] = useState(initial);
+  const groups = useMemo(() => {
+    const m = new Map<string, GetOptionView[]>();
+    for (const o of [...options].sort((a, b) => (a.size ?? 0) - (b.size ?? 0))) {
+      const g = o.group ?? "Other";
+      m.set(g, [...(m.get(g) ?? []), o]);
+    }
+    return [...m.entries()];
+  }, [options]);
+  const option = options.find((o) => o.id === selected)!;
+  return (
+    <div className="panel" data-panel="variants">
+      <h4>Pick a size</h4>
+      <p>
+        Smaller files run faster and need less memory; bigger ones answer better. We picked one that suits this Mac ({formatBytes(listing.memory)} of
+        memory).
+      </p>
+      <div className="variants" role="radiogroup" aria-label="Size">
+        {groups.map(([group, list]) => (
+          <div key={group} className="variant-group">
+            <div className="group-title">{group}</div>
+            {list.map((o) => (
+              <label key={o.id} className={`variant${o.id === selected ? " on" : ""}${o.fit === "too-big" ? " dim" : ""}`} data-variant={o.id}>
+                <input type="radio" name="variant" checked={o.id === selected} onChange={() => setSelected(o.id)} />
+                <span className="variant-name">{o.quant ?? o.label}</span>
+                <span className="pill">{o.size === null ? "?" : formatBytes(o.size)}</span>
+                {o.recommended && <span className="badge badge-verified">Recommended</span>}
+                {o.installed && <span className="pill pill-teal">In Ollama</span>}
+                <span className={`small ${o.fit === "too-big" ? "warn" : "muted"}`}>{o.hint}</span>
+              </label>
+            ))}
+          </div>
+        ))}
+      </div>
+      <OptionCard listing={listing} option={option} download={downloads[`get:${listing.key}:${option.id}`]} embedded />
+    </div>
+  );
+}
+
+function OptionCard({ listing, option, download, embedded }: { listing: SourceListingView; option: GetOptionView; download?: DownloadStatus; embedded?: boolean }) {
+  const [target, setTarget] = useState<GetTarget>(option.targets[0]!);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setTarget(option.targets[0]!), [option.id, option.targets]);
+  const active = download && download.phase !== "done" && download.phase !== "error";
+  const title =
+    option.kind === "snapshot"
+      ? "Full model"
+      : option.kind === "ollama"
+        ? option.label
+        : option.kind === "file"
+          ? option.label
+          : `${option.label}${option.files.length > 1 ? ` (${option.files.length} files)` : ""}`;
+  const start = () => {
+    setError(null);
+    api()
+      .sourceDownload({ key: listing.key, optionId: option.id, target })
+      .catch((e) => setError(errorText(e)));
+  };
+  return (
+    <div className={embedded ? "option embedded" : "card option"} data-option={option.id}>
+      {!embedded && (
+        <div className="card-head">
+          <span className="model-name">{title}</span>
+          <span className="pill">{option.size === null ? "size unknown" : formatBytes(option.size)}</span>
+        </div>
+      )}
+      {option.kind === "snapshot" && (
+        <>
+          <p className="small muted">
+            {option.files.length} files: the weights, config, tokenizer and chat template, ready for transformers, MLX or vLLM.
+          </p>
+          <details>
+            <summary>Files it will download</summary>
+            <ul className="file-list">
+              {option.files.map((f) => (
+                <li key={f.path}>
+                  <code>{f.path}</code>
+                  <span className="small muted">
+                    {f.role} · {f.size === null ? "?" : formatBytes(f.size)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+          {option.incomplete && <Notice tone="warn">This model is incomplete where it's published ({option.incomplete}), so it can't be downloaded.</Notice>}
+        </>
+      )}
+      {option.kind === "ollama" && <p className="small muted">{option.files.length} parts: the GGUF weights plus Ollama's template and settings. Installs as {option.installName}.</p>}
+      {option.kind === "file" && <p className="small muted">{option.files[0]?.role === "weights" && /safetensors$/i.test(option.label) ? "A single safetensors file. It's saved to a folder." : "A GGUF model file."}</p>}
+
+      {download?.phase === "error" && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {active && (
+        <div className="dl">
+          <Progress value={download.downloaded} total={download.total} />
+          <div className="small muted">
+            {download.phase === "installing" ? "Checking and installing…" : `Downloading ${formatBytes(download.downloaded)}${download.total ? ` of ${formatBytes(download.total)}` : ""}`}
+          </div>
+        </div>
+      )}
+      {download?.phase === "done" ? (
+        <Done download={download} />
+      ) : (
+        !active && (
+          <div className="destination">
+            <div className="field">
+              <span>Save to</span>
+              <div className="segmented" role="radiogroup" aria-label="Save to">
+                {option.targets.map((t) => (
+                  <button key={t} type="button" role="radio" aria-checked={target === t} data-target={t} className={target === t ? "on" : ""} onClick={() => setTarget(t)}>
+                    {TARGET_LABELS[t]}
+                  </button>
+                ))}
+              </div>
+              <small>{TARGET_HINTS[target]}</small>
+            </div>
+            <button type="button" className="btn btn-primary" disabled={!!option.incomplete} onClick={start} data-download={option.id}>
+              {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
+            </button>
+            {option.fit === "too-big" && <span className="small warn">This one is likely too big to run on this Mac. A smaller size will work better.</span>}
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+function Done({ download }: { download: DownloadStatus }) {
+  const [license, setLicense] = useState(download.suggestedLicense ?? "Apache-2.0");
+  const [shared, setShared] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="installed">
+      <span className="ok">
+        <span className="dot dot-ok" /> Verified · {download.message}
+        {download.savedTo && download.message !== `Saved to ${download.savedTo}` ? ` (${download.savedTo})` : ""}
+      </span>
+      {download.runCommand && (
+        <div className="command">
+          <code>{download.runCommand}</code>
+          <CopyButton text={download.runCommand} />
+        </div>
+      )}
+      {download.shareNote && <span className="small muted">{download.shareNote}</span>}
+      {download.shareId && !shared && (
+        <div className="share-offer" data-panel="get-share">
+          <span className="small">Share it with other testers?</span>
+          <select value={license} aria-label="Licence" onChange={(e) => setLicense(e.target.value)}>
+            {[...new Set([license, ...LICENSES])].map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={() => {
+              setError(null);
+              api()
+                .setShare({ name: download.shareId!, on: true, license })
+                .then(
+                  () => setShared(true),
+                  (e) => setError(errorText(e)),
+                );
+            }}
+          >
+            Share it
+          </button>
+        </div>
+      )}
+      {shared && <span className="small muted">Sharing started. Follow it in My models.</span>}
+      {error && <Notice tone="error">{error}</Notice>}
+    </div>
+  );
+}

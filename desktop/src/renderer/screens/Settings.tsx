@@ -152,6 +152,8 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         onError={setError}
       />
 
+      <HfTokenSection onError={setError} />
+
       <fieldset className="form">
         <legend>Wallet</legend>
         {wallet && (
@@ -223,8 +225,8 @@ function FoldersSection({
     <fieldset className="form" data-section="folders">
       <legend>Model folders</legend>
       <p className="small muted">
-        Besides Ollama, the app can share .gguf model files from other folders, such as LM Studio's or your Hugging Face downloads. Files stay
-        where they are.
+        The app shares models from Ollama and from these folders: .gguf files, and full models (a folder with config.json and .safetensors
+        files), such as LM Studio's models or your Hugging Face cache. Files stay where they are.
       </p>
       {folders.length > 0 && (
         <ul className="list compact" data-testid="folder-list">
@@ -271,4 +273,57 @@ function FoldersSection({
 
 function tildePath(p: string): string {
   return p.replace(/^\/Users\/[^/]+/, "~");
+}
+
+function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
+  const [isSet, setIsSet] = useState<boolean | null>(null);
+  const [token, setToken] = useState("");
+  useEffect(() => {
+    void api().hfTokenSet().then(setIsSet, () => {});
+  }, []);
+  const save = (value: string | null) => {
+    onError(null);
+    api()
+      .setHfToken(value)
+      .then(
+        (v) => {
+          setIsSet(v);
+          setToken("");
+        },
+        (e) => onError(errorText(e)),
+      );
+  };
+  return (
+    <fieldset className="form" data-section="hf-token">
+      <legend>Hugging Face</legend>
+      <p className="small muted">
+        Some models (Llama, Gemma and others) are gated: Hugging Face asks you to accept their licence first. To download those, accept the licence
+        on huggingface.co, then paste a read token from your Hugging Face settings here. It's kept in your keychain and only ever sent to Hugging
+        Face.
+      </p>
+      {isSet ? (
+        <div className="actions">
+          <span className="ok">
+            <span className="dot dot-ok" /> A token is saved
+          </span>
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => save(null)}>
+            Remove it
+          </button>
+        </div>
+      ) : (
+        <form
+          className="field-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (token.trim()) save(token.trim());
+          }}
+        >
+          <input type="password" value={token} placeholder="hf_…" aria-label="Hugging Face token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
+          <button type="submit" className="btn btn-ghost" disabled={!token.trim()}>
+            Save token
+          </button>
+        </form>
+      )}
+    </fieldset>
+  );
 }

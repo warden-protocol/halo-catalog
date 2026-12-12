@@ -61,9 +61,9 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
         <div>
           <h2>My models</h2>
           <p className="sub">
-            Models in Ollama on this Mac{ollama ? ` (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}, and model files in the folders you
-            add in Settings. Switch one on to share it with other testers. Files are shared where they are; nothing is copied. Sharing keeps running
-            from the menu bar when you close this window.
+            Models on this Mac: in the folders you add in Settings (LM Studio, the Hugging Face cache, any folder) and in Ollama
+            {ollama?.modelsDirExists ? ` (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other testers.
+            Files are shared where they are; nothing is copied. Sharing keeps running from the menu bar when you close this window.
           </p>
         </div>
       </header>
@@ -72,8 +72,8 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
         <Empty title="No models yet">
-          Download one in Ollama (for example, <code>ollama pull llama3.2:1b</code>) or from the Discover tab, or add a folder with .gguf files
-          (such as LM Studio's) in Settings, and it will show up here.
+          Get one from Hugging Face, the Ollama library or ModelScope in Get a model, download one other testers share in Discover, or add a
+          folder with model files (such as LM Studio's or your Hugging Face cache) in Settings, and it will show up here.
         </Empty>
       )}
       <ul className="list" data-testid="model-list">
@@ -89,6 +89,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                 </div>
                 <div className="row-sub small muted" data-location>
                   {sourceLabel(m.source)}
+                  {m.format === "safetensors" ? " · full model (safetensors)" : m.format === "gguf" && m.source === "ollama" ? " · GGUF" : ""}
                   {m.source !== "ollama" || m.upstream ? ` · ${m.upstream ?? m.location}` : ""}
                   {m.fileCount > 1 ? ` · ${m.fileCount} files` : ""}
                 </div>
