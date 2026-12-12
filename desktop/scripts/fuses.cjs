@@ -25,6 +25,11 @@ exports.FuseV1Options = FuseV1Options;
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== "darwin") return;
   const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
-  await flipFuses(app, { version: FuseVersion.V1, strictlyRequireAllFuses: false, ...FUSES });
-  console.log(`fuses set in ${app}`);
+  // Flipping a fuse changes the Electron Framework binary, which breaks the ad-hoc signature the
+  // linker gave it; Apple Silicon then kills the app at launch ("Code Signature Invalid"). A signed
+  // build is signed again right after this hook. An unsigned one (package:mac:unsigned, identity
+  // null) is not, so its ad-hoc signature is redone here.
+  const unsigned = context.packager.platformSpecificBuildOptions?.identity === null;
+  await flipFuses(app, { version: FuseVersion.V1, strictlyRequireAllFuses: false, resetAdHocDarwinSignature: unsigned, ...FUSES });
+  console.log(`fuses set in ${app}${unsigned ? " (ad-hoc signature redone: unsigned build)" : ""}`);
 };
