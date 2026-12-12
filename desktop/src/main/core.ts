@@ -31,13 +31,13 @@ import { httpDownloadLimiter } from "../../../src/throttle.js";
 import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFolder, type LocalGgufModel } from "../../../src/folders.js";
 import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
 import { fetchFollow } from "../../../src/download.js";
-import { MODELSCOPE_ORIGIN, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
+import { MODELSCOPE_ORIGIN, modelScopeLicense, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
 import { hfHubCache } from "../../../src/hfcache.js";
 import { repoFolderName, type InstallTarget } from "../../../src/install.js";
 import {
   buildOllamaManifest,
   computeFilesId,
-  licenseIsRedistributable,
+  hasUnsafeText,
   ollamaUpstreamName,
   toGgufUpstream,
   toRepoUpstream,
@@ -53,12 +53,16 @@ import {
 import { confirmHfFiles, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
 import { assertRegistryContract, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
 import { lookalikeWarning } from "../../../src/lookalike.js";
-import { checkUpstream } from "../../../src/indexer/witness.js";
+import { witnessUpstream } from "../../../src/indexer/witness.js";
+import { cardLicense, licenseFromText, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
   assess,
   checkOllamaLibrary,
   checkUpstreamMatch,
+  isOfficialSource,
+  nameAgreesWithUpstream,
+  sourceRef,
   findSource as findSourceByHash,
   trustedVouchers,
   trustLabel,
@@ -101,6 +105,7 @@ import type {
   ModelFileView,
   ReadmeView,
   UpstreamRefView,
+  SourceLicenseView,
   SourceView,
   UpstreamCheckState,
   DetectedFolder,
@@ -592,7 +597,6 @@ export class Core {
         inCatalog: listed !== null,
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
-        suggestedLicense: suggestLicense(record?.upstream?.repo.split("/")[1] ?? m.name),
       });
     }
     const { models } = await this.folderModels();
@@ -614,7 +618,6 @@ export class Core {
         inCatalog: filesId ? inCatalog.has(filesId.toLowerCase()) : false,
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
-        suggestedLicense: suggestLicense((fm.upstream?.repo.split("/")[1] ?? fm.stem).toLowerCase()),
       });
     }
     for (const rm of (await this.folderModels()).repos) {
@@ -636,7 +639,6 @@ export class Core {
         inCatalog: filesId ? inCatalog.has(filesId.toLowerCase()) : false,
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
-        suggestedLicense: suggestLicense((rm.name.split("/").pop() ?? rm.name).toLowerCase()),
       });
     }
     // Where each model came from (confirmed only), and whether its listing could gain its official source.
@@ -703,7 +705,7 @@ export class Core {
     const entries = client ? await client.catalog(q || undefined).catch(() => []) : [];
     const consistency = client ? await this.consistency(client, health).catch(() => null) : null;
     const best = health.filter((h) => h.ok && h.value).sort((a, b) => b.value!.syncedBlock - a.value!.syncedBlock)[0]?.value;
-    const head = best ? { chainId: best.chainId, block: best.syncedBlock, at: Math.floor(Date.now() / 1000) } : null;
+    const head = best ? { chainId: best.chainId, block: best.syncedBlock, at: Math.floor(Date.now() / 1000), blockSeconds: typeof best.blockSeconds === "number" && best.blockSeconds > 0 ? best.blockSeconds : null } : null;
     if (head?.chainId) this.chainId = head.chainId;
     this.catalogCache = { at: Date.now(), key, entries, unreachable, consistency, head };
     return { entries, unreachable, consistency, head };
@@ -740,12 +742,16 @@ export class Core {
     return detail;
   }
 
-  /** Commit-pinned answers never change; "couldn't tell" is retried after 10 min, a moving Ollama tag after 6 h. */
+  /**
+   * "Couldn't tell" is retried after 10 min, a moving Ollama tag after 6 h. A match is checked again
+   * after a day, so "checked <date>" stays current and a source that has gone is noticed; a mismatch
+   * at a pinned commit never changes.
+   */
   private checkFresh(v: { check: UpstreamCheck | null; at: number }, body: ModelManifestBody): boolean {
     const age = Date.now() - v.at;
-    if (!v.check || v.check.match === null) return age < 10 * 60_000;
+    if (!v.check || v.check.match === null) return age < (v.check?.gone ? 24 * 3600_000 : 10 * 60_000);
     if (!upstreamOf(body)) return age < 6 * 3600_000;
-    return true;
+    return v.check.match === false || age < 24 * 3600_000;
   }
 
   /** The app's own comparison of a verified manifest with its upstream (cached on disk). */
@@ -758,7 +764,15 @@ export class Core {
     if (!running) {
       running = checkUpstreamMatch(m.body, { hfToken: this.opts.hfToken?.() })
         .catch(() => null)
-        .then(async (check) => {
+        .then(async (fresh) => {
+          let check = fresh;
+          const before = cached?.check;
+          const matchedBefore = before?.match === true ? before.checkedAt : before?.matchedAt;
+          if (matchedBefore && (!fresh || fresh.match === null)) {
+            // It matched before. A source that has gone is a state of its own ("matched on <date>");
+            // one that merely couldn't be reached leaves the earlier answer standing.
+            check = fresh?.gone ? { ...fresh, matchedAt: matchedBefore } : before!;
+          }
           this.upstreamChecks.set(key, { check, at: Date.now() });
           this.upstreamRunning.delete(key);
           await this.saveUpstreamChecks().catch(() => undefined);
@@ -843,10 +857,16 @@ export class Core {
       if (x) installed.add(x.toLowerCase());
     }
     const items: CatalogItem[] = mine.map((e) => {
-      // A trusted publisher names its own build.
-      const named = e.manifests?.find((m) => !m.revoked && trusted.has(m.publisher)) ?? e.manifests?.find((m) => !m.revoked && m.attesters.some((a) => trusted.has(a))) ?? null;
       const by = e.revoked ? [] : trustedVouchers(e, trusted);
       const check = this.cachedUpstream(e);
+      // A trusted publisher names its own build. Otherwise, when this Mac confirmed the files against
+      // a source, the listing named after that source names them (never an earlier, untrusted listing).
+      const checkedHash = this.upstreamHashByFiles.get(e.filesId.toLowerCase());
+      const checkedSummary = check?.match === true && !by.length ? (e.manifests?.find((m) => !m.revoked && m.manifestHash.toLowerCase() === checkedHash) ?? null) : null;
+      const named =
+        e.manifests?.find((m) => !m.revoked && trusted.has(m.publisher)) ??
+        e.manifests?.find((m) => !m.revoked && m.attesters.some((a) => trusted.has(a))) ??
+        (checkedSummary && summaryAgreesWithUpstream(checkedSummary, e.kind ?? "ollama") ? checkedSummary : null);
       const hasUpstream = this.mayHaveUpstream(e);
       const upstreamCheck: UpstreamCheckState = !hasUpstream
         ? "none"
@@ -866,8 +886,13 @@ export class Core {
         : by.length
           ? { kind: "trusted", by: by.map((a) => trustLabel(trusted, a)) }
           : upstreamCheck === "match"
-            ? { kind: "verified-upstream", source: check!.source }
-            : { kind: "unverified" };
+            ? { kind: "matches-source", source: check!.source, ref: check!.ref ?? check!.source, officialOrg: check!.officialOrg === true, checkedAt: check!.checkedAt ?? null }
+            : check?.gone && check.matchedAt
+              ? { kind: "source-gone", ref: check.ref ?? check.source, matchedAt: check.matchedAt }
+              : { kind: "unverified" };
+      // What the source's model card says: this Mac's own check first, else the indexer's (a hint).
+      const shownLicense = named?.license ?? e.license;
+      const sourceLicense = check?.sourceLicense ?? e.witness?.sourceLicense ?? null;
       const name = named?.name ?? e.name;
       const source = named ?? e.manifests?.find((m) => m.manifestHash.toLowerCase() === e.manifestHash.toLowerCase()) ?? null;
       const publishedBlock = source?.blockNumber ?? null;
@@ -877,18 +902,21 @@ export class Core {
         filesId: e.filesId,
         name,
         format: e.kind === "files" ? "gguf" : e.kind === "repo" ? "safetensors" : "ollama",
-        license: named?.license ?? e.license,
-        licenseRedistributable: licenseIsRedistributable(named?.license ?? e.license),
+        license: shownLicense,
+        sourceLicense,
+        licenseDiffers: !!sourceLicense && !sameLicense(sourceLicense, shownLicense),
+        gated: (check?.gated ?? e.witness?.sourceGated) === true,
+        upstreamReason: check && check.match !== true ? (check.reason ?? null) : null,
         size: e.totalSize,
         seeders: e.seeders,
         claimedSeeders: e.claimedSeeders ?? 0,
         upstream: e.upstream ?? null,
         trust,
-        verified: trust.kind === "trusted" || trust.kind === "verified-upstream",
+        verified: trust.kind === "trusted" || trust.kind === "matches-source",
         upstreamCheck,
         attesters: e.attesters.length,
         publishersDisagree: e.publishersDisagree ?? false,
-        lookalike: lookalikeWarning(name, e.upstream && !e.upstream.startsWith("ollama:") ? e.upstream.replace(/^(huggingface|modelscope):/, "") : null),
+        lookalike: lookalikeWarning(name, e.upstream ?? null),
         ...(pendingVouch.has(e.filesId.toLowerCase()) ? { vouchPending: true } : {}),
         installed: installed.has(e.filesId.toLowerCase()),
         indexer: indexer?.urls[0] ?? "",
@@ -902,8 +930,8 @@ export class Core {
         proof,
       };
     });
-    // Trusted first, then confirmed official releases, then the rest; within each, people sharing, then name.
-    const tier = (i: CatalogItem) => (i.trust.kind === "trusted" ? 0 : i.trust.kind === "verified-upstream" ? 1 : i.trust.kind === "unverified" ? 2 : 3);
+    // Trusted first, then models confirmed against their source, then the rest; within each, people sharing, then name.
+    const tier = (i: CatalogItem) => (i.trust.kind === "trusted" ? 0 : i.trust.kind === "matches-source" ? 1 : i.trust.kind === "revoked" ? 3 : 2);
     items.sort((a, b) => tier(a) - tier(b) || b.seeders - a.seeders || a.name.localeCompare(b.name));
     return { items, unreachable, consistency, memory: totalmem() };
   }
@@ -1005,6 +1033,7 @@ export class Core {
       publishersDisagree: a.publishersDisagree,
       lookalike: a.lookalike,
       upstream,
+      licenseDiffers: !!upstream?.sourceLicense && !sameLicense(upstream.sourceLicense, b.license),
       manifests,
       template,
       templateError,
@@ -1174,11 +1203,12 @@ export class Core {
     if (remembered && !(src.kind === "repo" && remembered.source === "ollama")) body = { kind: src.kind, name: src.name, files, upstream: src.kind === "repo" ? toRepoUpstream(remembered) : toGgufUpstream(remembered) } as unknown as ModelManifestBody;
     if (body) {
       const up = upstreamOf(body);
-      const match = up ? await checkUpstream(body, fetch).catch(() => null) : await checkOllamaLibrary(body);
+      const match = up ? (await witnessUpstream(body, fetch).catch(() => ({ match: null }))).match : await checkOllamaLibrary(body);
       const where = up ? upstreamLabel(up) : `the Ollama library (${src.name})`;
-      if (match === true) return { official: true, verdict: `Matches official release ${where}`, details: [`Every file has the same fingerprint as ${where}.`] };
-      if (match === false) details.push(`It says it comes from ${where}, but its files don't match that release.`);
-      else details.push(`Couldn't reach ${where} to compare.`);
+      const ref = up ? sourceRef(up) : `ollama.com/library/${src.name}`;
+      if (match === true) return { matched: true, officialOrg: up ? isOfficialSource(up) : true, verdict: `Matches ${ref}`, details: [`Every file has the same fingerprint as ${where}.`, MATCH_NOTE] };
+      if (match === false) details.push(`It says it comes from ${where}, but its files don't match that source.`);
+      else details.push(`Couldn't confirm it against ${where}.`);
     }
     const indexer = this.indexer();
     const weights = files.filter((f) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors");
@@ -1188,10 +1218,10 @@ export class Core {
         for (const m of r.matches.slice(0, 5)) {
           details.push(`Shared as ${m.name} by ${m.trustedLabel !== null ? trustLabel(this.trusted(), m.publisher) : m.publisher}${m.revoked ? " (revoked)" : ""}${m.upstream ? `: ${m.upstream.detail}` : ""}`);
         }
-        if (r.verdict !== "No known source") return { official: !!r.official, verdict: r.verdict, details };
+        if (r.verdict !== "No known source") return { matched: !!r.matched, officialOrg: r.matched?.officialOrg === true, verdict: r.verdict, details: r.matched ? [...details, MATCH_NOTE] : details };
       }
     }
-    return { official: false, verdict: "No known source", details };
+    return { matched: false, officialOrg: false, verdict: "No known source", details };
   }
 
   // ── Torrent engine ──────────────────────────────────────────────────────
@@ -1424,7 +1454,58 @@ export class Core {
    * just seed (no transaction). Otherwise we publish a signed manifest first, which costs
    * a little gas on Base.
    */
+  /**
+   * What the model's own source says its licence is, for the publish form: the model card on
+   * Hugging Face or ModelScope, or a well-known licence text carried by an Ollama model. Never a
+   * guess from the name: when the source doesn't say, the person publishing has to choose.
+   */
+  async sourceLicense(id: string): Promise<SourceLicenseView> {
+    const none: SourceLicenseView = { license: null, from: null };
+    const src = await this.shareSource(id).catch(() => null);
+    if (!src) return none;
+    try {
+      const files = (await this.modelFiles(src, false).catch(() => null)) ?? [];
+      let up = files.length ? await this.resolveSource(src, files, false).catch(() => null) : null;
+      if (!up && src.kind !== "ollama") up = upstreamOf({ upstream: src.upstream ?? (src.kind === "files" ? src.record?.upstream : undefined) });
+      if (up?.source === "huggingface" && /^[\w.-]+\/[\w.-]+$/.test(up.repo)) {
+        const rev = /^[0-9a-f]{40}$/.test(up.revision) ? `/revision/${up.revision}` : "";
+        const res = await fetch(`${HF_ORIGIN}/api/models/${up.repo}${rev}`, { headers: { accept: "application/json", ...hfAuthHeaders(this.opts.hfToken?.()) }, signal: AbortSignal.timeout(10_000) });
+        const license = res.ok ? cardLicense(((await res.json()) as { cardData?: { license?: unknown } }).cardData?.license) : undefined;
+        return license ? { license, from: `huggingface.co/${up.repo}` } : none;
+      }
+      if (up?.source === "modelscope") {
+        const license = await modelScopeLicense(up.repo).catch(() => null);
+        return license ? { license, from: `modelscope.cn/${up.repo}` } : none;
+      }
+      if (src.kind === "ollama") {
+        // An Ollama model carries its licence as text (a layer), not as an identifier.
+        const { manifest } = await readOllamaManifest(this.root, parseModelName(src.name));
+        const layer = manifest.layers.find((l) => l.mediaType === "application/vnd.ollama.image.license");
+        if (layer && layer.size <= 1024 * 1024) {
+          const license = licenseFromText(await readFile(blobPath(this.root, layer.digest), "utf8"));
+          if (license) return { license, from: up?.source === "ollama" ? `ollama.com/${up.repo}` : "the licence text inside the model" };
+        }
+      }
+    } catch (err) {
+      this.log(`licence lookup for ${id}: ${(err as Error).message}`);
+    }
+    return none;
+  }
+
+  private sharing = new Set<string>();
+
+  /** Share a local model. Idempotent: a second call while one is running does nothing, and a listing this wallet already published is reused, never published again. */
   async share(id: string, license?: string): Promise<void> {
+    if (this.sharing.has(id)) return;
+    this.sharing.add(id);
+    try {
+      await this.shareOnce(id, license);
+    } finally {
+      this.sharing.delete(id);
+    }
+  }
+
+  private async shareOnce(id: string, license?: string): Promise<void> {
     const src = await this.shareSource(id);
     const indexer = this.indexer();
     if (!indexer) throw new Error("Add at least one indexer in Settings first, so other people can find what you share.");
@@ -1453,6 +1534,11 @@ export class Core {
       const s = this.opts.settings();
       if (!s.registry) {
         this.setShareState(id, { state: "error", message: "This model is new to the network, and publishing isn't set up yet (no registry address in Settings)." });
+        return;
+      }
+      // The licence is the publisher's own statement, signed and permanent: never defaulted, never guessed.
+      if (!license || !license.trim() || hasUnsafeText(license)) {
+        this.setShareState(id, { state: "error", message: "Choose the licence these files were released under first. It is your statement, signed and permanent." });
         return;
       }
       const wallet = await this.opts.signer();
@@ -1484,16 +1570,16 @@ export class Core {
           signer,
           registry: s.registry,
           indexer,
-          license: license || suggestLicense(src.name.toLowerCase()),
+          license,
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
-        this.log(`published ${src.name} tx ${r.txHash}`);
+        this.log(r.reused ? `${src.name} was already published by this wallet${r.txHash ? ` (tx ${r.txHash})` : ""}; nothing sent` : `published ${src.name} tx ${r.txHash}`);
         const chain = await this.sendChainId(provider);
-        this.setShareState(id, { sentTx: txView(chain, { txHash: r.txHash }) });
+        if (r.txHash) this.setShareState(id, { sentTx: txView(chain, { txHash: r.txHash }) });
       } catch (err) {
         this.setShareState(id, { state: "error", message: `Publishing failed: ${shortError(err)}` });
         return;
@@ -2023,7 +2109,7 @@ export class Core {
           downloaded: model.size,
           message: r.target === "ollama" ? "Installed in Ollama" : `Saved to ${tilde(r.where)}`,
           ...(r.runCommand ? { runCommand: r.runCommand } : {}),
-          ...(r.target === "folder" ? { savedTo: tilde(r.where) } : { shareId: r.where, suggestedLicense: suggestLicense(listing.repo.split("/")[1]!.toLowerCase()) }),
+          ...(r.target === "folder" ? { savedTo: tilde(r.where) } : { shareId: r.where }),
         });
         this.opts.onModelsChanged();
       } catch (err) {
@@ -2155,7 +2241,7 @@ export class Core {
                 : `Saved to ${tilde(r.where)}${r.extras?.includes("Modelfile") ? ", with a Modelfile for Ollama" : ""}`,
           ...(r.runCommand ? { runCommand: r.runCommand } : {}),
           ...(r.target !== "ollama" ? { savedTo: tilde(r.where) } : {}),
-          ...(shareId ? { shareId, suggestedLicense: suggestLicense((listing.repo.split("/").pop() ?? listing.repo).toLowerCase()) } : {}),
+          ...(shareId ? { shareId } : {}),
           ...(s.kind === "none" ? { shareNote: s.reason } : {}),
         });
         this.opts.onModelsChanged();
@@ -2296,24 +2382,6 @@ function tilde(p: string): string {
   return p === home || p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p;
 }
 
-const LICENSE_GUESSES: Array<[RegExp, string]> = [
-  [/^llama3\.3/, "llama3.3"],
-  [/^llama3\.2/, "llama3.2"],
-  [/^llama3\.1/, "llama3.1"],
-  [/^llama3/, "llama3"],
-  [/^llama4/, "llama4"],
-  [/^gemma/, "gemma"],
-  [/^qwen/, "qwen"],
-  [/^deepseek/, "deepseek"],
-  [/^(mistral|mixtral|phi|granite|olmo|smollm)/, "Apache-2.0"],
-];
-
-export function suggestLicense(name: string): string {
-  const base = name.split("/").pop() ?? name;
-  for (const [re, id] of LICENSE_GUESSES) if (re.test(base)) return id;
-  return "Apache-2.0";
-}
-
 function friendlyPolicyError(msg: string): string {
   if (/not a GGUF/.test(msg)) return "Its weights aren't in the safe GGUF format.";
   if (/layer type not allowed/.test(msg)) return "It contains a kind of file that isn't allowed for sharing.";
@@ -2353,6 +2421,16 @@ interface ChainHead {
   block: number;
   /** Unix seconds when that block was reported. */
   at: number;
+  /** Seconds per block, as the indexer measured it from the chain's own timestamps. Null when it doesn't say (an older indexer). */
+  blockSeconds: number | null;
+}
+
+/** Is a manifest summary's name the one its declared source implies? (See nameAgreesWithUpstream.) */
+function summaryAgreesWithUpstream(m: { name: string; upstream?: string }, kind: "ollama" | "files" | "repo"): boolean {
+  const u = /^(huggingface|modelscope|ollama):([^@]+)@(.+)$/.exec(m.upstream ?? "");
+  if (!u) return false;
+  const upstream = u[1] === "ollama" ? { source: "ollama", repo: u[2], revision: u[3], manifestDigest: `sha256:${"0".repeat(64)}` } : kind === "repo" ? { source: u[1], repo: u[2], revision: u[3] } : { hub: u[1], repo: u[2], commit: u[3] };
+  return nameAgreesWithUpstream({ kind, name: m.name, upstream } as unknown as ModelManifestBody);
 }
 
 /** Same rule as Get a model: a model "fits" under 75% of memory, "tight" in the top fifth of that. */
@@ -2362,10 +2440,13 @@ export function memoryFit(size: number, memory = totalmem()): MemoryFit {
   return size > budget ? "too-big" : size > budget * 0.8 ? "tight" : "fits";
 }
 
-/** Base and Base Sepolia make a block every 2 seconds, so a block's age is known closely enough for "3 d ago". */
+/**
+ * A block's time when the indexer hasn't read its header yet: estimated from the synced block and
+ * the block time the indexer measured from the chain (never an assumed constant). Null without one.
+ */
 function blockTime(head: ChainHead | null, block: number | null): number | null {
-  if (!head || block === null || block > head.block || (head.chainId !== 8453 && head.chainId !== 84532)) return null;
-  return head.at - Math.max(0, head.block - block) * 2;
+  if (!head || block === null || block > head.block || head.blockSeconds === null) return null;
+  return Math.round(head.at - Math.max(0, head.block - block) * head.blockSeconds);
 }
 
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -2481,7 +2562,8 @@ export function hubLink(raw: string): string | null {
   return u.href;
 }
 
-const README_MAX_BYTES = 512 * 1024;
+/** A model card is cut at this size before it reaches the page (which caps and guards it again). */
+const README_MAX_BYTES = 200 * 1024;
 
 /** Read a response body up to `max` bytes (the rest is dropped), as UTF-8. */
 async function readCapped(res: Response, max: number): Promise<string> {

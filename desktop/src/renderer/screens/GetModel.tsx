@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress } from "../ui.js";
-import { LICENSES } from "./Models.js";
+import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 const SOURCES: Array<{ id: GetSource; label: string }> = [
@@ -252,7 +252,7 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
             <span className="muted">{author}/</span>
             {name}
           </span>
-          {item.official && <span className="badge badge-official" title="A well-known lab or model publisher.">Official</span>}
+          {item.official && <span className="badge badge-official" title="This account is on the list of well-known labs and publishers. It says who runs it, nothing about the files.">Official org</span>}
           {item.gated && <span className="badge badge-gated" title="Needs a Hugging Face token and licence approval.">Gated</span>}
           {item.lookalikeOf && (
             <span className="badge badge-alert" title={`"${author}" looks like "${item.lookalikeOf}" but isn't. Check this is the publisher you expect.`}>
@@ -553,13 +553,13 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
 }
 
 function Done({ download }: { download: DownloadStatus }) {
-  const [license, setLicense] = useState(download.suggestedLicense ?? "Apache-2.0");
+  const [license, setLicense] = useState("");
   const [shared, setShared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="installed">
       <span className="ok">
-        <span className="dot dot-ok" /> Verified · {download.message}
+        <span className="dot dot-ok" /> Files checked · {download.message}
         {download.savedTo && download.message !== `Saved to ${download.savedTo}` ? ` (${download.savedTo})` : ""}
       </span>
       {download.runCommand && (
@@ -572,20 +572,16 @@ function Done({ download }: { download: DownloadStatus }) {
       {download.shareId && !shared && (
         <div className="share-offer" data-panel="get-share">
           <span className="small">Share it with other testers?</span>
-          <select value={license} aria-label="Licence" onChange={(e) => setLicense(e.target.value)}>
-            {[...new Set([license, ...LICENSES])].map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
+          <LicencePicker modelId={download.shareId} value={license} onChange={setLicense} compact />
           <button
             type="button"
             className="btn btn-ghost btn-small"
+            disabled={!license.trim()}
+            title={license.trim() ? "Publishes a public, permanent listing from your wallet (well under one US cent at current fees) if nobody has shared these files yet." : "Choose the licence first"}
             onClick={() => {
               setError(null);
               api()
-                .setShare({ name: download.shareId!, on: true, license })
+                .setShare({ name: download.shareId!, on: true, license: license.trim() })
                 .then(
                   () => setShared(true),
                   (e) => setError(errorText(e)),

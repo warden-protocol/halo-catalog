@@ -155,7 +155,7 @@ async function catalogScreens(wc, js) {
   assert.ok(await js(`!!document.querySelector(${q(`${remote} .size-chip`)}).className.match(/size-(fits|tight|too-big)/)`), "size chip coloured by fit");
   assert.equal(await count(js, "[data-list=verified] .model-row"), 1);
   assert.equal(await count(js, "[data-section=unverified] .model-row"), 1);
-  assert.equal(await js("document.querySelector('[data-section=unverified]').open"), false, "unverified models are collapsed but listed");
+  assert.equal(await js("document.querySelector('[data-section=unverified]').open"), true, "nothing is hidden: unverified models are listed, and ask before downloading");
   // Filters: format, verified only.
   await click(js, "[data-format=safetensors]");
   await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 0"), "format filter hides both");
@@ -196,7 +196,7 @@ async function catalogScreens(wc, js) {
   assert.match(await text(js, "[data-panel=identity] [data-id=publish-tx]"), /0xabab…abab.*View on Base.*on-chain proof/);
   assert.match(await text(js, "[data-panel=identity] [data-id=listing-hash]"), /not a transaction hash/);
   assert.match(await text(js, "[data-list=manifests] li:nth-child(2) [data-manifest-ids]"), /Transaction.*0xcdcd…cdcd.*View on Base.*Listing hash/);
-  assert.match(await text(js, "[data-panel=details]"), /Verified: published or vouched for by Test Lab/);
+  assert.match(await text(js, "[data-panel=details]"), /Verified · Test Lab: published or vouched for by someone you trust\. Not a safety review\./);
   assert.match(await text(js, "[data-panel=details]"), /different names or licences/);
   // Vouching: who vouched, and why this app can't vouch here (no registry configured in this test).
   await waitFor(() => js("!!document.querySelector('[data-panel=vouch]')"), "vouch section");
@@ -235,6 +235,14 @@ async function catalogScreens(wc, js) {
   assert.ok(html.includes('title="https://evil.example/x"') && !html.includes('data-href="https://evil.example'), "other links are text");
   assert.ok(html.includes("data-md-image") && html.includes("Image: logo"), "images become labels");
   assert.ok(html.includes("<table") && html.includes("<h1>"), "markdown renders");
+  // A card built to break the parser (deep nesting, huge input) never throws: it comes back as plain text, or cut.
+  for (const hostile of ["[".repeat(50000) + "a" + "](x)".repeat(50000), ">".repeat(20000) + " x", "*".repeat(200000), "<img ".repeat(100000), "- ".repeat(30000) + "x", "(".repeat(8000)]) {
+    const out = await js(`${mdBundle}; (() => { try { return __hmMarkdown.renderMarkdown(${JSON.stringify(hostile)}, { base: null }); } catch (e) { return "THREW " + e; } })()`);
+    assert.ok(typeof out === "string" && !out.startsWith("THREW"), `hostile card threw: ${String(out).slice(0, 80)}`);
+    assert.ok(!out.includes("<script") && !out.includes("<img"), "and stays clean");
+  }
+  const long = await js(`${mdBundle}; __hmMarkdown.renderMarkdown("word ".repeat(100000), { base: null })`);
+  assert.ok(long.includes("only its first part is shown") && long.length < 260000, "a very long card is cut");
   assert.match(await js("window.haloModels.openHubLink('https://evil.example/').then(() => 'opened', (e) => e.message)"), /Only Hugging Face/);
   assert.match(await js("window.haloModels.openHubLink('http://huggingface.co/x').then(() => 'opened', (e) => e.message)"), /Only Hugging Face/);
   // The page builds Basescan links only from valid values; anything malformed stays plain text.

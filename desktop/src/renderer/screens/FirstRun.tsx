@@ -1,4 +1,4 @@
-import type { OllamaStatus, WalletInfo } from "../../shared/api.js";
+import { NO_WARRANTY_NOTE, type OllamaStatus, type WalletInfo } from "../../shared/api.js";
 import { tildePath, useDownloadDir } from "../targets.js";
 import { api, shortAddress } from "../ui.js";
 
@@ -61,7 +61,8 @@ export function FirstRun({
               {wallet && (
                 <p>
                   We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share. It stays on
-                  this Mac{wallet.keychainProtected ? ", locked by your keychain" : ""}. You can view a backup later in Settings.
+                  this Mac{wallet.keychainProtected ? ", locked by your keychain" : ""}. You can view a backup later in Settings. Listings you
+                  publish are public and permanent, and people you share with can see your IP address.
                 </p>
               )}
               {!wallet && !walletError && "Creating a wallet for you…"}
@@ -70,6 +71,9 @@ export function FirstRun({
           </li>
         </ol>
 
+        <p className="small muted" data-no-warranty>
+          {NO_WARRANTY_NOTE}
+        </p>
         <button type="button" className="btn btn-primary btn-large" id="get-started" disabled={!wallet} onClick={onDone}>
           Get started
         </button>

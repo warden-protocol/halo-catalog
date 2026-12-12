@@ -120,10 +120,8 @@ export interface LocalModel {
   inCatalog: boolean;
   shareState: ShareState;
   shareMessage: string | null;
-  /** Licence id guessed from the name, used to pre-fill the publish form. */
-  suggestedLicense: string;
   /**
-   * The official release its files were confirmed against ("Hugging Face org/repo @ abc1234",
+   * The source its files were confirmed against ("Hugging Face org/repo @ abc1234",
    * "the Ollama library (qwen:0.5b)"): remembered from the download, or found from where the files
    * sit and checked file by file. Null when unknown. Sharing it records this source.
    */
@@ -140,14 +138,28 @@ export interface LocalModel {
 }
 
 /**
- * Verified means: an address you trust published or vouched for it, or this Mac confirmed its
- * files are the official release. Everything else is unverified (still listed).
+ * "trusted": an address you trust published or vouched for it ("Verified · <label>").
+ * "matches-source": this Mac confirmed EVERY file is identical to the source the listing names
+ * ("Matches <ref>"). That says nothing about who runs the source: `officialOrg` is a separate mark.
+ * "source-gone": it matched on `matchedAt`, and the source has since disappeared.
+ * Everything else is unverified (still listed).
  */
 export type TrustLevel =
   | { kind: "trusted"; by: string[] }
-  | { kind: "verified-upstream"; source: string }
+  | { kind: "matches-source"; source: string; ref: string; officialOrg: boolean; checkedAt: number | null }
+  | { kind: "source-gone"; ref: string; matchedAt: number | null }
   | { kind: "unverified" }
   | { kind: "revoked" };
+
+export { GATED_NOTE, LICENSE_STATEMENT_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE } from "../../../src/license.js";
+
+/** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
+export interface SourceLicenseView {
+  /** The licence the source's model card (or licence text) states, or null when unknown. */
+  license: string | null;
+  /** Where that came from, for the label ("huggingface.co/org/repo"). Null when unknown. */
+  from: string | null;
+}
 
 /** The app's own comparison with the upstream release. */
 export type UpstreamCheckState = "match" | "mismatch" | "unknown" | "checking" | "none";
@@ -157,8 +169,16 @@ export interface CatalogItem {
   name: string;
   /** Plain GGUF files (can also be saved into a folder), an Ollama model, or a safetensors repository. */
   format: "gguf" | "ollama" | "safetensors";
+  /** The publisher's own statement of the licence (signed, unchecked). */
   license: string;
-  licenseRedistributable: boolean;
+  /** What the source's model card says, when known. */
+  sourceLicense: string | null;
+  /** The two differ. */
+  licenseDiffers: boolean;
+  /** The source is gated: its terms must be accepted there. */
+  gated: boolean;
+  /** Why the source couldn't be confirmed, when it couldn't. */
+  upstreamReason: string | null;
   size: number;
   seeders: number;
   /** Where it was published originally; downloads fall back to it when nobody is sharing. */
@@ -277,7 +297,9 @@ export interface ModelDetailView {
   revoked: boolean;
   publishersDisagree: boolean;
   lookalike: string | null;
-  upstream: { match: boolean | null; source: string; detail: string } | null;
+  upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
+  /** The publisher's licence statement differs from the source's model card. */
+  licenseDiffers: boolean;
   manifests: ManifestView[];
   /** The GGUF's own chat template (read-only), when it could be read. */
   template: { text: string | null; from: string } | null;
@@ -346,7 +368,10 @@ export interface VouchStatus {
 
 /** "Where did this come from?" for a local model. */
 export interface SourceView {
-  official: boolean;
+  /** Every file is identical to a named source. */
+  matched: boolean;
+  /** That source's account is a well-known org (a separate mark). */
+  officialOrg: boolean;
   verdict: string;
   details: string[];
 }
@@ -366,9 +391,8 @@ export interface DownloadStatus {
   runCommand?: string;
   /** Folder the files were saved into (when not installed into Ollama). */
   savedTo?: string;
-  /** After a Hugging Face download into Ollama: the local model id to share, and a licence guess. */
+  /** After a download into Ollama: the local model id to share. */
   shareId?: string;
-  suggestedLicense?: string;
   /** Why the download can't be shared as is. */
   shareNote?: string;
   /** Something to know before running it (e.g. Ollama too old). */
@@ -662,8 +686,10 @@ export interface HaloModelsApi {
    */
   vouch(filesId: string, manifestHash: string): Promise<{ txHash: string }>;
   onVouch(cb: (status: VouchStatus) => void): () => void;
-  /** "Add its official source" for a published, unverified local model (progress through the model list). */
+  /** "Add its source" for a published, unverified local model (progress through the model list). */
   addSource(modelId: string): Promise<LocalModel[]>;
+  /** What the model's own source says its licence is (for the publish form). Never a guess. */
+  sourceLicense(modelId: string): Promise<SourceLicenseView>;
   /** Whether a Hugging Face token is saved (the token itself never comes back to the page). */
   hfTokenSet(): Promise<boolean>;
   setHfToken(token: string | null): Promise<boolean>;
@@ -715,6 +741,7 @@ export const IPC = {
   vouch: "hm:vouch",
   vouchEvent: "hm:vouch-event",
   addSource: "hm:add-source",
+  sourceLicense: "hm:source-license",
 } as const;
 
 export const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";

@@ -58,6 +58,7 @@ const api: HaloModelsApi = {
   vouch: (filesId, manifestHash) => invoke(IPC.vouch, String(filesId), String(manifestHash)),
   onVouch: (cb) => subscribe<VouchStatus>(IPC.vouchEvent, cb),
   addSource: (modelId) => invoke(IPC.addSource, String(modelId)),
+  sourceLicense: (modelId) => invoke(IPC.sourceLicense, String(modelId)),
 };
 
 contextBridge.exposeInMainWorld("haloModels", api);

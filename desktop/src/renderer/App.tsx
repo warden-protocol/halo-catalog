@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OllamaStatus, WalletInfo } from "../shared/api.js";
 import { ActivityScreen } from "./screens/Activity.js";
 import { DiscoverScreen } from "./screens/Discover.js";
@@ -110,7 +110,7 @@ export function App() {
           <img className="brand-mark" src="./assets/halo-mark.svg" alt="" />
           <div>
             <div className="brand-name">Halo Catalog</div>
-            <div className="brand-sub">test network · {version ? `v${version}` : ""}</div>
+            <div className="brand-sub">proof of concept · {version ? `v${version}` : ""}</div>
           </div>
         </div>
         <nav className="nav" aria-label="Sections">
@@ -157,6 +157,7 @@ export function App() {
         </div>
       </aside>
       <main className="content" id="content" ref={contentRef}>
+        <ErrorBoundary key={tab} onReset={() => setTab("models")}>
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
         {tab === "get" && <GetModelScreen onOpenSettings={() => setTab("settings")} />}
         {tab === "discover" && (
@@ -171,7 +172,42 @@ export function App() {
         {tab === "downloads" && <DownloadsScreen onOpenModels={() => setTab("models")} />}
         {tab === "activity" && <ActivityScreen />}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}
+        </ErrorBoundary>
       </main>
     </div>
   );
+}
+
+/**
+ * Whatever a screen throws while rendering (a model card, a listing with something unexpected in
+ * it) is caught here and replaced by a plain message, so no content can blank the whole window.
+ */
+class ErrorBoundary extends Component<{ children: ReactNode; onReset: () => void }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown): void {
+    console.error("screen failed to render:", error);
+  }
+  render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <section className="screen" data-panel="render-error">
+        <div className="notice notice-error">This screen couldn't be shown. Nothing was lost; your models and downloads carry on.</div>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => {
+              this.setState({ failed: false });
+              this.props.onReset();
+            }}
+          >
+            Back to My models
+          </button>
+        </div>
+      </section>
+    );
+  }
 }

@@ -195,10 +195,10 @@ export interface UpstreamCheck {
   sourceLicense?: string;
   /** Unix seconds when this machine ran the check. */
   checkedAt?: number;
+  /** Set with `gone`: when this machine last found every file identical to the source, before it went away. */
+  matchedAt?: number;
 }
 
-/** Shown wherever something is marked as matching its source or as verified. */
-export const MATCH_NOTE = "Identical to the named source. Not a safety review.";
 
 /** The source as people would type it: "huggingface.co/org/repo @ abc1234", "modelscope.cn/org/repo @ abc1234", "ollama.com/library/qwen:0.5b". */
 export function sourceRef(up: Pick<UpstreamInfo, "source" | "repo" | "revision">): string {
@@ -221,8 +221,8 @@ export function matchLabel(check: Pick<UpstreamCheck, "ref" | "source">): string
   return `Matches ${check.ref ?? check.source}`;
 }
 
-import { GATED_NOTE, licenseStatement, sameLicense } from "./license.js";
-export { sameLicense };
+import { GATED_NOTE, licenseStatement, MATCH_NOTE, sameLicense } from "./license.js";
+export { MATCH_NOTE, sameLicense };
 
 export interface UpstreamOptions {
   fetchImpl?: FetchImpl;

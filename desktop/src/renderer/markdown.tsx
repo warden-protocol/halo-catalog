@@ -63,7 +63,39 @@ export function isHubLink(href: string): boolean {
   }
 }
 
-export function renderMarkdown(md: string, { base }: MarkdownBase): string {
+/** A model card longer than this is cut (with a note); nobody reads more, and parsers shouldn't have to. */
+export const README_MAX_CHARS = 200_000;
+/** A run this long of one nesting character ("[[[[", ">>>>") is never prose; it is what makes Markdown parsers recurse until they fall over. */
+const NESTING_RUN = /([\[\]()>*_`~])\1{199,}/;
+
+/** The card as plain text, when it can't (or shouldn't) be parsed as Markdown. */
+function plainCard(md: string, why: string): string {
+  return "<p><em>" + escapeHtml(why) + "</em></p><pre>" + escapeHtml(md.slice(0, 20_000)) + (md.length > 20_000 ? "\n..." : "") + "</pre>";
+}
+
+/**
+ * Markdown to safe HTML. A model card is untrusted and can be built to break a parser (deep
+ * nesting overflows the stack; huge input takes forever), so the input is capped, pathological
+ * nesting is shown as plain text, and any failure of the parser or the sanitizer falls back to
+ * plain text too. This never throws: no card can blank the window.
+ */
+export function renderMarkdown(input: string, { base }: MarkdownBase): string {
+  let md = typeof input === "string" ? input : "";
+  let note = "";
+  if (md.length > README_MAX_CHARS) {
+    md = md.slice(0, README_MAX_CHARS);
+    note = "<p><em>This model card is very long; only its first part is shown.</em></p>";
+  }
+  const why = "This model card couldn't be shown as formatted text, so here it is as plain text.";
+  if (NESTING_RUN.test(md)) return plainCard(md, why);
+  try {
+    return renderParsed(md, base) + note;
+  } catch {
+    return plainCard(md, why);
+  }
+}
+
+function renderParsed(md: string, base: string | null): string {
   const raw = marked.parse(md, { async: false });
   const purify = DOMPurify();
   purify.addHook("afterSanitizeAttributes", (node) => {

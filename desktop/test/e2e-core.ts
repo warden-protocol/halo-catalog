@@ -13,6 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProvider, parseEther, Wallet } from "ethers";
+import { latestBlock, readRegistryEvents } from "../../src/registry.js";
 import { Core } from "../src/main/core.js";
 import { DEFAULT_SETTINGS } from "../src/main/settings.js";
 import type { Settings } from "../src/shared/api.js";
@@ -196,6 +197,14 @@ async function main() {
       downloadDir: join(work, "halo-a"),
     };
     const a = makeCore(join(work, "data-a"), settingsA, ANVIL_KEYS[1]!);
+    const publishedCount = async () => {
+      const p = new JsonRpcProvider(rpc);
+      try {
+        return (await readRegistryEvents(p, registry, 0, await latestBlock(p))).filter((e) => e.kind === "published").length;
+      } finally {
+        p.destroy();
+      }
+    };
     const folderA = join(work, "lmstudio-a", "org", "Tiny-GGUF");
     mkdirSync(folderA, { recursive: true });
     writeFileSync(join(folderA, "e2e-tiny-Q4_K_M.gguf"), ggufBytes({ arch: "qwen2", fileType: 15, dataBytes: 96 * 1024 }));
@@ -203,8 +212,17 @@ async function main() {
     const [m, fm] = await a.listModels();
     if (!m || m.inCatalog) throw new Error("fixture should be new to the network");
     if (!fm || fm.source !== "folder" || fm.filesId !== null) throw new Error(`folder model should be listed, not yet hashed: ${JSON.stringify(fm)}`);
-    console.log("Core A: share (publish + seed)");
-    await a.share(m.name, "Apache-2.0");
+    // The licence is the publisher's own statement: without one nothing is published, and nothing is guessed.
+    console.log("Core A: share without a licence is refused");
+    await a.share(m.name);
+    const refused = (await a.listModels()).find((x) => x.id === m.name);
+    if (refused?.shareState !== "error" || !/Choose the licence/.test(refused.shareMessage ?? "")) throw new Error(`a share without a licence should stop and ask: ${JSON.stringify(refused)}`);
+    if ((await publishedCount()) !== 0) throw new Error("nothing may be published without a licence");
+    if ((await a.sourceLicense(m.name)).license !== null) throw new Error("a model whose source states no licence must not get a pre-filled one");
+    console.log("Core A: share (publish + seed), twice at once");
+    // Idempotent: pressing Share twice publishes once.
+    await Promise.all([a.share(m.name, "Apache-2.0"), a.share(m.name, "Apache-2.0")]);
+    if ((await publishedCount()) !== 1) throw new Error(`Share pressed twice should publish once, saw ${await publishedCount()} publish events`);
     const shared = await waitFor(async () => (await a.listModels()).find((x) => x.shareState === "sharing" || x.shareState === "error"), "sharing");
     if (shared.shareState !== "sharing") throw new Error(`share failed: ${shared.shareMessage}`);
     // Counted once the indexer proved the endpoint is A's and A passed a piece challenge.
@@ -223,6 +241,12 @@ async function main() {
       throw new Error(`catalog proof should be the receipt's hash with its block time (no Basescan link on a local chain): ${JSON.stringify(listed?.proof)}`);
     }
     console.log(`Core A: proof listed, tx ${receipt.hash.slice(0, 10)}… = the receipt`);
+    // Sharing it again later (after turning it off) reuses the listing: no second transaction.
+    await a.unshare(m.name);
+    await a.share(m.name, "Apache-2.0");
+    await waitFor(async () => (await a.listModels()).find((x) => x.id === m.name && x.shareState === "sharing"), "sharing again");
+    if ((await publishedCount()) !== 1) throw new Error(`sharing again should not publish again, saw ${await publishedCount()} publish events`);
+    console.log("Core A: shared again without publishing again");
     console.log("Core A: share a plain GGUF from a model folder (publish kind files + seed in place)");
     await a.share(fm.id, "Apache-2.0");
     const sharedGguf = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && (x.shareState === "sharing" || x.shareState === "error")), "gguf sharing");
@@ -238,7 +262,7 @@ async function main() {
     const code = await new Promise<number | null>((r) => child.on("exit", r));
     if (code !== 0) throw new Error(`consumer exited ${code}`);
 
-    // "Add its official source": the plain GGUF was published without one (its folder, org/Tiny-GGUF,
+    // "Add its source": the plain GGUF was published without one (its folder, org/Tiny-GGUF,
     // only suggests a repo). Once Hugging Face confirms every file (stubbed here), My models offers
     // to add it, and the republished listing keeps the name and licence and verifies the files.
     const ggufBytesA = readFileSync(join(folderA, "e2e-tiny-Q4_K_M.gguf"));
@@ -253,7 +277,7 @@ async function main() {
     settingsA.trusted = []; // as someone who trusts nobody sees it
     const offered = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && x.addSource), "add-source offered", 60_000);
     if (!/Hugging Face org\/Tiny-GGUF @ aaaaaaa/.test(offered.addSource!.label) || offered.officialSource !== offered.addSource!.label) throw new Error(`bad source ${JSON.stringify(offered)}`);
-    console.log(`Core A: My models offers "Add its official source" (${offered.addSource!.label})`);
+    console.log(`Core A: My models offers "Add its source" (${offered.addSource!.label})`);
     const ggufItem = (await a.catalog("")).items.find((i) => i.filesId === offered.filesId)!;
     if (ggufItem.verified) throw new Error("should be unverified before the source is added");
     await a.addSource(fm.id);

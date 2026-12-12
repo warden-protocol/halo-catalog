@@ -32,3 +32,30 @@ export function cardLicense(value: unknown): string | undefined {
   const v = Array.isArray(value) ? value[0] : value;
   return typeof v === "string" && v.trim() ? v.trim().slice(0, 100) : undefined;
 }
+
+/** Shown wherever something is marked as matching its source or as verified. (Kept here, free of other imports, so every interface can use the same words.) */
+export const MATCH_NOTE = "Identical to the named source. Not a safety review.";
+
+export const OFFICIAL_ORG_NOTE = "The source's account is on the list of well-known labs and publishers, or is the Ollama library itself. It says who runs the source, nothing about the files.";
+
+/** A few licences recognised from the text of a licence file (an Ollama licence layer has no identifier, only the text). */
+const LICENSE_TEXTS: Array<[RegExp, string]> = [
+  [/Apache License\s+Version 2\.0/i, "apache-2.0"],
+  [/\bMIT License\b|Permission is hereby granted, free of charge/i, "mit"],
+  [/LLAMA 3\.3 COMMUNITY LICENSE/i, "llama3.3"],
+  [/LLAMA 3\.2 COMMUNITY LICENSE/i, "llama3.2"],
+  [/LLAMA 3\.1 COMMUNITY LICENSE/i, "llama3.1"],
+  [/META LLAMA 3 COMMUNITY LICENSE/i, "llama3"],
+  [/Gemma Terms of Use/i, "gemma"],
+  [/Tongyi Qianwen LICENSE AGREEMENT/i, "tongyi-qianwen"],
+  [/GNU GENERAL PUBLIC LICENSE\s+Version 3/i, "gpl-3.0"],
+  [/BSD 3-Clause/i, "bsd-3-clause"],
+  [/Creative Commons Attribution 4\.0/i, "cc-by-4.0"],
+];
+
+/** The licence a licence text is, when it is one of a few well-known ones; null otherwise (never a guess from a model's name). */
+export function licenseFromText(text: string): string | null {
+  const head = text.slice(0, 4000);
+  for (const [re, id] of LICENSE_TEXTS) if (re.test(head)) return id;
+  return null;
+}

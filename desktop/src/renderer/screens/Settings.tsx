@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BackupInfo, DetectedFolder, Settings, TrustedPublisher, WalletInfo } from "../../shared/api.js";
+import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, errorText, Notice } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 
@@ -253,6 +253,16 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </div>
         )}
       </fieldset>
+      <fieldset className="form" data-section="about">
+        <legend>About</legend>
+        <p className="small muted" data-no-warranty>
+          {NO_WARRANTY_NOTE}
+        </p>
+        <p className="small muted">
+          Halo Catalog is a proof of concept on Base mainnet. Listings you publish are public and permanent, and people you share with can see your IP address. Licences shown are each publisher's own
+          statement. "Matches source" means: {MATCH_NOTE.charAt(0).toLowerCase() + MATCH_NOTE.slice(1)}
+        </p>
+      </fieldset>
     </section>
   );
 }
@@ -393,9 +403,11 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
     <fieldset className="form" data-section="trusted">
       <legend>Trusted publishers</legend>
       <p className="small muted">
-        Models published or vouched for by these addresses show as Verified in the Catalog and come first. Anyone can publish anything, so
-        everything else stays visible, marked Unverified, and asks before downloading. A model also counts as verified when this Mac checks
-        that its files are exactly the official release (on Hugging Face, ModelScope or the Ollama library).
+        Models published or vouched for by these addresses show as "Verified · their name" in the Catalog and come first. Anyone can publish
+        anything, so everything else stays visible, marked Unverified, and asks before downloading. A model also counts when this Mac checks
+        that every one of its files is identical to the source its listing names (on Hugging Face, ModelScope or the Ollama library): it then
+        shows "Matches" with that source next to it, and "Official org" only when a well-known lab or publisher runs that source. None of
+        this is a safety review.
       </p>
       {trusted.length > 0 ? (
         <ul className="list compact" data-testid="trusted-list">

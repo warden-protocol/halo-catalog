@@ -2146,3 +2146,18 @@ details summary {
 .link.mono {
   font-family: var(--mono);
 }
+
+/* The short line under a verified or matched status. */
+.trust-note {
+  display: block;
+  margin-top: 4px;
+}
+.field-compact {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.field-compact > span:first-child {
+  display: none;
+}

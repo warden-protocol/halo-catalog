@@ -297,7 +297,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
   handle(IPC.setShare, async (raw) => {
     const req = raw as ShareRequest;
     if (!req || typeof req.name !== "string" || typeof req.on !== "boolean") throw new Error("Bad request");
-    const license = typeof req.license === "string" ? req.license.slice(0, 64) : undefined;
+    const license = typeof req.license === "string" ? req.license.trim().slice(0, 64) : undefined;
     const current = settings.get();
     const shared = new Set(current.shared);
     if (req.on) {
@@ -443,6 +443,10 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
     await core.addSource(id);
     return core.listModels();
+  });
+  handle(IPC.sourceLicense, (id) => {
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    return core.sourceLicense(id);
   });
   handle(IPC.copy, (text) => {
     if (typeof text !== "string" || text.length > 4096) throw new Error("Bad request");

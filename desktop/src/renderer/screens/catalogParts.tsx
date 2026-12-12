@@ -1,5 +1,5 @@
 // Pieces shared by the Halo Catalog list and a model's page.
-import type { CatalogItem, ChainTxView, DownloadStatus, MemoryFit, ProofView, TrustLevel } from "../../shared/api.js";
+import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
 import { api, CopyButton, formatBytes, shortAddress, timeAgo } from "../ui.js";
 
@@ -55,18 +55,41 @@ export function SizeChip({ size, fit }: { size: number; fit: MemoryFit }) {
   );
 }
 
+/** "12 Dec 2026" for a unix time, or "" when unknown. */
+export function shortDate(t: number | null | undefined): string {
+  return typeof t === "number" && t > 0 ? new Date(t * 1000).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" }) : "";
+}
+
+/**
+ * The status of a listing. "Verified · <label>" only for a publisher or voucher you trust. A
+ * confirmed source reads "Matches <source>" with the source named, and "Official org" is a
+ * separate mark: a match says the files are identical to that source, not who runs it.
+ */
 export function TrustBadge({ trust }: { trust: TrustLevel }) {
   if (trust.kind === "trusted")
     return (
-      <span className="badge badge-verified" title={`Published or vouched for by ${trust.by.join(", ")}, whom you trust.`}>
+      <span className="badge badge-verified" title={`Published or vouched for by ${trust.by.join(", ")}, whom you trust. Not a safety review.`}>
         Verified · {trust.by[0]}
         {trust.by.length > 1 ? ` +${trust.by.length - 1}` : ""}
       </span>
     );
-  if (trust.kind === "verified-upstream")
+  if (trust.kind === "matches-source")
     return (
-      <span className="badge badge-verified" title={`This Mac checked that every file matches ${trust.source}.`}>
-        Verified · official release
+      <>
+        <span className="badge badge-verified" data-badge="matches-source" title={`This Mac checked every file against ${trust.source}${trust.checkedAt ? ` on ${shortDate(trust.checkedAt)}` : ""}. ${MATCH_NOTE}`}>
+          Matches {trust.ref}
+        </span>
+        {trust.officialOrg && (
+          <span className="badge badge-official" data-badge="official-org" title={OFFICIAL_ORG_NOTE}>
+            Official org
+          </span>
+        )}
+      </>
+    );
+  if (trust.kind === "source-gone")
+    return (
+      <span className="badge badge-alert" data-badge="source-gone" title={`${trust.ref} has been removed, renamed or made private since this Mac checked it, so it can't be compared any more.`}>
+        Source no longer available{trust.matchedAt ? ` — matched on ${shortDate(trust.matchedAt)}` : ""}
       </span>
     );
   if (trust.kind === "revoked")
@@ -76,13 +99,43 @@ export function TrustBadge({ trust }: { trust: TrustLevel }) {
       </span>
     );
   return (
-    <span className="badge badge-unverified" title="Nobody you trust vouches for these files, and they couldn't be matched to an official release.">
+    <span className="badge badge-unverified" title="Nobody you trust vouches for these files, and they couldn't be matched to the source their listing names.">
       Unverified
     </span>
   );
 }
 
-/** Trust, upstream and warning badges, in that order. */
+/** The short line that goes with every verified or matched status. */
+export function TrustNote({ item }: { item: CatalogItem }) {
+  if (item.trust.kind === "matches-source" || (item.trust.kind === "trusted" && item.upstreamCheck === "match")) {
+    const checked = item.trust.kind === "matches-source" && item.trust.checkedAt ? ` Checked ${shortDate(item.trust.checkedAt)}.` : "";
+    return (
+      <span className="trust-note small muted" data-note="match">
+        {MATCH_NOTE}
+        {checked}
+      </span>
+    );
+  }
+  if (item.trust.kind === "trusted")
+    return (
+      <span className="trust-note small muted" data-note="trusted">
+        Published or vouched for by someone you trust. Not a safety review.
+      </span>
+    );
+  return null;
+}
+
+/** "Licence (publisher's statement): X", with what the source's model card says when known. */
+export function LicenceText({ item }: { item: Pick<CatalogItem, "license" | "sourceLicense" | "licenseDiffers"> }) {
+  return (
+    <span className={item.licenseDiffers ? "warn" : ""} data-licence title="The publisher's own signed statement of the licence. Nobody checks it; read the licence yourself before you use or share the model.">
+      Licence (publisher's statement): {item.license}
+      {item.sourceLicense ? ` · source says: ${item.sourceLicense}` : ""}
+    </span>
+  );
+}
+
+/** Trust, source and warning badges, in that order. */
 export function ItemBadges({ item }: { item: CatalogItem }) {
   return (
     <>
@@ -92,19 +145,34 @@ export function ItemBadges({ item }: { item: CatalogItem }) {
           Your vouch · pending
         </span>
       )}
-      {item.upstreamCheck === "match" && item.trust.kind !== "verified-upstream" && (
-        <span className="badge badge-verified" title="This Mac checked that every file matches the official release it names.">
-          Official upstream
+      {item.upstreamCheck === "match" && item.trust.kind !== "matches-source" && (
+        <span className="badge badge-verified" title={`This Mac checked that every file is identical to the source its listing names. ${MATCH_NOTE}`}>
+          Matches its source
         </span>
       )}
       {item.upstreamCheck === "mismatch" && (
-        <span className="badge badge-revoked" title="Its files don't match the release it says it comes from.">
-          Doesn't match upstream
+        <span className="badge badge-revoked" title="Its files are not the ones at the source it names.">
+          Doesn't match its source
+        </span>
+      )}
+      {item.gated && (
+        <span className="badge badge-gated" data-badge="gated" title={`${GATED_NOTE}.`}>
+          Gated at the source
+        </span>
+      )}
+      {item.licenseDiffers && (
+        <span className="badge badge-alert" data-badge="licence-differs" title={`The publisher states "${item.license}"; the source's model card says "${item.sourceLicense ?? ""}".`}>
+          Licence differs from source
+        </span>
+      )}
+      {item.publishersDisagree && (
+        <span className="badge badge-alert" data-badge="publishers-disagree" title="Different publishers gave these same files different names or licences. Anyone can publish a listing for files they know the fingerprints of.">
+          Publishers disagree
         </span>
       )}
       {item.lookalike && (
         <span className="badge badge-alert" data-warning="lookalike" title={item.lookalike}>
-          Look-alike name
+          Check the name
         </span>
       )}
     </>

@@ -1,11 +1,11 @@
 // One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
 import { useEffect, useState } from "react";
-import type { CatalogItem, DownloadStatus, GetTarget, IndexerConsistency, ModelDetailView, ReadmeView, UpstreamRefView, VouchStatus } from "../../shared/api.js";
+import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
-import { AddressLink, ChainTime, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel } from "./catalogParts.js";
+import { AddressLink, ChainTime, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceText, shortDate, TrustNote } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -133,8 +133,11 @@ export function ModelPage({
             </dd>
           </div>
           <div>
-            <dt>Licence</dt>
-            <dd className={item.licenseRedistributable ? "" : "warn"}>{item.license}</dd>
+            <dt>Licence (publisher's statement)</dt>
+            <dd className={item.licenseDiffers ? "warn" : ""} data-licence title="The publisher's own signed statement. Nobody checks it; read the licence yourself before you use or share the model.">
+              {item.license}
+              {item.sourceLicense ? <span className="muted"> · source says: {item.sourceLicense}</span> : null}
+            </dd>
           </div>
           <div>
             <dt>Size</dt>
@@ -165,8 +168,37 @@ export function ModelPage({
         </Notice>
       )}
       {item.trust.kind === "revoked" && <Notice tone="error">The publisher withdrew this model. It stays listed so you can see that, but it no longer counts as verified.</Notice>}
-      {item.publishersDisagree && <Notice tone="warn">Publishers disagree on this model's name or licence. See Publishers.</Notice>}
-      {item.upstreamCheck === "mismatch" && <Notice tone="warn">Its files don't match the release it says it comes from.</Notice>}
+      {(item.trust.kind === "matches-source" || item.trust.kind === "trusted") && (
+        <p className="small muted" data-note="trust">
+          <TrustNote item={item} />
+        </p>
+      )}
+      {item.trust.kind === "source-gone" && (
+        <Notice tone="warn">
+          The source this listing names ({item.trust.ref}) is no longer available, so it can't be compared any more.{item.trust.matchedAt ? ` Every file matched it on ${shortDate(item.trust.matchedAt)}.` : ""}
+        </Notice>
+      )}
+      {item.publishersDisagree && (
+        <Notice tone="warn">
+          <span data-warning="publishers-disagree">
+            Different publishers gave these same files different names or licences. Anyone can publish a listing for files they know the fingerprints of, so check which one you are looking at. See Publishers.
+          </span>
+        </Notice>
+      )}
+      {item.licenseDiffers && (
+        <Notice tone="warn">
+          <span data-warning="licence-differs">
+            The publisher states the licence as “{item.license}”; the source's model card says “{item.sourceLicense}”.
+          </span>
+        </Notice>
+      )}
+      {item.gated && (
+        <Notice tone="warn">
+          <span data-warning="gated">{GATED_NOTE}.</span>
+        </Notice>
+      )}
+      {item.upstreamCheck === "mismatch" && <Notice tone="warn">Its files are not the ones at the source it names.</Notice>}
+      {item.upstreamCheck === "unknown" && item.upstreamReason && <Notice tone="info">Not confirmed against its source: {item.upstreamReason}.</Notice>}
       {consistency && !consistency.agree && <Notice tone="warn">Your indexers disagree about what was published. Everything you download is still checked file by file.</Notice>}
 
       <div className="model-layout">
@@ -233,11 +265,19 @@ function UsePanel({
   };
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [gatedOk, setGatedOk] = useState(false);
+  const [confirmGated, setConfirmGated] = useState(false);
   const running = isRunning(download);
   const fallback = upstreamLabel(item.upstream);
   const canDownload = item.seeders > 0 || item.claimedSeeders > 0 || !!item.upstream;
-  const start = (allow = false) => {
+  const start = (allow = false, gated = gatedOk) => {
     setError(null);
+    // Nothing is hidden, but a model that is gated at its source asks first.
+    if (item.gated && !gated) {
+      setConfirmGated(true);
+      return;
+    }
+    setConfirmGated(false);
     if (!item.verified && !allow) {
       setConfirm(true);
       return;
@@ -276,12 +316,37 @@ function UsePanel({
           <>Nobody is sharing it right now, and it has no original release to fall back to. Try again later.</>
         )}
       </p>
-      {!item.licenseRedistributable && <p className="small warn">This licence may not allow resharing. Check it before you use the model.</p>}
+      <p className="small muted">
+        <LicenceText item={item} />. Check the licence yourself before you use or share the model.
+      </p>
 
       {error && <Notice tone="error">{error}</Notice>}
       {download?.phase === "error" && !download.needsConfirm && <Notice tone="error">Download failed: {download.message}</Notice>}
       {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
       {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
+      {confirmGated && (
+        <div className="panel" data-panel="confirm-gated">
+          <h4>This model is gated at its source</h4>
+          <p>{GATED_NOTE}. Its makers ask everyone to agree to their terms before downloading it.</p>
+          <p>Other people can still send you the files, and the app will check them, but the terms are the source's. Read and accept them there first.</p>
+          <div className="actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setConfirmGated(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-action="confirm-gated"
+              onClick={() => {
+                setGatedOk(true);
+                start(false, true);
+              }}
+            >
+              I've accepted its terms, download
+            </button>
+          </div>
+        </div>
+      )}
       {(confirm || download?.needsConfirm) && <ConfirmUnverified filesId={item.filesId} onCancel={() => setConfirm(false)} onConfirm={() => start(true)} />}
 
       {running && download && <DownloadProgress d={download} />}
@@ -289,7 +354,7 @@ function UsePanel({
       {done && (
         <div className="installed">
           <span className="ok">
-            <span className="dot dot-ok" /> Verified · {download.message ?? (download.savedTo ? `Saved to ${download.savedTo}` : "Done")}
+            <span className="dot dot-ok" /> Files checked · {download.message ?? (download.savedTo ? `Saved to ${download.savedTo}` : "Done")}
           </span>
         </div>
       )}
@@ -387,7 +452,7 @@ function ConfirmUnverified({ filesId, onCancel, onConfirm }: { filesId: string; 
   return (
     <div className="panel" data-panel="confirm-unverified">
       <h4>Download an unverified model?</h4>
-      {(why ?? "Nobody you trust has published or vouched for these files, and they couldn't be matched to an official release.\nThe download is still checked against the publisher's signed fingerprints, so it can't be swapped on the way. But the publisher could have modified the model itself, and it would still pass that check.")
+      {(why ?? "Nobody you trust has published or vouched for these files, and they couldn't be matched to the source their listing names.\nThe download is still checked against the publisher's signed fingerprints, so it can't be swapped on the way. But the publisher could have modified the model itself, and it would still pass that check.")
         .split("\n")
         .map((line, i) => (
           <p key={i}>{line}</p>
@@ -489,7 +554,7 @@ function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetai
       <p>{whatItIs(item.format)}</p>
       <p className="muted">
         {detail.upstreamRef?.source === "ollama"
-          ? `This page is built from its signed manifest. Its official release is ${refText(detail.upstreamRef)} in the Ollama library, which has no model card to show.`
+          ? `This page is built from its signed manifest. The source it names is ${refText(detail.upstreamRef)} in the Ollama library, which has no model card to show.`
           : "This page is built from its signed manifest: the publisher didn't link it to a Hugging Face or ModelScope release, so there's no model card to show."}
       </p>
       <dl className="card-facts">
@@ -506,8 +571,11 @@ function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetai
           {formatBytes(detail.size)} in {detail.files.length} file{detail.files.length === 1 ? "" : "s"}
           {weights.length > 1 ? ` (${weights.length} weight parts)` : ""}
         </dd>
-        <dt>Licence</dt>
-        <dd>{detail.license}</dd>
+        <dt>Licence (publisher's statement)</dt>
+        <dd>
+          {detail.license}
+          {detail.upstream?.sourceLicense ? ` · source says: ${detail.upstream.sourceLicense}` : ""}
+        </dd>
         <dt>Publisher</dt>
         <dd>
           <AddressLink address={detail.publisher} label={detail.publisherTrusted ? `${detail.publisherTrusted} (trusted)` : detail.publisher} copy={false} />
@@ -589,15 +657,19 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
   const verdict = detail.revoked
     ? { tone: "error" as const, text: "Revoked by its publisher." }
     : detail.reason === "trusted"
-      ? { tone: "ok" as const, text: `Verified: published or vouched for by ${detail.trustedBy.join(", ")}, whom you trust.` }
+      ? { tone: "ok" as const, text: `Verified · ${detail.trustedBy.join(", ")}: published or vouched for by someone you trust. Not a safety review.` }
       : detail.reason === "upstream"
-        ? { tone: "ok" as const, text: `Verified: ${detail.upstream?.detail}` }
-        : { tone: "warn" as const, text: "Unverified: nobody you trust vouches for these files, and they couldn't be matched to an official release." };
+        ? { tone: "ok" as const, text: `Matches ${detail.upstream?.ref ?? detail.upstream?.source}. ${MATCH_NOTE}${detail.upstream?.checkedAt ? ` Checked ${shortDate(detail.upstream.checkedAt)}.` : ""}` }
+        : detail.upstream?.gone && detail.upstream.matchedAt
+          ? { tone: "warn" as const, text: `Source no longer available — matched on ${shortDate(detail.upstream.matchedAt)}. ${detail.upstream.ref ?? detail.upstream.source} can't be compared any more.` }
+          : { tone: "warn" as const, text: "Unverified: nobody you trust vouches for these files, and they couldn't be matched to the source their listing names." };
   return (
     <div className="publishers-tab" data-panel="details">
-      <Notice tone={verdict.tone}>{verdict.text}</Notice>
+      <Notice tone={verdict.tone}>
+        <span data-verdict>{verdict.text}</span>
+      </Notice>
       <div className="upstream-box">
-        <h5>Original release</h5>
+        <h5>Named source</h5>
         {ref ? (
           <>
             <div className="upstream-line">
@@ -610,25 +682,38 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
             <p className={`small ${detail.upstream?.match === false ? "warn" : detail.upstream?.match ? "ok" : "muted"}`} data-upstream={item.upstreamCheck}>
               {detail.upstream
                 ? detail.upstream.match === true
-                  ? `This Mac checked it: ${detail.upstream.detail}`
+                  ? `This Mac checked it${detail.upstream.checkedAt ? ` on ${shortDate(detail.upstream.checkedAt)}` : ""}: ${detail.upstream.detail} ${MATCH_NOTE}`
                   : detail.upstream.match === false
                     ? `This Mac checked it: ${detail.upstream.detail}`
-                    : `Couldn't compare: ${detail.upstream.detail}`
+                    : detail.upstream.detail
                 : detail.reason === "trusted"
                   ? "Not compared here: a publisher you trust already vouches for these files."
                   : "Not compared yet."}
             </p>
+            {detail.upstream?.match === true && detail.upstream.officialOrg && (
+              <p className="small" data-official-org>
+                <span className="badge badge-official">Official org</span> <span className="muted">{OFFICIAL_ORG_NOTE}</span>
+              </p>
+            )}
+            {detail.upstream?.gated && <p className="small warn">{GATED_NOTE}.</p>}
+            {detail.upstream?.sourceLicense && (
+              <p className={`small ${detail.licenseDiffers ? "warn" : "muted"}`}>
+                The source's model card says the licence is “{detail.upstream.sourceLicense}”{detail.licenseDiffers ? `, which differs from the publisher's statement (“${detail.license}”).` : "."}
+              </p>
+            )}
           </>
         ) : item.format === "ollama" && detail.upstream ? (
           <p className="small muted">{detail.upstream.detail}</p>
         ) : (
-          <p className="small muted">The publisher didn't name an original release, so there's nothing to compare it with.</p>
+          <p className="small muted">The publisher didn't name a source, so there's nothing to compare it with.</p>
         )}
       </div>
       {detail.lookalike && <p className="small warn">{detail.lookalike}</p>}
       {detail.publishersDisagree && (
         <Notice tone="warn">
-          Publishers gave these same files different names or licences. The one shown comes from {detail.reason === "trusted" ? "the publisher you trust" : "the earliest publisher"}.
+          Publishers gave these same files different names or licences. The one shown comes from{" "}
+          {detail.reason === "trusted" ? "the publisher you trust" : detail.reason === "upstream" ? "the listing named after the source the files were confirmed against (or the earliest, when none is)" : "the earliest publisher"}. Anyone can publish a
+          listing for files they know the fingerprints of.
         </Notice>
       )}
       <IdentityFacts detail={detail} />

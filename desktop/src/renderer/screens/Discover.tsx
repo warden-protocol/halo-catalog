@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
 import { api, Empty, errorText, Notice, Progress } from "../ui.js";
-import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName } from "./catalogParts.js";
+import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText, TrustNote } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
 type Sort = "seeded" | "recent" | "name" | "size";
@@ -43,7 +43,8 @@ export function DiscoverScreen({
   const [format, setFormat] = useState<Format | "all">("all");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [fitsOnly, setFitsOnly] = useState(false);
-  const [unverifiedOpen, setUnverifiedOpen] = useState(false);
+  // Open by default: the Catalog hides nothing. Unverified models ask before they download.
+  const [unverifiedOpen, setUnverifiedOpen] = useState(true);
   const [result, setResult] = useState<CatalogResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [noIndexers, setNoIndexers] = useState(false);
@@ -224,7 +225,7 @@ export function DiscoverScreen({
           <div className="section-row">
             <h3 className="section-title" data-section="verified">
               Verified{" "}
-              <span className="muted small section-note">· published by someone you trust, or matched to the official release on this Mac</span>
+              <span className="muted small section-note">· published by someone you trust, or found identical to the source its listing names, checked on this Mac. Not a safety review.</span>
             </h3>
             <span className="small muted" data-count="models">
               {shown.length} model{shown.length === 1 ? "" : "s"}
@@ -249,7 +250,7 @@ export function DiscoverScreen({
           {others.length > 0 && !verifiedOnly && (
             <details className="unverified-section" data-section="unverified" open={unverifiedOpen} onToggle={(e) => setUnverifiedOpen((e.target as HTMLDetailsElement).open)}>
               <summary>
-                Unverified ({others.length}) <span className="muted small">· nobody you trust vouches for these, and they couldn't be matched to an official release</span>
+                Unverified ({others.length}) <span className="muted small">· nobody you trust vouches for these, and they couldn't be matched to the source their listing names</span>
               </summary>
               <ul className="model-list" data-list="unverified">
                 {others.map((item) => (
@@ -280,15 +281,14 @@ function CatalogRow({ item, download, onOpen }: { item: CatalogItem; download?: 
           <ItemBadges item={item} />
           {(item.installed || download?.phase === "done") && <span className="pill pill-teal">On this Mac</span>}
         </span>
+        <TrustNote item={item} />
         <span className="model-row-meta">
           <span className="pill">{FORMAT_LABEL[item.format]}</span>
           {params && <span title="Parameters, read from the name">{params}</span>}
           <span className={item.seeders > 0 ? "seeders seeders-on" : "seeders"} title={item.claimedSeeders ? `${item.claimedSeeders} more not checked yet` : undefined}>
             {seedersText(item)}
           </span>
-          <span className={item.licenseRedistributable ? "" : "warn"} title={item.licenseRedistributable ? "Licence" : "This licence may not allow resharing."}>
-            {item.license}
-          </span>
+          <LicenceText item={item} />
           {by && <span title={item.publisher ?? undefined}>by {by}</span>}
           {when && <span title={exactTime(item.proof?.blockTime) ?? undefined}>{when}</span>}
         </span>
