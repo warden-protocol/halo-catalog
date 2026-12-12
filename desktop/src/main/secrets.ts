@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { writeFileAtomic } from "../../../src/atomic.js";
 import { join } from "node:path";
 import type { SafeStorageLike } from "./wallet.js";
 
@@ -50,8 +51,7 @@ export class TokenStore {
     }
     const sealed = this.safeStorage.isEncryptionAvailable() ? this.safeStorage.encryptString(t) : Buffer.concat([Buffer.from("plain:"), Buffer.from(t, "utf8")]);
     await mkdir(join(this.file, ".."), { recursive: true });
-    await writeFile(`${this.file}.tmp`, sealed, { mode: 0o600 });
-    await rename(`${this.file}.tmp`, this.file);
+    await writeFileAtomic(this.file, sealed, { mode: 0o600 });
     this.cached = t;
   }
 }

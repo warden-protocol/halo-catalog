@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { writeFileAtomic } from "./atomic.js";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, readdir, readlink, realpath, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -200,10 +201,13 @@ export class HashCache {
   async save(): Promise<void> {
     if (!this.file || !this.dirty) return;
     await mkdir(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.rows));
-    await rename(tmp, this.file);
     this.dirty = false;
+    try {
+      await writeFileAtomic(this.file, JSON.stringify(this.rows));
+    } catch (err) {
+      this.dirty = true;
+      throw err;
+    }
   }
 }
 

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { writeFileAtomic } from "../../../src/atomic.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize } from "node:path";
@@ -207,9 +208,7 @@ export class SettingsStore {
   async save(next: Settings): Promise<Settings> {
     this.current = validateSettings(next);
     await mkdir(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.current, null, 2), { mode: 0o600 });
-    await rename(tmp, this.file);
+    await writeFileAtomic(this.file, JSON.stringify(this.current, null, 2), { mode: 0o600 });
     return this.get();
   }
 }

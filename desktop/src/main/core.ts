@@ -7,6 +7,7 @@
  * npm dependencies are mirrored in desktop/package.json so electron-builder ships them.
  */
 import { existsSync } from "node:fs";
+import { writeFileAtomic } from "../../../src/atomic.js";
 import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import { join } from "node:path";
@@ -210,10 +211,8 @@ export class Core {
   }
 
   private async saveRecords(): Promise<void> {
-    const tmp = `${this.recordsFile}.tmp`;
     await mkdir(this.opts.dataDir, { recursive: true });
-    await writeFile(tmp, JSON.stringify(Object.fromEntries(this.records), null, 2));
-    await rename(tmp, this.recordsFile);
+    await writeFileAtomic(this.recordsFile, JSON.stringify(Object.fromEntries(this.records), null, 2));
   }
 
   private async rememberGguf(name: string, record: GgufRecord): Promise<void> {
@@ -498,9 +497,7 @@ export class Core {
 
   private async saveUpstreamChecks(): Promise<void> {
     await mkdir(this.opts.dataDir, { recursive: true });
-    const tmp = `${this.upstreamFile}.tmp`;
-    await writeFile(tmp, JSON.stringify(Object.fromEntries(this.upstreamChecks)));
-    await rename(tmp, this.upstreamFile);
+    await writeFileAtomic(this.upstreamFile, JSON.stringify(Object.fromEntries(this.upstreamChecks)));
   }
 
   /** The upstream check for a catalog entry's canonical manifest (fetches and verifies the detail first). */

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Contract, ContractFactory, Interface, toUtf8Bytes, toUtf8String, type Provider, type Signer } from "ethers";
+import { Contract, ContractFactory, Interface, JsonRpcProvider, toUtf8Bytes, toUtf8String, type Provider, type Signer, type TransactionReceipt } from "ethers";
 import type { SignedManifest, SignedRevocation } from "./manifest.js";
 
 /**
@@ -40,12 +40,51 @@ function assertRegistryEvent(registry: string, receipt: { hash: string; logs: Re
   }
 }
 
+/** Public Base RPCs asked for a receipt as well as the configured one (chain 8453 only). */
+export const BASE_RECEIPT_RPCS = ["https://mainnet.base.org", "https://base-rpc.publicnode.com"];
+
+/**
+ * Wait for a transaction's receipt without trusting one RPC's answer. Some public nodes refuse
+ * a receipt lookup for a transaction they haven't indexed yet ("archive request", HTTP 403)
+ * instead of answering "not found", which made a publish that went through look failed. Every
+ * error and "not yet" just means: ask again, here and on Base's own RPC.
+ */
+export async function waitForReceipt(hash: string, signer: Signer, opts: { timeoutMs?: number; pollMs?: number; fallbacks?: string[] } = {}): Promise<TransactionReceipt> {
+  const providers: Provider[] = [];
+  if (signer.provider) providers.push(signer.provider);
+  const chainId = signer.provider ? Number((await signer.provider.getNetwork().catch(() => ({ chainId: 0n }))).chainId) : 0;
+  const created: JsonRpcProvider[] = [];
+  if (chainId === 8453) {
+    for (const url of opts.fallbacks ?? BASE_RECEIPT_RPCS) {
+      const p = new JsonRpcProvider(url, 8453, { staticNetwork: true });
+      created.push(p);
+      providers.push(p);
+    }
+  }
+  const deadline = Date.now() + (opts.timeoutMs ?? 180_000);
+  try {
+    while (Date.now() < deadline) {
+      for (const p of providers) {
+        const r = await p.getTransactionReceipt(hash).catch(() => null);
+        if (r) {
+          if (r.status === 0) throw new Error(`Transaction ${hash} was included but reverted.`);
+          return r;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, opts.pollMs ?? 2000));
+    }
+  } finally {
+    for (const p of created) p.destroy();
+  }
+  throw new Error(`Transaction ${hash} was sent but isn't confirmed yet. It may still go through; check it on basescan.org before trying again.`);
+}
+
 /** Publish a signed manifest, or a signed revocation (kind "revoke"), to the registry. */
 export async function publishManifest(registry: string, signer: Signer, m: SignedManifest | SignedRevocation): Promise<string> {
   await assertRegistryContract(registry, signer);
   const c = new Contract(registry, REGISTRY_ABI, signer);
   const tx = await c.getFunction("publish")(m.body.filesId, m.manifestHash, toUtf8Bytes(JSON.stringify(m)));
-  const receipt = await tx.wait();
+  const receipt = await waitForReceipt(tx.hash, signer);
   assertRegistryEvent(registry, receipt!);
   return receipt!.hash as string;
 }
@@ -54,7 +93,7 @@ export async function attestManifest(registry: string, signer: Signer, filesId: 
   await assertRegistryContract(registry, signer);
   const c = new Contract(registry, REGISTRY_ABI, signer);
   const tx = await c.getFunction("attest")(filesId, manifestHash);
-  const receipt = await tx.wait();
+  const receipt = await waitForReceipt(tx.hash, signer);
   assertRegistryEvent(registry, receipt!);
   return receipt!.hash as string;
 }

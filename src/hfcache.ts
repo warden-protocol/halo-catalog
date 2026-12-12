@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { writeFileAtomic } from "./atomic.js";
 import { createReadStream } from "node:fs";
 import { copyFile, mkdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -100,8 +101,7 @@ export async function installIntoHfCache(cache: string, repo: string, commit: st
     const existing = await readFile(refFile, "utf8").catch(() => null);
     if (existing === null || (opts.overwriteRef && existing.trim() !== commit)) {
       await mkdir(dirname(refFile), { recursive: true });
-      await writeFile(`${refFile}.tmp`, commit);
-      await rename(`${refFile}.tmp`, refFile);
+      await writeFileAtomic(refFile, commit);
     }
   }
   return snapshot;

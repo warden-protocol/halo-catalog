@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { writeFileAtomic } from "../../../src/atomic.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Wallet, type HDNodeWallet } from "ethers";
@@ -91,7 +92,5 @@ export class LocalWallet {
 }
 
 async function writeAtomic(file: string, data: string | Buffer) {
-  const tmp = `${file}.tmp`;
-  await writeFile(tmp, data, { mode: 0o600 });
-  await rename(tmp, file);
+  await writeFileAtomic(file, data, { mode: 0o600 });
 }
