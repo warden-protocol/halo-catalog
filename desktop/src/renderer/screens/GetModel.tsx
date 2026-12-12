@@ -214,7 +214,7 @@ function paramsLabel(n: number): string {
 function sizeTitle(item: HfSearchItem): string {
   const what = item.sizeBasis === "q4" ? "Estimated size of the usual Q4_K_M file; smaller and larger versions are offered when you open it." : "Size of the model's weights.";
   const fit =
-    item.fit === "fits" ? "Fits in this Mac's memory." : item.fit === "tight" ? "Will barely fit in this Mac's memory." : item.fit === "too-big" ? "Too big for this Mac's memory." : "";
+    item.fit === "fits" ? "Fits in this Mac's memory." : item.fit === "tight" ? "Will barely fit in this Mac's memory." : item.fit === "too-big" ? "Too big to run on this Mac. You can still download it and share it on Halo Catalog." : "";
   return `${what} ${fit}`.trim();
 }
 
@@ -544,7 +544,7 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
             <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
               {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
             </button>
-            {option.fit === "too-big" && <span className="small warn">This one is likely too big to run on this Mac. A smaller size will work better.</span>}
+            {option.fit === "too-big" && <span className="small muted">This Mac doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
           </div>
         )
       )}

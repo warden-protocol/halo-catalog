@@ -283,7 +283,7 @@ function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: C
           >
             {download?.phase === "error" ? "Try again" : `Download ${formatBytes(item.size)}`}
           </button>
-          {item.fit === "too-big" && <span className="small warn">This is likely too big to run on this Mac.</span>}
+          {item.fit === "too-big" && <span className="small muted">This Mac doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
           {!item.verified && item.trust.kind !== "revoked" && (
             <span className="small muted">
               Unverified: you'll be asked to confirm. Trust publishers in{" "}

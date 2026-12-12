@@ -142,7 +142,7 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet, onOpenDownloads }: {
             <input type="checkbox" checked={verifiedOnly} data-filter="verified" onChange={(e) => setVerifiedOnly(e.target.checked)} />
             Verified only
           </label>
-          <label className="check filter-check" title="Hide models too big for this Mac's memory.">
+          <label className="check filter-check" title="Show only models this Mac can run. Everything else can still be downloaded and shared.">
             <input type="checkbox" checked={fitsOnly} data-filter="fits" onChange={(e) => setFitsOnly(e.target.checked)} />
             Fits this Mac
           </label>

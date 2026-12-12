@@ -42,7 +42,7 @@ export function upstreamLabel(upstream: string | null): string | null {
 }
 
 export function fitText(fit: MemoryFit): string {
-  return fit === "fits" ? "Fits in this Mac's memory." : fit === "tight" ? "Will barely fit in this Mac's memory." : fit === "too-big" ? "Too big for this Mac's memory." : "";
+  return fit === "fits" ? "Fits in this Mac's memory." : fit === "tight" ? "Will barely fit in this Mac's memory." : fit === "too-big" ? "Too big to run on this Mac; you can still download and share it." : "";
 }
 
 export function SizeChip({ size, fit }: { size: number; fit: MemoryFit }) {

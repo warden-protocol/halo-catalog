@@ -207,7 +207,7 @@ export function adviseGguf(options: GgufOption[], memoryBytes: number | null): V
     const f = fit(o.size);
     const recommended = o === pick;
     let hint: string;
-    if (f === "too-big") hint = "Too big for this Mac's memory.";
+    if (f === "too-big") hint = "Too big to run on this Mac. You can still download it and share it.";
     else if (recommended) hint = f === "unknown" ? "A good balance of size and quality." : "Good balance of quality and speed; fits in your memory.";
     else if (quantRank(o.quant) < pickRank) hint = "Smaller and faster, lower quality.";
     else if (quantRank(o.quant) > pickRank) hint = f === "tight" ? "Better quality, but it will barely fit." : "Better quality, larger and slower.";
