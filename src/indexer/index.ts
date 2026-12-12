@@ -78,6 +78,8 @@ export interface IndexerConfig {
   fetchImpl?: FetchImpl;
   /** Clock in unix seconds (tests). */
   now?: () => number;
+  /** First pause before a rate-limited getLogs range is asked again (doubles each time). Default 1 s. */
+  rateLimitBackoffMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -116,6 +118,10 @@ export const MAX_TORRENTS = 200_000;
 export const MAX_TORRENT_BYTES_PER_IP = 256 * 1024 ** 2;
 /** Blocks read, stored and committed at a time by the sync. */
 const SYNC_CHUNK = 2000;
+/** A rate-limited range is retried this many times, waiting 1 s, 2 s, 4 s… (at most 30 s) in between. */
+const RATE_LIMIT_RETRIES = 5;
+const RATE_LIMIT_BACKOFF_MS = 1000;
+const RATE_LIMIT_MAX_WAIT_MS = 30_000;
 /** Blocks per getLogs when backfilling transactions of rows stored before schema 3. */
 const BACKFILL_CHUNK = 2000;
 /** Block headers fetched per pass (in parallel batches of BLOCK_TIME_BATCH). */
@@ -297,10 +303,18 @@ export class Indexer {
     while (from <= head) {
       const to = Math.min(head, from + SYNC_CHUNK - 1);
       let events: RegistryEvent[];
-      try {
-        events = await readRegistryEvents(this.provider, this.registry, from, to, SYNC_CHUNK);
-      } catch (err) {
-        throw historyError(err, from, target.block);
+      // A rate-limited RPC (429) is asked again for the same range after a growing pause; the
+      // ranges before it are already stored, so nothing is read twice either way.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          events = await readRegistryEvents(this.provider, this.registry, from, to, SYNC_CHUNK);
+          break;
+        } catch (err) {
+          if (!isRateLimited(err) || attempt >= RATE_LIMIT_RETRIES) throw historyError(err, from, target.block);
+          const wait = Math.min(RATE_LIMIT_MAX_WAIT_MS, (this.config.rateLimitBackoffMs ?? RATE_LIMIT_BACKOFF_MS) * 2 ** attempt);
+          this.log(`the RPC is rate limiting (blocks ${from}-${to}); trying again in ${Math.round(wait / 100) / 10} s`);
+          await new Promise((r) => setTimeout(r, wait));
+        }
       }
       const fresh = this.applyEvents(events, to);
       // The witness talks to the network, so it runs after the range is stored and can never
@@ -729,10 +743,15 @@ export class Indexer {
  * Most public RPCs keep only recent history. When reading logs fails for a range well behind the
  * head, say what that means instead of passing on a bare RPC error.
  */
+/** An RPC saying "slow down" (HTTP 429, or the same in words), as opposed to one that can't answer at all. */
+export function isRateLimited(err: unknown): boolean {
+  return /\b429\b|rate.?limit|too many requests|request limit|exceeded.*(quota|capacity)/i.test(describeError(err));
+}
+
 export function historyError(err: unknown, from: number, head: number): Error {
   const msg = describeError(err);
   const behind = head - from;
-  const rateLimited = /429|rate.?limit|too many requests|request limit|exceeded.*(quota|capacity)/i.test(msg);
+  const rateLimited = isRateLimited(err);
   const saysHistory = /archive|prun|histor|too old|not available|unavailable|missing trie|state .*not|beyond|out of range|block range/i.test(msg);
   if (rateLimited || behind < 10_000 || (!saysHistory && behind < 1_000_000)) return err instanceof Error ? err : new Error(msg);
   return new Error(`this RPC doesn't serve logs that old (from block ${from}, ${behind.toLocaleString("en-US")} blocks behind); use an archive-capable RPC or start from a snapshot (--snapshot <file|url>). The RPC said: ${msg.slice(0, 200)}`);

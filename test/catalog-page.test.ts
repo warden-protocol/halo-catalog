@@ -6,7 +6,7 @@ import type { CatalogEntry, Health, ModelDetail } from "../src/api.js";
 import { startHttp } from "../src/indexer/http.js";
 import { Indexer } from "../src/indexer/index.js";
 import { LOOKALIKE_PAGE_JS } from "../src/indexer/lookalike-page.js";
-import { CATALOG_PAGE, CHAIN_LINKS, TRUST_HELPERS, wantsHtml } from "../src/indexer/page.js";
+import { CATALOG_PAGE, CHAIN_LINKS, MAGNET_HELPERS, TRUST_HELPERS, wantsHtml } from "../src/indexer/page.js";
 import { lookalikeWarning } from "../src/lookalike.js";
 import { computeFilesId, computeManifestHash, type FilesManifestBody, type SignedManifest } from "../src/manifest.js";
 
@@ -334,4 +334,66 @@ test("catalog page: what it says about a listing's source, and the look-alike gu
   ];
   for (const [name, up] of cases) assert.equal(page.lookalikeWarning(name, up), lookalikeWarning(name, up), JSON.stringify([name, up]));
   assert.ok(cases.filter(([n, u]) => lookalikeWarning(n, u) !== null).length >= 14, "and most of these are warnings");
+});
+
+test("the page is content-negotiated, so it is cached privately and briefly, with its ETag and Vary kept", async () => {
+  const res = await fetch(`${base}/`, { headers: HTML });
+  assert.equal(res.headers.get("cache-control"), "private, max-age=60");
+  assert.equal(res.headers.get("vary"), "Accept");
+  assert.equal(res.headers.get("etag"), CATALOG_PAGE.etag);
+  const again = await fetch(`${base}/`, { headers: { ...HTML, "if-none-match": CATALOG_PAGE.etag } });
+  assert.equal(again.status, 304);
+  assert.equal(again.headers.get("cache-control"), "private, max-age=60");
+  assert.equal(again.headers.get("vary"), "Accept");
+  assert.ok(!CATALOG_PAGE.body.toString("utf8").includes("http-equiv"), "the policy is a response header, never a meta element");
+});
+
+test("HEAD works on the JSON routes: the same status and headers as GET, no body", async () => {
+  for (const path of ["/health", "/catalog", `/models/${filesId}`, "/challenges", `/files/${"a".repeat(64)}`]) {
+    const [head, get] = await Promise.all([fetch(base + path, { method: "HEAD" }), fetch(base + path)]);
+    assert.equal(head.status, 200, `HEAD ${path}`);
+    assert.equal(head.headers.get("content-type"), get.headers.get("content-type"), path);
+    assert.equal(head.headers.get("content-length"), String((await get.arrayBuffer()).byteLength), path);
+    assert.equal((await head.arrayBuffer()).byteLength, 0, path);
+  }
+  assert.equal((await fetch(`${base}/models/0x${"0".repeat(64)}`, { method: "HEAD" })).status, 404, "an unknown model is still 404");
+  assert.equal((await fetch(`${base}/nothing-here`, { method: "HEAD" })).status, 404);
+  assert.equal((await fetch(`${base}/seeds`, { method: "HEAD" })).status, 404, "HEAD never reaches a POST route");
+});
+
+test("a .torrent is served as a download with a file name made only of its infohash", async () => {
+  const infohash = "a".repeat(40);
+  ix.db.putTorrent(infohash, Buffer.from("d4:infod4:name3:abcee"), 1_750_000_000);
+  const res = await fetch(`${base}/torrents/${infohash.toUpperCase()}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/x-bittorrent");
+  assert.equal(res.headers.get("content-disposition"), `attachment; filename="${infohash}.torrent"`);
+  const head = await fetch(`${base}/torrents/${infohash}`, { method: "HEAD" });
+  assert.equal(head.headers.get("content-disposition"), `attachment; filename="${infohash}.torrent"`);
+});
+
+test("magnet links carry a web seed only when the file's address at the source is known exactly", () => {
+  assert.ok(new TextDecoder().decode(CATALOG_PAGE.body).includes(MAGNET_HELPERS), "the tested helpers are the ones the page runs");
+  const { magnetFor } = vm.runInNewContext(`${MAGNET_HELPERS}; ({ magnetFor })`) as { magnetFor: (f: unknown, up: unknown, kind: string) => string | null };
+  const commit = "c".repeat(40);
+  const hf = { source: "huggingface", repo: "org/Tiny-GGUF", revision: commit };
+  const torrent = { infohash: "A".repeat(40), pieceLength: 16384 };
+  const sha = "1".repeat(64);
+  // A GGUF listing only knows the file's name: the file may sit in any subfolder of the repo, so no web seed.
+  const gguf = magnetFor({ path: "Tiny-Q4_K_M.gguf", size: 10, sha256: sha, torrent }, hf, "files")!;
+  assert.equal(gguf, `magnet:?xt=urn:btih:${"a".repeat(40)}&dn=Tiny-Q4_K_M.gguf&xl=10`);
+  // A repository listing's paths are the repo's own.
+  const repo = magnetFor({ path: "sub dir/model.safetensors", size: 10, sha256: sha, torrent }, hf, "repo")!;
+  assert.ok(repo.endsWith(`&ws=${encodeURIComponent(`https://huggingface.co/org/Tiny-GGUF/resolve/${commit}/sub%20dir/model.safetensors`)}`), repo);
+  assert.ok(magnetFor({ path: "m.safetensors", size: 10, sha256: sha, torrent }, { source: "modelscope", repo: "org/x", revision: commit }, "repo")!.includes(encodeURIComponent("https://modelscope.cn/models/org/x/resolve/")));
+  // The Ollama library serves blobs by hash, whatever the listing calls them.
+  for (const kind of ["ollama", "files"]) {
+    const m = magnetFor({ path: `blobs/sha256-${sha}`, size: 10, sha256: sha, torrent }, { source: "ollama", repo: "library/qwen", revision: "0.5b" }, kind)!;
+    assert.ok(m.endsWith(`&ws=${encodeURIComponent(`https://registry.ollama.ai/v2/library/qwen/blobs/sha256:${sha}`)}`), m);
+  }
+  // An Ollama model that names a weights repo: its blobs aren't files there.
+  assert.ok(!magnetFor({ path: `blobs/sha256-${sha}`, size: 10, sha256: sha, torrent }, hf, "ollama")!.includes("ws="));
+  assert.ok(!magnetFor({ path: "../x.safetensors", size: 10, sha256: sha, torrent }, hf, "repo")!.includes("ws="));
+  assert.ok(!magnetFor({ path: "m.safetensors", size: 10, sha256: sha, torrent }, { ...hf, revision: "main" }, "repo")!.includes("ws="), "an unpinned source has no exact address");
+  assert.equal(magnetFor({ path: "m.gguf", size: 10, sha256: sha }, hf, "files"), null);
 });

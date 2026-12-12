@@ -236,7 +236,9 @@ interface HttpContext {
 async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://indexer");
   const parts = url.pathname.split("/").filter(Boolean);
-  const method = req.method ?? "GET";
+  // HEAD is GET without the body on every route (Node drops the body itself and keeps the headers).
+  const head = req.method === "HEAD";
+  const method = head ? "GET" : (req.method ?? "GET");
   const callerIp = observedIp(req, ctx.proxySecret, ctx.trustProxyHeaders);
   const cls: keyof RateLimits = method === "POST" ? "write" : url.pathname === "/reach" ? "probe" : url.pathname === "/snapshot" ? "snapshot" : "read";
   if (method !== "OPTIONS") {
@@ -250,7 +252,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   if (method === "OPTIONS") {
     res.writeHead(204, {
       "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
       "access-control-allow-headers": "content-type",
       "access-control-max-age": "86400",
     });
@@ -259,15 +261,15 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   }
 
   // The public catalog page (HTML): "/" and "/m/<filesId>". Every other path stays JSON.
-  if ((method === "GET" || method === "HEAD") && (url.pathname === "/" || (parts[0] === "m" && parts.length === 2))) {
+  if (method === "GET" && (url.pathname === "/" || (parts[0] === "m" && parts.length === 2))) {
     const accept = req.headers.accept;
     if (url.pathname === "/" && !wantsHtml(accept) && /application\/json/i.test(accept ?? "")) {
       return send(res, 200, { name: "halo-models indexer", catalogPage: "/", endpoints: ix.config.points ? [...API_INDEX, "/points"] : API_INDEX }, "application/json", { vary: "Accept" });
     }
-    return sendPage(req, res, method === "HEAD");
+    return sendPage(req, res, head);
   }
-  if ((method === "GET" || method === "HEAD") && url.pathname === "/snapshot") {
-    return sendSnapshot(ix, req, res, method === "HEAD");
+  if (method === "GET" && url.pathname === "/snapshot") {
+    return sendSnapshot(ix, req, res, head);
   }
   if (method === "GET" && url.pathname === "/whoami") {
     return send(res, 200, { ip: callerIp });
@@ -329,7 +331,8 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
     if (!/^[0-9a-f]{40}$/.test(infohash)) throw new HttpError(400, "bad infohash");
     const bytes = ix.db.getTorrent(infohash);
     if (!bytes) throw new HttpError(404, "unknown torrent");
-    return send(res, 200, bytes, TORRENT_CONTENT_TYPE);
+    // The name is the infohash (already checked to be 40 hex characters): nothing from a manifest reaches the header.
+    return send(res, 200, bytes, TORRENT_CONTENT_TYPE, { "content-disposition": `attachment; filename="${infohash}.torrent"` });
   }
   if (method === "POST" && url.pathname === "/torrents") {
     const body = await readBody(req, MAX_TORRENT_BYTES);

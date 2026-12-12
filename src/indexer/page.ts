@@ -221,6 +221,40 @@ function exactTime(t) {
 }
 `;
 
+/** Magnet links, as the page builds them. Part of the page script (kept apart so the tests run the same code). */
+export const MAGNET_HELPERS = String.raw`
+/**
+ * A magnet link for one file's torrent: the infohash from the signed manifest, a readable name
+ * and the size. When the file's exact address at the official source is known it adds that
+ * download as a web seed (ws=), so any torrent client can fetch it even with nobody seeding; piece
+ * hashes still check every byte. No trackers and no peer addresses: peers are found over the DHT.
+ *
+ * The address is known exactly for a repository listing (its paths are the repo's paths) and for
+ * an Ollama library source (blobs are addressed by hash). A GGUF listing records only the file's
+ * name, not the folder it sits in at the source, so it gets no web seed rather than a guessed one.
+ */
+function magnetFor(f, up, kind) {
+  const ih = f.torrent && String(f.torrent.infohash || "").toLowerCase();
+  if (!ih || !/^[0-9a-f]{40}$/.test(ih)) return null;
+  const parts = ["xt=urn:btih:" + ih, "dn=" + encodeURIComponent(String(f.path).split("/").pop() || ih)];
+  if (Number.isSafeInteger(f.size) && f.size > 0) parts.push("xl=" + f.size);
+  const ws = webSeedFor(f, up, kind);
+  if (ws) parts.push("ws=" + encodeURIComponent(ws));
+  return "magnet:?" + parts.join("&");
+}
+function webSeedFor(f, up, kind) {
+  if (!up || !/^[\w.-]+\/[\w.-]+$/.test(up.repo || "")) return null;
+  const path = String(f.path);
+  if (up.source === "ollama") return kind !== "repo" && /^[0-9a-f]{64}$/.test(f.sha256) ? "https://registry.ollama.ai/v2/" + up.repo + "/blobs/sha256:" + f.sha256 : null;
+  if (kind !== "repo") return null;
+  if (!/^[0-9a-f]{40}$/.test(up.revision || "") || path.startsWith("blobs/") || /(^|\/)\.\.(\/|$)/.test(path)) return null;
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  if (up.source === "huggingface") return "https://huggingface.co/" + up.repo + "/resolve/" + up.revision + "/" + encoded;
+  if (up.source === "modelscope") return "https://modelscope.cn/models/" + up.repo + "/resolve/" + up.revision + "/" + encoded;
+  return null;
+}
+`;
+
 /**
  * What the page says about a listing's source, as plain data (no DOM), so tests can run it:
  * the status ("Matches <source>", never "official release"), the separate "Official org" mark,
@@ -314,6 +348,7 @@ const SCRIPT = String.raw`(() => {
 ${CHAIN_LINKS}
 ${LOOKALIKE_PAGE_JS}
 ${TRUST_HELPERS}
+${MAGNET_HELPERS}
 const $app = document.getElementById("app");
 const $stats = document.getElementById("stats");
 const KIND = { files: "GGUF", repo: "Repo snapshot", ollama: "Ollama" };
@@ -649,32 +684,6 @@ function fileRole(f) {
   return String(f.mediaType || "").replace(/^application\/(vnd\.)?/, "");
 }
 
-/**
- * A magnet link for one file's torrent: the infohash from the signed manifest, a readable name
- * and the size. When the official source is known it adds that download as a web seed (ws=), so
- * any torrent client can fetch it even with nobody seeding; piece hashes still check every byte.
- * No trackers and no peer addresses: peers are found over the DHT.
- */
-function magnetFor(f, up) {
-  const ih = f.torrent && String(f.torrent.infohash || "").toLowerCase();
-  if (!ih || !/^[0-9a-f]{40}$/.test(ih)) return null;
-  const parts = ["xt=urn:btih:" + ih, "dn=" + encodeURIComponent(String(f.path).split("/").pop() || ih)];
-  if (Number.isSafeInteger(f.size) && f.size > 0) parts.push("xl=" + f.size);
-  const ws = webSeedFor(f, up);
-  if (ws) parts.push("ws=" + encodeURIComponent(ws));
-  return "magnet:?" + parts.join("&");
-}
-function webSeedFor(f, up) {
-  if (!up || !/^[\w.-]+\/[\w.-]+$/.test(up.repo || "")) return null;
-  const path = String(f.path);
-  if (up.source === "ollama") return /^[0-9a-f]{64}$/.test(f.sha256) ? "https://registry.ollama.ai/v2/" + up.repo + "/blobs/sha256:" + f.sha256 : null;
-  if (!/^[0-9a-f]{40}$/.test(up.revision || "") || path.startsWith("blobs/") || /(^|\/)\.\.(\/|$)/.test(path)) return null;
-  const encoded = path.split("/").map(encodeURIComponent).join("/");
-  if (up.source === "huggingface") return "https://huggingface.co/" + up.repo + "/resolve/" + up.revision + "/" + encoded;
-  if (up.source === "modelscope") return "https://modelscope.cn/models/" + up.repo + "/resolve/" + up.revision + "/" + encoded;
-  return null;
-}
-
 function card(title, sub, ...body) {
   const key = typeof sub === "object" && sub && !(sub instanceof Node) ? sub : null;
   if (key) sub = key.sub;
@@ -759,9 +768,9 @@ async function renderModel(filesId) {
       : h("td", { class: "path", title: f.path }, String(f.path), h("span", { class: "muted", text: fileRole(f), title: f.mediaType })),
     h("td", { class: "num", text: size(f.size) }),
     h("td", { class: "nowrap", title: f.sha256 }, lead(f.sha256, 10), copyButton(f.sha256, "SHA-256")),
-    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), magnetFor(f, up) ? magnetButton(magnetFor(f, up), "Copy magnet link") : null, served.has(String(f.torrent.infohash).toLowerCase()) && /^[0-9a-f]{40}$/i.test(f.torrent.infohash) ? h("a", { class: "magnet torrent-file", href: BASE + "torrents/" + String(f.torrent.infohash).toLowerCase(), download: (String(f.path).split("/").pop() || f.torrent.infohash) + ".torrent", title: "Download the .torrent file: opens straight away in Transmission, qBittorrent and others" }, ".torrent") : null] : h("span", { class: "muted" }, "none")),
+    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), magnetFor(f, up, body.kind || "ollama") ? magnetButton(magnetFor(f, up, body.kind || "ollama"), "Copy magnet link") : null, served.has(String(f.torrent.infohash).toLowerCase()) && /^[0-9a-f]{40}$/i.test(f.torrent.infohash) ? h("a", { class: "magnet torrent-file", href: BASE + "torrents/" + String(f.torrent.infohash).toLowerCase(), download: (String(f.path).split("/").pop() || f.torrent.infohash) + ".torrent", title: "Download the .torrent file: opens straight away in Transmission, qBittorrent and others" }, ".torrent") : null] : h("span", { class: "muted" }, "none")),
   ));
-  const magnets = files.map((f) => magnetFor(f, up)).filter(Boolean);
+  const magnets = files.map((f) => magnetFor(f, up, body.kind || "ollama")).filter(Boolean);
   const filesCard = card("Files", { cls: "c-files", sub: "SHA-256 signed by the publisher" },
     magnets.length > 1 ? h("div", { class: "files-actions" }, magnetButton(magnets.join("\n"), "Copy all " + magnets.length + " magnet links", true), h("span", { class: "muted" }, "Open in any torrent client; each file is one torrent. If a client waits on \u201cretrieving metadata\u201d, use the .torrent file instead.")) : null,
     h("div", { class: "scroll" }, h("table", null,
@@ -967,7 +976,8 @@ export const CATALOG_PAGE = (() => {
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "x-frame-options": "DENY",
-      "cache-control": "public, max-age=300",
+      // The same address answers with JSON or this page depending on Accept, so shared caches stay out of it.
+      "cache-control": "private, max-age=60",
       vary: "Accept",
       etag,
     } as Record<string, string>,
