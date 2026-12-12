@@ -73,7 +73,12 @@ export function Toggle({ on, busy, disabled, onChange, label }: { on: boolean; b
 }
 
 export function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "error" | "ok"; children: ReactNode }) {
-  return <div className={`notice notice-${tone}`}>{children}</div>;
+  // One wrapper so text and inline links flow as a sentence, not as separate flex items.
+  return (
+    <div className={`notice notice-${tone}`}>
+      <span>{children}</span>
+    </div>
+  );
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
