@@ -28,9 +28,11 @@ import type { TorrentInfo } from "./torrent.js";
  *   GET  /points                     → PointsRow[]; 404 unless the indexer runs with the
  *                                      developer option --points (off by default)
  *
- * Privacy: no public response pairs a seeder's wallet address with its network endpoint.
- * Model details list endpoints (to dial) without addresses; challenge results list
- * addresses without endpoints, infohashes or exact times that would let anyone join the two.
+ * Privacy: no response pairs a seeder's wallet address with its network endpoint. Model details
+ * list endpoints (to dial) without addresses; challenge results list addresses without
+ * endpoints or infohashes. That is not anonymity: a listing's publisher is public and is usually
+ * its first seeder, and someone who watches both lists over time can often match them
+ * (THREAT_MODEL.md, "What a seeder reveals").
  */
 
 /**
