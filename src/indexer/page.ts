@@ -94,13 +94,8 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .author{color:var(--muted)}
 .row .meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font:12px/1.4 var(--mono);color:var(--slate)}
 .row .meta span{white-space:nowrap}
-.badges{display:inline-flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.badge{display:inline-flex;align-items:center;gap:5px;font:500 11px/1 var(--sans);border-radius:999px;padding:4px 8px;border:1px solid transparent;white-space:nowrap}
-.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
-.b-ok{color:var(--ok);background:var(--ok-soft)}
-.b-warn{color:var(--warn);background:var(--warn-soft)}
-.b-err{color:var(--err);background:var(--err-soft)}
-.b-plain{color:var(--slate);border-color:var(--line)}
+.badges{display:inline-flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px}
+.badge{display:inline-flex;align-items:center;gap:5px;font:500 12.5px/1.2 var(--sans);white-space:nowrap;color:var(--slate)}.badge::before{content:"";flex:none;width:15px;height:15px;background:currentColor;-webkit-mask:var(--badge-icon) center/contain no-repeat;mask:var(--badge-icon) center/contain no-repeat}.b-ok{color:var(--ok);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z%22/%3E%3Cpath d=%22M9 12l2 2 4-4%22/%3E%3C/svg%3E")}.b-warn{color:var(--warn);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9.6 9.4a2.5 2.5 0 0 1 4.7 1.1c0 1.6-2.3 2.1-2.3 3.5%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}.b-alert{color:var(--warn);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 4l9 16H3z%22/%3E%3Cpath d=%22M12 10v4%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}.b-err{color:var(--err);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9 9l6 6%22/%3E%3Cpath d=%22M15 9l-6 6%22/%3E%3C/svg%3E")}.b-plain{color:var(--muted);font-weight:400}.b-plain::before{display:none}
 .pill{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:4px;padding:4px 6px;white-space:nowrap}
 .seeded{color:var(--ok)}
 .empty,.note{color:var(--slate);border:1px dashed var(--line);border-radius:8px;padding:28px;text-align:center}
@@ -291,7 +286,7 @@ function badges(e) {
   else if (e.upstreamVerified === true) out.push(h("span", { class: "badge b-ok", title: "Every file matches the official release a signed manifest names, checked by this indexer" }, "Verified · official release"));
   else if (e.upstreamVerified === false) out.push(h("span", { class: "badge b-err", title: "The declared upstream does not contain these files" }, "Upstream mismatch"));
   else out.push(h("span", { class: "badge b-warn", title: "No upstream declared, or not checked yet" }, "Unverified"));
-  if (e.publishersDisagree) out.push(h("span", { class: "badge b-warn", title: "Manifests for these files disagree on the name or licence" }, "Publishers disagree"));
+  if (e.publishersDisagree) out.push(h("span", { class: "badge b-alert", title: "Manifests for these files disagree on the name or licence" }, "Publishers disagree"));
   return h("span", { class: "badges" }, out);
 }
 
@@ -515,7 +510,7 @@ async function renderModel(filesId) {
       h("div", { class: "line1" },
         h("span", null, h("span", { class: "muted" }, "publisher "), addr(m.publisher)),
         m.revoked ? h("span", { class: "badge b-err" }, "Revoked by publisher") : null,
-        m.manifestHash === e.manifestHash ? h("span", { class: "badge b-plain", title: "The catalog name and licence come from this manifest" }, "Names the model") : null,
+        m.manifestHash === e.manifestHash ? h("span", { class: "badge b-plain", title: "The catalog name and licence come from this manifest" }, "names the model") : null,
       ),
       h("div", { class: "line1" },
         h("span", null, h("span", { class: "muted" }, "name "), h("span", { text: m.name })),

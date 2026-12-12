@@ -252,10 +252,10 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
             <span className="muted">{author}/</span>
             {name}
           </span>
-          {item.official && <span className="badge badge-verified" title="A well-known lab or model publisher.">Official</span>}
-          {item.gated && <span className="badge badge-unverified" title="Needs a Hugging Face token and licence approval.">Gated</span>}
+          {item.official && <span className="badge badge-official" title="A well-known lab or model publisher.">Official</span>}
+          {item.gated && <span className="badge badge-gated" title="Needs a Hugging Face token and licence approval.">Gated</span>}
           {item.lookalikeOf && (
-            <span className="badge badge-revoked" title={`"${author}" looks like "${item.lookalikeOf}" but isn't. Check this is the publisher you expect.`}>
+            <span className="badge badge-alert" title={`"${author}" looks like "${item.lookalikeOf}" but isn't. Check this is the publisher you expect.`}>
               Looks like {item.lookalikeOf}
             </span>
           )}
@@ -436,7 +436,7 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
                 <input type="radio" name="variant" checked={o.id === selected} disabled={!!o.unavailable} onChange={() => setSelected(o.id)} />
                 <span className="variant-name">{o.quant ?? o.label}</span>
                 <span className="pill">{o.unavailable ? "Unavailable" : o.size === null ? "?" : formatBytes(o.size)}</span>
-                {o.recommended && !o.unavailable && <span className="badge badge-verified">Recommended</span>}
+                {o.recommended && !o.unavailable && <span className="badge badge-recommended">Recommended</span>}
                 {o.installed && <span className="pill pill-teal">In Ollama</span>}
                 <span className={`small ${o.fit === "too-big" ? "warn" : "muted"}`}>{o.unavailable ?? o.hint}</span>
               </label>

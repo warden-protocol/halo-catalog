@@ -92,7 +92,7 @@ export function ItemBadges({ item }: { item: CatalogItem }) {
         </span>
       )}
       {item.upstreamCheck === "match" && item.trust.kind !== "verified-upstream" && (
-        <span className="badge badge-vouched" title="This Mac checked that every file matches the official release it names.">
+        <span className="badge badge-verified" title="This Mac checked that every file matches the official release it names.">
           Official upstream
         </span>
       )}
@@ -102,7 +102,7 @@ export function ItemBadges({ item }: { item: CatalogItem }) {
         </span>
       )}
       {item.lookalike && (
-        <span className="badge badge-revoked" data-warning="lookalike" title={item.lookalike}>
+        <span className="badge badge-alert" data-warning="lookalike" title={item.lookalike}>
           Look-alike name
         </span>
       )}
