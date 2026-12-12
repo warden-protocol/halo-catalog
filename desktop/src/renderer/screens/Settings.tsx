@@ -139,7 +139,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           )}
           <label className="check">
             <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
-            <span>Start Halo Models when I log in (it opens in the menu bar)</span>
+            <span>Start Halo Catalog when I log in (it opens in the menu bar)</span>
           </label>
         </fieldset>
 

@@ -908,7 +908,7 @@ export class Core {
 
     // Transmission maps its own port; only the built-in engine needs us to ask the router.
     if (!this.portMapping && this.opts.settings().engine.kind !== "transmission") {
-      this.portMapping = await openRouterPort(port, { description: "Halo Models" });
+      this.portMapping = await openRouterPort(port, { description: "Halo Catalog" });
       this.log(this.portMapping.mapped ? `router opened port ${port}` : `router did not open port ${port} (no UPnP / NAT-PMP)`);
     }
     const routerOpened = Boolean(this.portMapping?.mapped);

@@ -65,7 +65,7 @@ export function ReachPanel({ reach, compact = false, onOpenActivity }: { reach: 
         <p className="small">
           {r.routerOpened
             ? "Your router accepted the automatic request, but connections still don't get through. There may be a second router (for example your internet provider's box) in front of it; set up the same forward there."
-            : "Halo Models asked your router to open the port automatically (UPnP), and it said no. You can either turn on UPnP in your router's settings, or forward the port by hand:"}
+            : "Halo Catalog asked your router to open the port automatically (UPnP), and it said no. You can either turn on UPnP in your router's settings, or forward the port by hand:"}
         </p>
         <ol className="small">
           <li>Open your router's admin page. It's often http://192.168.1.1 or http://192.168.0.1, or your router's phone app.</li>

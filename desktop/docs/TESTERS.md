@@ -1,6 +1,6 @@
-# Halo Models — tester guide
+# Halo Catalog — tester guide
 
-Halo Models lets you share the AI models you already have with other testers, download theirs, and get new ones straight from Hugging Face, the Ollama library, ModelScope or a link. It works with whatever you use to run models: Ollama, LM Studio, llama.cpp, transformers or MLX. This is a proof of concept on a test network. It is separate from production Halo.
+Halo Catalog lets you share the AI models you already have with other testers, download theirs, and get new ones straight from Hugging Face, the Ollama library, ModelScope or a link. It works with whatever you use to run models: Ollama, LM Studio, llama.cpp, transformers or MLX. This is a proof of concept on a test network. It is separate from production Halo.
 
 ## Before you start
 
@@ -9,15 +9,17 @@ Halo Models lets you share the AI models you already have with other testers, do
 
 ## Install
 
+**Updating from Halo Models?** It's the same app under a new name. Install Halo Catalog, then move the old **Halo Models** app to the Bin. Your wallet, points, settings, shared models and Hugging Face token carry over: the app keeps its data folder and keychain entry.
+
 1. Download the file for your Mac:
-   - Apple silicon (M1 or later): `Halo Models-<version>-mac-arm64.dmg`
-   - Intel: `Halo Models-<version>-mac-x64.dmg`
-2. Open the `.dmg` and drag **Halo Models** into **Applications**.
+   - Apple silicon (M1 or later): `Halo Catalog-<version>-mac-arm64.dmg`
+   - Intel: `Halo Catalog-<version>-mac-x64.dmg`
+2. Open the `.dmg` and drag **Halo Catalog** into **Applications**.
 3. **First launch only:** this test build isn't signed by Apple, so macOS blocks a normal double-click.
-   - In Applications, **right-click** (or Control-click) **Halo Models** and choose **Open**.
+   - In Applications, **right-click** (or Control-click) **Halo Catalog** and choose **Open**.
    - Click **Open** in the dialog.
-   - If macOS only offers "Move to Bin" or "Done", click **Done**. Then go to **System Settings → Privacy & Security**, scroll down to the message about Halo Models, and click **Open Anyway**.
-   - After that, Halo Models opens normally.
+   - If macOS only offers "Move to Bin" or "Done", click **Done**. Then go to **System Settings → Privacy & Security**, scroll down to the message about Halo Catalog, and click **Open Anyway**.
+   - After that, Halo Catalog opens normally.
 
 ## Using it
 
@@ -35,14 +37,14 @@ Halo Models lets you share the AI models you already have with other testers, do
   - Gated models (Llama, Gemma and others) need a Hugging Face token: accept the licence on huggingface.co, then paste a read token in **Settings → Hugging Face**.
 - **Discover.** Models other testers share. **Verified** models come first: someone you trust published them (add publishers in **Settings → Trusted publishers**), or the app checked that their files are exactly the official release on Hugging Face, ModelScope or the Ollama library. Everything else is under **Unverified**: you can still download it, but the app asks first, because anyone can publish anything. **Details** shows who published a model and its chat template. Click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
 - **Activity.** Shows what you're sharing and your points. Now and then the network asks you for a random piece of a model you share. Each answer earns points. Points are capped per internet connection, so several wallets on one connection earn what one does.
-- **Closing the window** doesn't stop sharing. Halo Models stays in the menu bar (the ring icon at the top of the screen). To stop completely, choose **Quit Halo Models** from that menu.
+- **Closing the window** doesn't stop sharing. Halo Catalog stays in the menu bar (the ring icon at the top of the screen). To stop completely, choose **Quit Halo Catalog** from that menu.
 
 ## Good to know
 
-- **Keychain prompt.** Your wallet's password is kept in the macOS keychain. After an update, macOS may ask whether Halo Models may use it. Click **Always Allow**.
+- **Keychain prompt.** Your wallet's password is kept in the macOS keychain. After an update, macOS may ask whether Halo Catalog may use it. Click **Always Allow**.
 - **Earning points from outside your home network.** Other testers need to reach your Mac. Put your public IP address in **Settings → Public address** and forward the listening port (6881 by default) on your router.
 - **Backing up your wallet.** Go to **Settings → Show backup**. Keep the words private. If you delete the app's data without a backup, your wallet and its points are gone.
-- **App data** is stored in `~/Library/Application Support/Halo Models`.
+- **App data** is stored in `~/Library/Application Support/halo-models-desktop` (the folder kept its old name, so nothing moves when you update).
 
 ## For maintainers: signed and notarised builds
 

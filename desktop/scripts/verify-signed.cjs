@@ -6,7 +6,7 @@ const { existsSync, readdirSync } = require("node:fs");
 
 let failed = false;
 for (const dir of ["out/mac-arm64", "out/mac"]) {
-  const app = `${dir}/Halo Models.app`;
+  const app = `${dir}/Halo Catalog.app`;
   if (!existsSync(app)) continue;
   for (const [what, cmd, args] of [
     ["signature", "codesign", ["--verify", "--deep", "--strict", app]],

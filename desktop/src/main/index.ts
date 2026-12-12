@@ -6,14 +6,16 @@ import { Core, hubLink } from "./core.js";
 import { TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
+import { applyAppIdentity, PRODUCT_NAME } from "./identity.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererFile = join(here, "../renderer/index.html");
 const rendererUrl = pathToFileURL(rendererFile).href;
 const preloadFile = join(here, "../preload/index.cjs");
 
-// Tests and power users can point the profile elsewhere before anything touches userData.
-if (process.env.HALO_MODELS_USER_DATA) app.setPath("userData", process.env.HALO_MODELS_USER_DATA);
+// Same profile folder and keychain item as before the rename (see identity.ts). Tests and power
+// users can point the profile elsewhere; either way this runs before anything touches userData.
+applyAppIdentity(app, { userData: process.env.HALO_MODELS_USER_DATA });
 const hidden = process.env.HALO_MODELS_HIDDEN === "1";
 
 if (!app.requestSingleInstanceLock()) {
@@ -28,6 +30,7 @@ let quitting = false;
 
 async function main() {
   await app.whenReady();
+  setAppMenu();
   const dataDir = app.getPath("userData");
   const settings = new SettingsStore(dataDir);
   await settings.load();
@@ -85,14 +88,14 @@ async function main() {
     if (!tray) return;
     const { models, peers } = core.sharingSummary();
     const label = models === 0 ? "Not sharing" : `Sharing ${models} model${models === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`;
-    tray.setToolTip(`Halo Models — ${label}`);
+    tray.setToolTip(`${PRODUCT_NAME} — ${label}`);
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label, enabled: false },
         { type: "separator" },
-        { label: "Open Halo Models", click: () => showWindow() },
+        { label: `Open ${PRODUCT_NAME}`, click: () => showWindow() },
         { type: "separator" },
-        { label: "Quit Halo Models", click: () => app.quit() },
+        { label: `Quit ${PRODUCT_NAME}`, click: () => app.quit() },
       ]),
     );
   }
@@ -122,7 +125,7 @@ function showWindow() {
     minWidth: 820,
     minHeight: 560,
     show: false,
-    title: "Halo Models",
+    title: PRODUCT_NAME,
     backgroundColor: "#ffffff",
     titleBarStyle: "hiddenInset",
     webPreferences: {
@@ -154,6 +157,32 @@ async function chooseFolder(title: string): Promise<string | null> {
   const opts = { title, properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory"> };
   const r = window && !window.isDestroyed() ? await dialog.showOpenDialog(window, opts) : await dialog.showOpenDialog(opts);
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}
+
+/**
+ * The menu bar menus. app.getName() is the old internal name (kept for the profile and keychain),
+ * so Electron's default menu would show it; every label here says the product name instead.
+ */
+function setAppMenu() {
+  app.setAboutPanelOptions({ applicationName: PRODUCT_NAME, applicationVersion: app.getVersion(), version: "" });
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: PRODUCT_NAME,
+        submenu: [
+          { role: "about", label: `About ${PRODUCT_NAME}` },
+          { type: "separator" },
+          { role: "hide", label: `Hide ${PRODUCT_NAME}` },
+          { role: "hideOthers" },
+          { role: "unhide" },
+          { type: "separator" },
+          { role: "quit", label: `Quit ${PRODUCT_NAME}` },
+        ],
+      },
+      { role: "editMenu" },
+      { role: "windowMenu" },
+    ]),
+  );
 }
 
 function syncLoginItem(on: boolean) {
