@@ -259,15 +259,24 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     return core.listModels();
   });
   handle(IPC.catalog, (q) => core.catalog(typeof q === "string" ? q.slice(0, 200) : ""));
-  handle(IPC.download, async (filesId, toFolder) => {
+  handle(IPC.download, async (filesId, toFolder, allowUnverified) => {
     if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    const allow = allowUnverified === true;
     if (toFolder === true) {
       // The folder always comes from the native picker, never from the page.
       const dir = await chooseFolder("Save the model files in this folder");
-      if (dir) core.download(filesId, dir);
+      if (dir) core.download(filesId, dir, allow);
       return;
     }
-    core.download(filesId);
+    core.download(filesId, undefined, allow);
+  });
+  handle(IPC.modelDetail, (filesId) => {
+    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    return core.modelDetail(filesId);
+  });
+  handle(IPC.findSource, (id) => {
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    return core.findSource(id);
   });
   handle(IPC.hfList, (input) => {
     if (typeof input !== "string" || input.length > 500) throw new Error("Bad request");

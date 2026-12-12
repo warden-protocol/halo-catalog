@@ -17,6 +17,15 @@ export interface Settings {
   shared: string[];
   /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). */
   modelFolders: string[];
+  /** Publishers whose models count as verified (the app decides trust; indexers don't). */
+  trusted: TrustedPublisher[];
+  /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
+  dht: boolean;
+}
+
+export interface TrustedPublisher {
+  address: string;
+  label: string;
 }
 
 export interface DetectedFolder {
@@ -84,10 +93,18 @@ export interface LocalModel {
   suggestedLicense: string;
 }
 
+/**
+ * Verified means: an address you trust published or vouched for it, or this Mac confirmed its
+ * files are the official release. Everything else is unverified (still listed).
+ */
 export type TrustLevel =
-  | { kind: "verified-upstream" }
-  | { kind: "vouched"; operators: number }
-  | { kind: "unverified" };
+  | { kind: "trusted"; by: string[] }
+  | { kind: "verified-upstream"; source: string }
+  | { kind: "unverified" }
+  | { kind: "revoked" };
+
+/** The app's own comparison with the upstream release. */
+export type UpstreamCheckState = "match" | "mismatch" | "unknown" | "checking" | "none";
 
 export interface CatalogItem {
   filesId: string;
@@ -101,14 +118,76 @@ export interface CatalogItem {
   /** Where it was published originally; downloads fall back to it when nobody is sharing. */
   upstream: string | null;
   trust: TrustLevel;
+  verified: boolean;
+  upstreamCheck: UpstreamCheckState;
+  /** Distinct addresses that vouched on-chain. Shown for information only: addresses are free, so this never decides trust. */
+  attesters: number;
+  /** People with a proven address who haven't passed a sharing check yet. */
+  claimedSeeders: number;
+  publishersDisagree: boolean;
+  /** "looks like X" warning, or null. */
+  lookalike: string | null;
   installed: boolean;
   indexer: string;
+}
+
+export interface IndexerConsistency {
+  /** False when two indexers report different contents at the same block. */
+  agree: boolean;
+  block: number;
+  indexers: Array<{ url: string; syncedBlock: number; fingerprint: string | null }>;
 }
 
 export interface CatalogResult {
   items: CatalogItem[];
   /** Indexers that could not be reached, so the UI can say so plainly. */
   unreachable: string[];
+  /** Null with fewer than two indexers that report fingerprints. */
+  consistency: IndexerConsistency | null;
+}
+
+export interface ManifestView {
+  manifestHash: string;
+  publisher: string;
+  /** Label of a trusted publisher ("" when trusted without a label), null if not trusted. */
+  publisherTrusted: string | null;
+  name: string;
+  license: string;
+  revoked: boolean;
+  revokeReason: string | null;
+  attesters: number;
+  trustedAttesters: string[];
+  upstream: string | null;
+}
+
+export interface ModelDetailView {
+  filesId: string;
+  name: string;
+  license: string;
+  verified: boolean;
+  reason: "trusted" | "upstream" | null;
+  trustedBy: string[];
+  revoked: boolean;
+  publishersDisagree: boolean;
+  lookalike: string | null;
+  upstream: { match: boolean | null; source: string; detail: string } | null;
+  manifests: ManifestView[];
+  /** The GGUF's own chat template (read-only), when it could be read. */
+  template: { text: string | null; from: string } | null;
+  templateError: string | null;
+  upstreamTemplate: { text: string | null; label: string } | null;
+  /** True when both templates are known and differ. */
+  templateDiffers: boolean | null;
+  /** Plain explanation shown before installing it, when unverified. */
+  explanation: string | null;
+  seeders: number;
+}
+
+/** "Where did this come from?" for a local model. */
+export interface SourceView {
+  official: boolean;
+  verdict: string;
+  details: string[];
 }
 
 export type DownloadPhase = "queued" | "finding" | "downloading" | "verifying" | "installing" | "done" | "error";
@@ -131,6 +210,10 @@ export interface DownloadStatus {
   suggestedLicense?: string;
   /** Why the download can't be shared as is. */
   shareNote?: string;
+  /** Something to know before running it (e.g. Ollama too old). */
+  warning?: string;
+  /** The download stopped because the model is unverified and wasn't confirmed. */
+  needsConfirm?: boolean;
 }
 
 export interface HfModelView {
@@ -174,6 +257,8 @@ export interface HfSearchItem {
   author: string;
   /** A well-known lab or quantizer. */
   official: boolean;
+  /** The well-known org this author's name imitates, if any. */
+  lookalikeOf?: string;
   downloads: number;
   likes: number;
   lastModified: string | null;
@@ -317,8 +402,15 @@ export interface HaloModelsApi {
   listModels(): Promise<LocalModel[]>;
   setShare(req: ShareRequest): Promise<LocalModel[]>;
   catalog(query: string): Promise<CatalogResult>;
-  /** Download from peers. toFolder asks for a folder (plain GGUF models only) instead of installing into Ollama. */
-  download(filesId: string, toFolder?: boolean): Promise<void>;
+  /**
+   * Download from peers. toFolder asks for a folder (plain GGUF models only) instead of installing
+   * into Ollama. An unverified model needs allowUnverified (after the user confirmed).
+   */
+  download(filesId: string, toFolder?: boolean, allowUnverified?: boolean): Promise<void>;
+  /** Everything known about a catalog model: publishers, trust, upstream check, chat template. */
+  modelDetail(filesId: string): Promise<ModelDetailView>;
+  /** Check where a local model's files come from. */
+  findSource(modelId: string): Promise<SourceView>;
   hfList(input: string): Promise<HfListingView>;
   hfDownload(req: HfDownloadRequest): Promise<void>;
   detectFolders(): Promise<DetectedFolder[]>;
@@ -355,6 +447,8 @@ export const IPC = {
   setShare: "hm:set-share",
   catalog: "hm:catalog",
   download: "hm:download",
+  modelDetail: "hm:model-detail",
+  findSource: "hm:find-source",
   hfList: "hm:hf-list",
   hfDownload: "hm:hf-download",
   detectFolders: "hm:detect-folders",

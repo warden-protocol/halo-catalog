@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BackupInfo, DetectedFolder, Settings, WalletInfo } from "../../shared/api.js";
+import type { BackupInfo, DetectedFolder, Settings, TrustedPublisher, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, errorText, Notice } from "../ui.js";
 
 export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
@@ -128,6 +128,16 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </div>
           <small className="hint">To earn points from outside your home network, enter your public IP here and forward the listening port on your router.</small>
           <label className="check">
+            <input type="checkbox" checked={form.dht} onChange={(e) => set({ dht: e.target.checked })} name="dht" />
+            <span>Also find people sharing through the BitTorrent network (DHT), so downloads keep working when indexers are down</span>
+          </label>
+          {form.engine.kind === "transmission" && (
+            <small className="hint">
+              With Transmission, others find you through its own DHT, but indexers can't confirm the address is yours, so you aren't counted as
+              sharing and don't earn points. The built-in engine does both.
+            </small>
+          )}
+          <label className="check">
             <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
             <span>Start Halo Models when I log in (it opens in the menu bar)</span>
           </label>
@@ -141,6 +151,19 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </button>
         </div>
       </form>
+
+      <TrustedSection
+        trusted={form.trusted}
+        onSave={async (trusted) => {
+          setError(null);
+          try {
+            const next = await api().saveSettings({ ...(await api().getSettings()), trusted });
+            setForm({ ...form, trusted: next.trusted });
+          } catch (e) {
+            setError(errorText(e));
+          }
+        }}
+      />
 
       <FoldersSection
         folders={form.modelFolders}
@@ -267,6 +290,57 @@ function FoldersSection({
           Add a folder…
         </button>
       </div>
+    </fieldset>
+  );
+}
+
+function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSave: (t: TrustedPublisher[]) => Promise<void> }) {
+  const [address, setAddress] = useState("");
+  const [label, setLabel] = useState("");
+  return (
+    <fieldset className="form" data-section="trusted">
+      <legend>Trusted publishers</legend>
+      <p className="small muted">
+        Models published or vouched for by these addresses show as Verified in Discover and come first. Anyone can publish anything, so
+        everything else stays visible, marked Unverified, and asks before downloading. A model also counts as verified when this Mac checks
+        that its files are exactly the official release (on Hugging Face, ModelScope or the Ollama library).
+      </p>
+      {trusted.length > 0 ? (
+        <ul className="list compact" data-testid="trusted-list">
+          {trusted.map((t) => (
+            <li key={t.address} className="row">
+              <div className="row-main">
+                <div className="row-title">{t.label || "No name"}</div>
+                <div className="row-sub small muted">
+                  <code>{t.address}</code>
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void onSave(trusted.filter((x) => x.address !== t.address))}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="small">You don't trust any publisher yet.</p>
+      )}
+      <form
+        className="field-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!address.trim()) return;
+          void onSave([...trusted, { address: address.trim(), label: label.trim() }]).then(() => {
+            setAddress("");
+            setLabel("");
+          });
+        }}
+      >
+        <input value={address} placeholder="0x… publisher address" aria-label="Publisher address" spellCheck={false} onChange={(e) => setAddress(e.target.value)} name="trusted-address" />
+        <input value={label} placeholder="Name (optional)" aria-label="Publisher name" onChange={(e) => setLabel(e.target.value)} name="trusted-label" />
+        <button type="submit" className="btn btn-ghost" disabled={!address.trim()}>
+          Trust
+        </button>
+      </form>
     </fieldset>
   );
 }

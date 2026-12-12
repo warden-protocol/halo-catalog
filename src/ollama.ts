@@ -208,6 +208,36 @@ export async function installOllamaModel(
 
 /** Ollama refuses split GGUF models below this version (server/create_split_gguf.go). */
 export const SPLIT_GGUF_MIN_OLLAMA = "0.35.0";
+/** Before this, Ollama ignores a GGUF's own chat template when the model has no Go template, and chats badly. */
+export const GGUF_TEMPLATE_MIN_OLLAMA = "0.30.0";
+
+/** Compare dotted versions ("0.30.2" vs "0.35.0"); pre-release suffixes are ignored. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.replace(/^v/, "").split(/[-+]/)[0]!.split(".").map((x) => Number(x) || 0);
+  const pb = b.replace(/^v/, "").split(/[-+]/)[0]!.split(".").map((x) => Number(x) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return Math.sign(d);
+  }
+  return 0;
+}
+
+/**
+ * The Ollama version a model installed by this tool needs: 0.35 for a split GGUF, 0.30 for a
+ * plain GGUF (it relies on the GGUF's own chat template), nothing extra for an Ollama model
+ * copied with its own manifest.
+ */
+export function requiredOllamaVersion(kind: "ollama" | "files" | "repo", weightsFiles: number): string | null {
+  if (kind === "ollama") return null;
+  return weightsFiles > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA;
+}
+
+/** A plain warning when the running Ollama is older than `required`; null when fine or unknown. */
+export function ollamaVersionWarning(running: string | null, required: string | null): string | null {
+  if (!required || !running) return null;
+  if (compareVersions(running, required) >= 0) return null;
+  return `Your Ollama is version ${running}; this model needs Ollama ${required} or later to run properly. Update Ollama from ollama.com/download.`;
+}
 
 /**
  * The config blob `ollama create` writes for a GGUF model (types/model/config.go ConfigV2,

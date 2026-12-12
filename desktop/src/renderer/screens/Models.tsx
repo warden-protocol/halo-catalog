@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BalanceInfo, LocalModel, ModelSource, OllamaStatus, WalletInfo } from "../../shared/api.js";
+import type { BalanceInfo, LocalModel, ModelSource, OllamaStatus, SourceView, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Toggle } from "../ui.js";
 import { ReachPanel, useReach } from "../reach.js";
 
@@ -96,6 +96,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                 <div className="row-sub">
                   <StatusLine m={m} />
                 </div>
+                <SourceCheck id={m.id} />
               </div>
               <Toggle
                 label={`Share ${m.name}`}
@@ -111,6 +112,45 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
         })}
       </ul>
     </section>
+  );
+}
+
+/** "Matches official release …" / "No known source", on demand (it may hash files and ask the upstream). */
+function SourceCheck({ id }: { id: string }) {
+  const [state, setState] = useState<"idle" | "busy" | SourceView>("idle");
+  const [error, setError] = useState<string | null>(null);
+  if (state === "idle")
+    return (
+      <button
+        type="button"
+        className="link small"
+        data-action="check-source"
+        onClick={() => {
+          setState("busy");
+          setError(null);
+          api()
+            .findSource(id)
+            .then(setState, (e) => {
+              setError(errorText(e));
+              setState("idle");
+            });
+        }}
+      >
+        {error ? `Couldn't check (${error}). Try again` : "Check where it comes from"}
+      </button>
+    );
+  if (state === "busy") return <div className="small busy-text">Comparing its fingerprints with official releases…</div>;
+  return (
+    <div className="small" data-source-verdict>
+      <span className={state.official ? "ok" : "muted"}>
+        {state.official && <span className="dot dot-ok" />} {state.verdict}
+      </span>
+      {state.details.map((d, i) => (
+        <div key={i} className="muted">
+          {d}
+        </div>
+      ))}
+    </div>
   );
 }
 

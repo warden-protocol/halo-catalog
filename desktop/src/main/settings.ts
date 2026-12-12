@@ -1,7 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { isAddress } from "ethers";
-import type { EngineChoice, Settings } from "../shared/api.js";
+import { getAddress, isAddress } from "ethers";
+import { parseTrustedList } from "../../../src/trust.js";
+import type { EngineChoice, Settings, TrustedPublisher } from "../shared/api.js";
 
 // Build-time defaults for a tester round, injected by scripts/build.cjs (esbuild `define`)
 // from HALO_MODELS_DEFAULT_{INDEXERS,REGISTRY,RPC} present when the app is built. They are
@@ -9,11 +10,13 @@ import type { EngineChoice, Settings } from "../shared/api.js";
 declare const __HALO_DEFAULT_INDEXERS__: string | undefined;
 declare const __HALO_DEFAULT_REGISTRY__: string | undefined;
 declare const __HALO_DEFAULT_RPC__: string | undefined;
+declare const __HALO_DEFAULT_TRUSTED__: string | undefined;
 
 const built = {
   indexers: typeof __HALO_DEFAULT_INDEXERS__ === "string" ? __HALO_DEFAULT_INDEXERS__ : "",
   registry: typeof __HALO_DEFAULT_REGISTRY__ === "string" ? __HALO_DEFAULT_REGISTRY__ : "",
   rpc: typeof __HALO_DEFAULT_RPC__ === "string" ? __HALO_DEFAULT_RPC__ : "",
+  trusted: typeof __HALO_DEFAULT_TRUSTED__ === "string" ? __HALO_DEFAULT_TRUSTED__ : "",
 };
 
 /** mainnet.base.org rate-limits eth_getLogs ("request limit reached"), so default to a public node that doesn't. */
@@ -37,7 +40,26 @@ export const DEFAULT_SETTINGS: Settings = {
   startAtLogin: false,
   shared: [],
   modelFolders: [],
+  // Comma-separated "0xaddress[:label]" (HALO_MODELS_TRUSTED at run time, HALO_MODELS_DEFAULT_TRUSTED at build time).
+  trusted: parseTrustedList(pick(process.env.HALO_MODELS_TRUSTED, built.trusted, "")),
+  dht: process.env.HALO_MODELS_DHT !== "0",
 };
+
+export const MAX_TRUSTED = 100;
+
+function validateTrusted(input: unknown): TrustedPublisher[] {
+  if (!Array.isArray(input)) return [];
+  const out: TrustedPublisher[] = [];
+  for (const t of input.slice(0, MAX_TRUSTED * 2)) {
+    const address = String((t as TrustedPublisher)?.address ?? "").trim();
+    if (!isAddress(address)) throw new Error(`"${String(address).slice(0, 60)}" isn't a valid 0x… address.`);
+    const label = String((t as TrustedPublisher)?.label ?? "").trim().slice(0, 60);
+    const a = getAddress(address);
+    if (!out.some((x) => x.address === a)) out.push({ address: a, label });
+  }
+  if (out.length > MAX_TRUSTED) throw new Error(`At most ${MAX_TRUSTED} trusted publishers.`);
+  return out;
+}
 
 function isHttpUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2048) return false;
@@ -91,6 +113,8 @@ export function validateSettings(input: unknown): Settings {
     startAtLogin: s.startAtLogin === true,
     shared: [...new Set(shared)],
     modelFolders: [...new Set(modelFolders)],
+    trusted: validateTrusted(s.trusted),
+    dht: s.dht !== false,
   };
 }
 

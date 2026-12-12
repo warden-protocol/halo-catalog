@@ -668,6 +668,65 @@ p {
 .badge-unverified {
   --dot: var(--spectrum-2);
 }
+.badge-revoked {
+  --dot: var(--spectrum-4);
+  color: var(--err);
+}
+.badge-revoked::before {
+  opacity: 1;
+}
+.section-title {
+  font-size: 14px;
+  margin: 8px 0 0;
+}
+.unverified-section {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.unverified-section > summary {
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.model-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.model-detail h5 {
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--slate);
+}
+.detail-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.template {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--mist);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.template-differs {
+  border-color: var(--warn);
+}
 .progress {
   height: 8px;
   background: var(--wash);

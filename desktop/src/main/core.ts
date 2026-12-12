@@ -11,7 +11,7 @@ import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import { join } from "node:path";
 import { formatEther, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
-import type { CatalogEntry } from "../../../src/api.js";
+import type { CatalogEntry, ModelDetail } from "../../../src/api.js";
 import { IndexerClient } from "../../../src/client.js";
 import { publishModel } from "../../../src/commands/publish.js";
 import { pullModel } from "../../../src/commands/pull.js";
@@ -30,10 +30,40 @@ import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFol
 import { downloadHfModel, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
 import { hfHubCache } from "../../../src/hfcache.js";
 import type { InstallTarget } from "../../../src/install.js";
-import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, type GgufFileInput, type RepoUpstream, type Upstream } from "../../../src/manifest.js";
+import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, upstreamOf, type GgufFileInput, type ModelManifestBody, type RepoUpstream, type SignedManifest, type Upstream } from "../../../src/manifest.js";
+import { lookalikeWarning } from "../../../src/lookalike.js";
+import { checkUpstream } from "../../../src/indexer/witness.js";
+import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
+import {
+  assess,
+  checkOllamaLibrary,
+  checkUpstreamMatch,
+  findSource as findSourceByHash,
+  trustedVouchers,
+  trustLabel,
+  trustMap,
+  unverifiedExplanation,
+  verifiedSet,
+  type TrustMap,
+  type UpstreamCheck,
+} from "../../../src/trust.js";
 import { hashRepoFiles, repoHashesKnown, scanRepoFolder, type LocalRepoModel } from "../../../src/repos.js";
 import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, searchHf, type GetOption, type SourceListing } from "../../../src/sources/index.js";
-import { blobPath, listLocalModels, MEDIA_MODEL, MEDIA_PROJECTOR, modelsRoot, parseModelName, readOllamaManifest } from "../../../src/ollama.js";
+import {
+  blobPath,
+  DEFAULT_HOST,
+  digestHex,
+  listLocalModels,
+  MEDIA_MODEL,
+  MEDIA_PROJECTOR,
+  modelsRoot,
+  ollamaVersionWarning,
+  parseModelName,
+  readOllamaManifest,
+  requiredOllamaVersion,
+  GGUF_TEMPLATE_MIN_OLLAMA,
+  SPLIT_GGUF_MIN_OLLAMA,
+} from "../../../src/ollama.js";
 import { readTorrent } from "../../../src/torrent.js";
 import { isPrivateAddress, localIPv4, openRouterPort, routerHelp, type PortMapping } from "../../../src/reach.js";
 import type {
@@ -41,6 +71,10 @@ import type {
   BalanceInfo,
   CatalogItem,
   CatalogResult,
+  IndexerConsistency,
+  ModelDetailView,
+  SourceView,
+  UpstreamCheckState,
   DetectedFolder,
   DownloadStatus,
   GetOptionView,
@@ -111,7 +145,14 @@ export class Core {
   private reachTimer: NodeJS.Timeout | null = null;
   private shares = new Map<string, ShareEntry>();
   private filesIdCache = new Map<string, { size: number; filesId: string | null; ggufFilesId: string | null; notShareable: string | null }>();
-  private catalogCache: { at: number; key: string; entries: CatalogEntry[]; unreachable: string[] } | null = null;
+  private catalogCache: { at: number; key: string; entries: CatalogEntry[]; unreachable: string[]; consistency: IndexerConsistency | null } | null = null;
+  /** The app's own upstream checks, by manifestHash (commit-pinned results are kept; "couldn't tell" expires). */
+  private upstreamChecks = new Map<string, { check: UpstreamCheck | null; at: number }>();
+  private upstreamRunning = new Map<string, Promise<UpstreamCheck | null>>();
+  private readonly upstreamFile: string;
+  private upstreamLoaded: Promise<void>;
+  private detailCache = new Map<string, { at: number; detail: ModelDetail }>();
+  private templateCache = new Map<string, { text: string | null; at: number }>();
   private downloadsById = new Map<string, DownloadStatus>();
   private announceTimer: NodeJS.Timeout | null = null;
   private readonly log: (msg: string) => void;
@@ -131,6 +172,15 @@ export class Core {
     this.hashCacheLoaded = this.hashCache.load();
     this.linkDir = join(opts.dataDir, "seed-links");
     this.recordsFile = join(opts.dataDir, "gguf-installs.json");
+    this.upstreamFile = join(opts.dataDir, "upstream-checks.json");
+    this.upstreamLoaded = readFile(this.upstreamFile, "utf8").then(
+      (raw) => {
+        for (const [k, v] of Object.entries(JSON.parse(raw) as Record<string, { check: UpstreamCheck | null; at: number }>)) {
+          if (v && typeof v.at === "number") this.upstreamChecks.set(k, v);
+        }
+      },
+      () => {},
+    );
     this.recordsLoaded = readFile(this.recordsFile, "utf8").then(
       (raw) => {
         const obj = JSON.parse(raw) as Record<string, GgufRecord>;
@@ -161,6 +211,26 @@ export class Core {
   private indexer(): IndexerClient | null {
     const urls = this.opts.settings().indexers;
     return urls.length ? new IndexerClient(urls, 10_000) : null;
+  }
+
+  private trusted(): TrustMap {
+    return trustMap(this.opts.settings().trusted ?? []);
+  }
+
+  /** The running Ollama's version, or null when it isn't running. */
+  private async ollamaVersion(): Promise<string | null> {
+    return fetch(`${OLLAMA_API}/api/version`, { signal: AbortSignal.timeout(1500) })
+      .then((r) => (r.ok ? (r.json() as Promise<{ version?: string }>) : null))
+      .then((j) => (typeof j?.version === "string" ? j.version : null))
+      .catch(() => null);
+  }
+
+  /** What to tell someone installing a GGUF into Ollama: too old, or (not running) which version it needs. */
+  private async ollamaWarning(required: string | null): Promise<string | undefined> {
+    if (!required) return undefined;
+    const running = await this.ollamaVersion();
+    if (running) return ollamaVersionWarning(running, required) ?? undefined;
+    return `Ollama isn't running, so its version couldn't be checked. This model needs Ollama ${required} or later.`;
   }
 
   // ── Ollama ──────────────────────────────────────────────────────────────
@@ -310,9 +380,9 @@ export class Core {
 
   // ── Catalog ─────────────────────────────────────────────────────────────
 
-  private async fetchCatalog(q: string, maxAgeMs = 15_000): Promise<{ entries: CatalogEntry[]; unreachable: string[] }> {
+  private async fetchCatalog(q: string, maxAgeMs = 15_000): Promise<{ entries: CatalogEntry[]; unreachable: string[]; consistency: IndexerConsistency | null }> {
     const indexer = this.indexer();
-    if (!indexer) return { entries: [], unreachable: [] };
+    if (!indexer) return { entries: [], unreachable: [], consistency: null };
     const key = `${indexer.urls.join(",")}|${q}`;
     if (this.catalogCache && this.catalogCache.key === key && Date.now() - this.catalogCache.at < maxAgeMs) {
       return this.catalogCache;
@@ -321,9 +391,94 @@ export class Core {
     const health = await indexer.health();
     const up = health.filter((h) => h.ok).map((h) => h.url);
     const unreachable = health.filter((h) => !h.ok).map((h) => h.url);
-    const entries = up.length ? await new IndexerClient(up, 10_000).catalog(q || undefined).catch(() => []) : [];
-    this.catalogCache = { at: Date.now(), key, entries, unreachable };
-    return { entries, unreachable };
+    const client = up.length ? new IndexerClient(up, 10_000) : null;
+    const entries = client ? await client.catalog(q || undefined).catch(() => []) : [];
+    const consistency = client ? await this.consistency(client, health).catch(() => null) : null;
+    this.catalogCache = { at: Date.now(), key, entries, unreachable, consistency };
+    return { entries, unreachable, consistency };
+  }
+
+  /**
+   * Do the indexers agree? Each reports a fingerprint of what it derived from the chain up to
+   * its synced block. Compare them at the lowest block they all reached (asking the ones ahead
+   * for their fingerprint at that block).
+   */
+  private async consistency(client: IndexerClient, health: Awaited<ReturnType<IndexerClient["health"]>>): Promise<IndexerConsistency | null> {
+    const withFp = health.filter((h) => h.ok && h.value?.fingerprint && typeof h.value.fingerprintBlock === "number");
+    if (withFp.length < 2) return null;
+    const block = Math.min(...withFp.map((h) => h.value!.fingerprintBlock!));
+    const indexers = await Promise.all(
+      withFp.map(async (h) => {
+        const fp = h.value!.fingerprintBlock === block ? h.value!.fingerprint! : await client.fingerprintAt(h.url, block).then((r) => r.fingerprint, () => null);
+        return { url: h.url, syncedBlock: h.value!.syncedBlock, fingerprint: fp };
+      }),
+    );
+    const known = new Set(indexers.map((i) => i.fingerprint).filter(Boolean));
+    return { agree: known.size <= 1, block, indexers };
+  }
+
+  // ── Trust ───────────────────────────────────────────────────────────────
+
+  private async detail(filesId: string, maxAgeMs = 60_000): Promise<ModelDetail | null> {
+    const hit = this.detailCache.get(filesId.toLowerCase());
+    if (hit && Date.now() - hit.at < maxAgeMs) return hit.detail;
+    const indexer = this.indexer();
+    if (!indexer) return null;
+    const detail = await indexer.model(filesId);
+    if (detail) this.detailCache.set(filesId.toLowerCase(), { at: Date.now(), detail });
+    return detail;
+  }
+
+  /** Commit-pinned answers never change; "couldn't tell" is retried after 10 min, a moving Ollama tag after 6 h. */
+  private checkFresh(v: { check: UpstreamCheck | null; at: number }, body: ModelManifestBody): boolean {
+    const age = Date.now() - v.at;
+    if (!v.check || v.check.match === null) return age < 10 * 60_000;
+    if (!upstreamOf(body)) return age < 6 * 3600_000;
+    return true;
+  }
+
+  /** The app's own comparison of a verified manifest with its upstream (cached on disk). */
+  private async upstreamCheck(m: SignedManifest): Promise<UpstreamCheck | null> {
+    await this.upstreamLoaded;
+    const key = m.manifestHash.toLowerCase();
+    const cached = this.upstreamChecks.get(key);
+    if (cached && this.checkFresh(cached, m.body)) return cached.check;
+    let running = this.upstreamRunning.get(key);
+    if (!running) {
+      running = checkUpstreamMatch(m.body, { hfToken: this.opts.hfToken?.() })
+        .catch(() => null)
+        .then(async (check) => {
+          this.upstreamChecks.set(key, { check, at: Date.now() });
+          this.upstreamRunning.delete(key);
+          await this.saveUpstreamChecks().catch(() => undefined);
+          return check;
+        });
+      this.upstreamRunning.set(key, running);
+    }
+    return running;
+  }
+
+  private async saveUpstreamChecks(): Promise<void> {
+    await mkdir(this.opts.dataDir, { recursive: true });
+    const tmp = `${this.upstreamFile}.tmp`;
+    await writeFile(tmp, JSON.stringify(Object.fromEntries(this.upstreamChecks)));
+    await rename(tmp, this.upstreamFile);
+  }
+
+  /** The upstream check for a catalog entry's canonical manifest (fetches and verifies the detail first). */
+  private async entryUpstream(e: CatalogEntry): Promise<UpstreamCheck | null> {
+    const detail = await this.detail(e.filesId).catch(() => null);
+    const a = detail ? assess(detail, e.filesId, this.trusted()) : null;
+    if (!a?.manifest) {
+      // Nothing we could verify: remember that briefly, so the list stops waiting for it.
+      this.upstreamChecks.set(e.manifestHash.toLowerCase(), { check: null, at: Date.now() });
+      return null;
+    }
+    return this.upstreamCheck(a.manifest);
+  }
+
+  private cachedUpstream(manifestHash: string): UpstreamCheck | null | undefined {
+    return this.upstreamChecks.get(manifestHash.toLowerCase())?.check;
   }
 
   private async catalogIds(): Promise<Set<string>> {
@@ -333,7 +488,17 @@ export class Core {
 
   async catalog(query: string): Promise<CatalogResult> {
     const indexer = this.indexer();
-    const { entries, unreachable } = await this.fetchCatalog(query.trim(), 5_000);
+    const { entries, unreachable, consistency } = await this.fetchCatalog(query.trim(), 5_000);
+    await this.upstreamLoaded;
+    const trusted = this.trusted();
+    // Upstream checks for entries no trusted address vouches for: run in the background, waiting
+    // briefly so most of the list arrives already checked. Results are cached on disk.
+    const needCheck = entries.filter((e) => !e.revoked && trustedVouchers(e, trusted).length === 0 && (e.upstream || e.kind === "ollama" || e.kind === undefined));
+    const pending = needCheck.filter((e) => this.cachedUpstream(e.manifestHash) === undefined).slice(0, 24);
+    if (pending.length) {
+      const all = Promise.all(pending.map((e) => this.entryUpstream(e).catch(() => null)));
+      await Promise.race([all, new Promise((r) => setTimeout(r, 3_000))]);
+    }
     const installed = new Set<string>();
     for (const m of await listLocalModels(this.root)) {
       const id = await this.identify(m.name, m.size);
@@ -348,26 +513,209 @@ export class Core {
       const x = await this.repoFilesId(rm).catch(() => null);
       if (x) installed.add(x.toLowerCase());
     }
-    const items: CatalogItem[] = entries.map((e) => ({
-      filesId: e.filesId,
-      name: e.name,
-      format: e.kind === "files" ? "gguf" : e.kind === "repo" ? "safetensors" : "ollama",
-      license: e.license,
-      licenseRedistributable: e.licenseRedistributable ?? licenseIsRedistributable(e.license),
-      size: e.totalSize,
-      seeders: e.seeders,
-      upstream: e.upstream ?? null,
-      trust:
-        e.upstreamVerified === true
-          ? { kind: "verified-upstream" }
-          : e.attesters.length >= 2
-            ? { kind: "vouched", operators: e.attesters.length }
-            : { kind: "unverified" },
-      installed: installed.has(e.filesId.toLowerCase()),
-      indexer: indexer?.urls[0] ?? "",
-    }));
-    items.sort((a, b) => b.seeders - a.seeders || a.name.localeCompare(b.name));
-    return { items, unreachable };
+    const items: CatalogItem[] = entries.map((e) => {
+      // A trusted publisher names its own build.
+      const named = e.manifests?.find((m) => !m.revoked && trusted.has(m.publisher)) ?? null;
+      const by = e.revoked ? [] : trustedVouchers(e, trusted);
+      const check = this.cachedUpstream(e.manifestHash);
+      const hasUpstream = !!e.upstream || e.kind === "ollama" || e.kind === undefined;
+      const upstreamCheck: UpstreamCheckState = !hasUpstream
+        ? "none"
+        : check === undefined
+          ? by.length
+            ? "none"
+            : "checking"
+          : check === null || check.match === null
+            ? check === null && !e.upstream
+              ? "none"
+              : "unknown"
+            : check.match
+              ? "match"
+              : "mismatch";
+      const trust: CatalogItem["trust"] = e.revoked
+        ? { kind: "revoked" }
+        : by.length
+          ? { kind: "trusted", by: by.map((a) => trustLabel(trusted, a)) }
+          : upstreamCheck === "match"
+            ? { kind: "verified-upstream", source: check!.source }
+            : { kind: "unverified" };
+      const name = named?.name ?? e.name;
+      return {
+        filesId: e.filesId,
+        name,
+        format: e.kind === "files" ? "gguf" : e.kind === "repo" ? "safetensors" : "ollama",
+        license: named?.license ?? e.license,
+        licenseRedistributable: licenseIsRedistributable(named?.license ?? e.license),
+        size: e.totalSize,
+        seeders: e.seeders,
+        claimedSeeders: e.claimedSeeders ?? 0,
+        upstream: e.upstream ?? null,
+        trust,
+        verified: trust.kind === "trusted" || trust.kind === "verified-upstream",
+        upstreamCheck,
+        attesters: e.attesters.length,
+        publishersDisagree: e.publishersDisagree ?? false,
+        lookalike: lookalikeWarning(name, e.upstream?.replace(/^(huggingface|modelscope):/, "") ?? null),
+        installed: installed.has(e.filesId.toLowerCase()),
+        indexer: indexer?.urls[0] ?? "",
+      };
+    });
+    // Trusted first, then confirmed official releases, then the rest; within each, people sharing, then name.
+    const tier = (i: CatalogItem) => (i.trust.kind === "trusted" ? 0 : i.trust.kind === "verified-upstream" ? 1 : i.trust.kind === "unverified" ? 2 : 3);
+    items.sort((a, b) => tier(a) - tier(b) || b.seeders - a.seeders || a.name.localeCompare(b.name));
+    return { items, unreachable, consistency };
+  }
+
+  /** Everything known about one catalog model, re-verified here: manifests, revocations, trust, upstream, chat template. */
+  async modelDetail(filesId: string): Promise<ModelDetailView> {
+    const detail = await this.detail(filesId, 10_000);
+    if (!detail) throw new Error("The indexers don't know this model any more.");
+    const trusted = this.trusted();
+    const set = verifiedSet(detail, filesId);
+    let a = assess(detail, filesId, trusted);
+    if (!a.manifest) throw new Error("None of this model's signed manifests check out.");
+    const upstream = a.reason === "trusted" || !(upstreamOf(a.manifest.body) || a.manifest.body.kind === "ollama") ? null : await this.upstreamCheck(a.manifest);
+    a = assess(detail, filesId, trusted, upstream);
+    const b = a.manifest!.body;
+    const attesters = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.attesters]));
+    const manifests = set.manifests.map((m) => {
+      const att = attesters.get(m.manifestHash.toLowerCase()) ?? [];
+      const rev = set.revocations.find((r) => r.body.publisher === m.body.publisher && r.body.revokes.includes(m.manifestHash.toLowerCase() as `0x${string}`));
+      const up = upstreamOf(m.body);
+      return {
+        manifestHash: m.manifestHash,
+        publisher: m.body.publisher,
+        publisherTrusted: trusted.has(m.body.publisher) ? trusted.get(m.body.publisher)! : null,
+        name: m.body.name,
+        license: m.body.license,
+        revoked: set.revoked.has(m.manifestHash.toLowerCase()),
+        revokeReason: rev ? rev.body.reason || "No reason given." : null,
+        attesters: att.length,
+        trustedAttesters: att.filter((x) => trusted.has(x)).map((x) => trustLabel(trusted, x)),
+        upstream: up ? `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}` : null,
+      };
+    });
+
+    // The chat template: GGUF models only, read from this Mac's copy, else from people sharing it.
+    let template: ModelDetailView["template"] = null;
+    let templateError: string | null = null;
+    let upstreamTemplate: ModelDetailView["upstreamTemplate"] = null;
+    const weights = b.files.find((f) => f.mediaType === MEDIA_MODEL);
+    if (weights) {
+      const t = await this.templateFor(weights, detail).catch((err: Error) => {
+        templateError = err.message;
+        return null;
+      });
+      template = t;
+      if (upstream?.match === true) {
+        upstreamTemplate = { text: template?.text ?? null, label: upstream.source };
+      } else if (template) {
+        const where = await upstreamGgufUrl(b, { hfToken: this.opts.hfToken?.() }).catch(() => null);
+        if (where?.size) {
+          const key = `up:${where.url}`;
+          const hit = this.templateCache.get(key);
+          const text = hit ? hit.text : await templateFromUrl(where.url, where.size, { headers: where.headers, authOrigin: where.authOrigin }).catch(() => undefined);
+          if (text !== undefined) {
+            this.templateCache.set(key, { text, at: Date.now() });
+            upstreamTemplate = { text, label: where.label };
+          }
+        }
+      }
+    }
+    return {
+      filesId,
+      name: b.name,
+      license: b.license,
+      verified: a.verified,
+      reason: a.reason,
+      trustedBy: a.trustedBy.map((x) => trustLabel(trusted, x)),
+      revoked: a.revoked,
+      publishersDisagree: a.publishersDisagree,
+      lookalike: a.lookalike,
+      upstream,
+      manifests,
+      template,
+      templateError,
+      upstreamTemplate,
+      templateDiffers: template && upstreamTemplate ? (template.text ?? "") !== (upstreamTemplate.text ?? "") : null,
+      explanation: a.verified ? null : unverifiedExplanation(a),
+      seeders: detail.entry.seeders,
+    };
+  }
+
+  /** A GGUF's chat template: from a local copy (Ollama blob or a folder file), else from peers' pieces. */
+  private async templateFor(f: { sha256: string; size: number; torrent?: { infohash: string } }, detail: ModelDetail): Promise<{ text: string | null; from: string }> {
+    const key = `sha:${f.sha256}`;
+    const hit = this.templateCache.get(key);
+    if (hit) return { text: hit.text, from: "this Mac" };
+    await this.hashCacheLoaded;
+    // Only copies whose hash is already known: never hash a big file just to show a template.
+    const local = [
+      blobPath(this.root, `sha256:${f.sha256}`),
+      ...(await this.folderModels()).models.flatMap((m) => m.files.filter((x) => x.size === f.size && (x.sha256 ?? this.hashCache.get(x)) === f.sha256).map((x) => x.path)),
+    ];
+    for (const p of local) {
+      if (!existsSync(p)) continue;
+      const text = await templateFromFile(p);
+      this.templateCache.set(key, { text, at: Date.now() });
+      return { text, from: "this Mac" };
+    }
+    if (!f.torrent) throw new Error("It isn't on this Mac, and there's no torrent to read it from.");
+    const buf = await this.indexer()?.torrent(f.torrent.infohash).catch(() => null);
+    if (!buf) throw new Error("Couldn't get its torrent to read the template.");
+    const info = await readTorrent(buf);
+    if (info.infohash !== f.torrent.infohash || info.length !== f.size) throw new Error("The torrent doesn't match the signed file.");
+    const endpoints = detail.seeders.filter((s) => s.infohashes.includes(info.infohash)).map((s) => s.endpoint);
+    const text = await templateFromPeers(endpoints, info, { timeoutMs: 20_000 });
+    this.templateCache.set(key, { text, at: Date.now() });
+    return { text, from: "people sharing it" };
+  }
+
+  /**
+   * Where does a local model come from? If it records its upstream (Hugging Face cache, a
+   * download made by this app), its files are compared with that release from here. Otherwise
+   * (or as well) the indexers are asked which shared models contain its weights, and each answer
+   * is verified here.
+   */
+  async findSource(id: string): Promise<SourceView> {
+    await this.recordsLoaded;
+    const src = await this.shareSource(id);
+    const details: string[] = [];
+    let files: Array<{ path: string; sha256: string; size: number; mediaType: string }>;
+    let body: ModelManifestBody | null = null;
+    if (src.kind === "ollama") {
+      const { manifest } = await readOllamaManifest(this.root, parseModelName(src.name));
+      files = [manifest.config, ...manifest.layers].map((l) => ({ path: `blobs/sha256-${digestHex(l.digest)}`, sha256: digestHex(l.digest), size: l.size, mediaType: l.mediaType }));
+      if (parseModelName(src.name).host === DEFAULT_HOST) body = { kind: "ollama", name: src.name, files } as unknown as ModelManifestBody;
+    } else if (src.kind === "files") {
+      const inputs = await this.filesInputs(src);
+      files = inputs.map((f) => ({ path: f.fileName, sha256: f.sha256!, size: f.size, mediaType: f.mediaType }));
+      if (src.upstream) body = { kind: "files", name: src.installName, files, upstream: src.upstream } as unknown as ModelManifestBody;
+    } else {
+      const inputs = await this.repoInputs(src);
+      files = inputs.map((f) => ({ path: f.path, sha256: f.sha256!, size: f.size, mediaType: f.path.endsWith(".safetensors") ? "application/vnd.safetensors" : "" }));
+      if (src.upstream) body = { kind: "repo", name: src.name, files, upstream: src.upstream } as unknown as ModelManifestBody;
+    }
+    if (body) {
+      const up = upstreamOf(body);
+      const match = up ? await checkUpstream(body, fetch).catch(() => null) : await checkOllamaLibrary(body);
+      const where = up ? `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}` : `the Ollama library (${src.name})`;
+      if (match === true) return { official: true, verdict: `Matches official release ${where}`, details: [`Every file has the same fingerprint as ${where}.`] };
+      if (match === false) details.push(`It says it comes from ${where}, but its files don't match that release.`);
+      else details.push(`Couldn't reach ${where} to compare.`);
+    }
+    const indexer = this.indexer();
+    const weights = files.filter((f) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors");
+    if (indexer && weights[0]) {
+      const r = await findSourceByHash(indexer, weights[0].sha256, { trusted: this.trusted(), hfToken: this.opts.hfToken?.() }).catch(() => null);
+      if (r) {
+        for (const m of r.matches.slice(0, 5)) {
+          details.push(`Shared as ${m.name} by ${m.trustedLabel !== null ? trustLabel(this.trusted(), m.publisher) : m.publisher}${m.revoked ? " (revoked)" : ""}${m.upstream ? `: ${m.upstream.detail}` : ""}`);
+        }
+        if (r.verdict !== "No known source") return { official: !!r.official, verdict: r.verdict, details };
+      }
+    }
+    return { official: false, verdict: "No known source", details };
   }
 
   // ── Torrent engine ──────────────────────────────────────────────────────
@@ -395,7 +743,17 @@ export class Core {
                 transmissionPass: s.engine.password,
                 advertise: this.advertiseHost(),
               })
-            : await createEngine({ engine: "webtorrent", port: s.listenPort, advertise: this.advertiseHost() });
+            : await createEngine({
+                engine: "webtorrent",
+                port: s.listenPort,
+                advertise: this.advertiseHost(),
+                dht: s.dht !== false && process.env.HALO_MODELS_DHT !== "0",
+                // Answers indexers' "is this address really yours?" check with this app's wallet.
+                proofSigner: {
+                  getAddress: async () => (await this.opts.signer()).address,
+                  signMessage: async (m: string) => (await this.opts.signer()).signMessage(m),
+                },
+              });
         this.engine = engine;
         this.engineError = null;
         void this.checkReach();
@@ -482,7 +840,8 @@ export class Core {
   /** Called after Settings are saved: restart the engine if anything it depends on changed. */
   async applySettings(prev: Settings, next: Settings): Promise<void> {
     this.catalogCache = null;
-    const engineKey = (s: Settings) => JSON.stringify([s.engine, s.listenPort, s.advertiseHost]);
+    this.detailCache.clear();
+    const engineKey = (s: Settings) => JSON.stringify([s.engine, s.listenPort, s.advertiseHost, s.dht]);
     if (engineKey(prev) !== engineKey(next) && this.engine) {
       const names = [...this.shares.keys()];
       await this.stopEngine();
@@ -751,15 +1110,18 @@ export class Core {
     this.opts.onDownload(s);
   }
 
-  /** Download from peers into Ollama, or (plain GGUF models) into `toFolder`. */
-  download(filesId: string, toFolder?: string): void {
+  /**
+   * Download from peers into Ollama, or (plain GGUF models) into `toFolder`. An unverified model
+   * is only downloaded with allowUnverified (the page asks first); this is checked here too.
+   */
+  download(filesId: string, toFolder?: string, allowUnverified = false): void {
     const entry = this.catalogCache?.entries.find((e) => e.filesId.toLowerCase() === filesId.toLowerCase());
     const name = entry?.name ?? filesId.slice(0, 10);
     const total = entry?.totalSize ?? 0;
     const current = this.downloadsById.get(filesId);
     if (current && current.phase !== "done" && current.phase !== "error") return;
     const indexer = this.indexer();
-    let last: DownloadStatus = { filesId, name, source: "peers", phase: "finding", downloaded: 0, total, peers: 0 };
+    let last: DownloadStatus = { filesId, name, source: "peers", phase: "finding", downloaded: 0, total, peers: 0, needsConfirm: false, message: undefined, warning: undefined };
     const emit = (patch: Partial<DownloadStatus>) => {
       last = { ...last, ...patch };
       this.emitDownload(last);
@@ -771,6 +1133,19 @@ export class Core {
     }
     void (async () => {
       try {
+        const detail = await this.detail(filesId, 10_000);
+        if (!detail) throw new Error("The indexers don't know this model any more.");
+        const trusted = this.trusted();
+        let a = assess(detail, filesId, trusted);
+        if (!a.verified && a.manifest && !a.revoked) a = assess(detail, filesId, trusted, await this.upstreamCheck(a.manifest));
+        if (!a.verified && !allowUnverified) {
+          emit({ phase: "error", needsConfirm: true, message: "This model is unverified. Confirm to download it anyway." });
+          return;
+        }
+        const mb = a.manifest!.body;
+        const intoOllama = !toFolder && mb.kind !== "repo";
+        const warning = intoOllama ? await this.ollamaWarning(requiredOllamaVersion(mb.kind, mb.files.filter((f) => f.mediaType === MEDIA_MODEL).length)) : undefined;
+        if (warning) emit({ warning });
         const engine = await this.getEngine();
         // pullModel has no progress callback yet, so watch the engine's downloads instead.
         // A Proxy keeps `instanceof WebTorrentEngine` (used by pull to add seeders as peers) true.
@@ -796,7 +1171,7 @@ export class Core {
         });
         // Repositories default to the Hugging Face cache (when they came from Hugging Face); GGUF models to Ollama.
         const target: InstallTarget | undefined = toFolder ? { kind: "folder", dir: toFolder } : entry?.kind === "repo" ? undefined : { kind: "ollama", root: this.root };
-        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, ...(target ? { target } : {}), hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
+        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, ...(target ? { target } : {}), hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
         this.filesIdCache.delete(result.name);
         const b = result.manifest.body;
         if (b.kind === "files" && result.install.target === "ollama") {
@@ -872,6 +1247,10 @@ export class Core {
     void (async () => {
       try {
         const target: InstallTarget = toFolder ? { kind: "folder", dir: toFolder } : { kind: "ollama", root: this.root };
+        if (!toFolder) {
+          const warning = await this.ollamaWarning(model.files.filter((f) => f.mediaType === MEDIA_MODEL).length > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA);
+          if (warning) emit({ warning });
+        }
         const r = await downloadHfModel(listing, model, target, {
           token: this.opts.hfToken?.(),
           onProgress: (n, total) => emit({ phase: n >= total ? "installing" : "downloading", downloaded: n }),
@@ -965,6 +1344,10 @@ export class Core {
     void (async () => {
       try {
         const target: InstallTarget = req.target === "ollama" ? { kind: "ollama", root: this.root } : req.target === "hf-cache" ? { kind: "hf-cache", cache: hfHubCache() } : { kind: "folder", dir: folder! };
+        if (req.target === "ollama" && option.kind !== "ollama") {
+          const warning = await this.ollamaWarning(option.files.filter((f) => f.mediaType === MEDIA_MODEL).length > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA);
+          if (warning) emit({ warning });
+        }
         const r = await downloadOption(listing, option, target, {
           onProgress: (n, total) => emit({ phase: option.size !== null && n >= option.size ? "installing" : "downloading", downloaded: n, total: option.size ?? total }),
         });

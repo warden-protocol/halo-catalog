@@ -17,12 +17,14 @@ for (const d of ["main", "preload", "renderer"]) mkdirSync(path.join(dist, d), {
 const external = ["electron", ...Object.keys(pkg.dependencies)];
 
 // Defaults for a tester round, taken from the environment at BUILD time (never committed):
-//   HALO_MODELS_DEFAULT_INDEXERS (comma list), HALO_MODELS_DEFAULT_REGISTRY, HALO_MODELS_DEFAULT_RPC
-// Runtime env (HALO_MODELS_INDEXERS / _REGISTRY / _RPC) still wins; saved settings win over both.
+//   HALO_MODELS_DEFAULT_INDEXERS (comma list), HALO_MODELS_DEFAULT_REGISTRY, HALO_MODELS_DEFAULT_RPC,
+//   HALO_MODELS_DEFAULT_TRUSTED (comma list of 0xaddress[:label], publishers whose models count as verified)
+// Runtime env (HALO_MODELS_INDEXERS / _REGISTRY / _RPC / _TRUSTED) still wins; saved settings win over both.
 const buildDefaults = {
   __HALO_DEFAULT_INDEXERS__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_INDEXERS ?? ""),
   __HALO_DEFAULT_REGISTRY__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_REGISTRY ?? ""),
   __HALO_DEFAULT_RPC__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_RPC ?? ""),
+  __HALO_DEFAULT_TRUSTED__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_TRUSTED ?? ""),
 };
 for (const [k, v] of Object.entries(buildDefaults)) if (v !== '""') console.log(`build default ${k.replace(/__/g, "").toLowerCase()} set`);
 

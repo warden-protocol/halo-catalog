@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CatalogItem, CatalogResult, DownloadStatus, TrustLevel } from "../../shared/api.js";
+import type { CatalogItem, CatalogResult, DownloadStatus, ModelDetailView, TrustLevel } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Progress } from "../ui.js";
 
 export function DiscoverScreen({ onOpenSettings, onOpenGet }: { onOpenSettings: () => void; onOpenGet: () => void }) {
@@ -19,6 +19,7 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet }: { onOpenSettings: 
     return api().onDownload((d) => setDownloads((prev) => ({ ...prev, [d.filesId]: d })));
   }, []);
 
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let alive = true;
     const t = window.setTimeout(() => {
@@ -37,7 +38,18 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet }: { onOpenSettings: 
       alive = false;
       window.clearTimeout(t);
     };
-  }, [query]);
+  }, [query, tick]);
+
+  // Upstream checks run in the background: look again while some are still going.
+  const checking = result?.items.some((i) => i.upstreamCheck === "checking") ?? false;
+  useEffect(() => {
+    if (!checking) return;
+    const t = window.setTimeout(() => setTick((n) => n + 1), 5000);
+    return () => window.clearTimeout(t);
+  }, [checking, result]);
+
+  const verified = result?.items.filter((i) => i.verified) ?? [];
+  const others = result?.items.filter((i) => !i.verified) ?? [];
 
   return (
     <section className="screen" id="discover">
@@ -65,32 +77,74 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet }: { onOpenSettings: 
         </Notice>
       )}
       {result && result.unreachable.length > 0 && <Notice tone="warn">Couldn't reach {result.unreachable.join(", ")}. Showing what the others returned.</Notice>}
+      {result?.consistency && !result.consistency.agree && (
+        <Notice tone="warn">
+          Your indexers disagree about what was published (compared at block {result.consistency.block}). One of them may be behind, or leaving
+          models out. Everything you download is still checked file by file.
+        </Notice>
+      )}
       {error && <Notice tone="error">{error}</Notice>}
       {result && result.items.length === 0 && !noIndexers && <Empty title={query ? "Nothing matches" : "The catalog is empty"}>{query ? "Try another name." : "Be the first: share a model from My models."}</Empty>}
-      <ul className="cards">
-        {result?.items.map((item) => (
-          <CatalogCard key={item.filesId} item={item} download={downloads[item.filesId]} />
-        ))}
-      </ul>
+      {result && result.items.length > 0 && (
+        <>
+          <h3 className="section-title" data-section="verified">
+            Verified <span className="muted small">· published by someone you trust, or matched to the official release on this Mac</span>
+          </h3>
+          {verified.length === 0 ? (
+            <p className="small muted">
+              Nothing verified{query ? " matches" : " yet"}. Add publishers you trust in{" "}
+              <button type="button" className="link" onClick={onOpenSettings}>
+                Settings
+              </button>
+              , or look through the unverified models below.
+            </p>
+          ) : (
+            <ul className="cards" data-list="verified">
+              {verified.map((item) => (
+                <CatalogCard key={item.filesId} item={item} download={downloads[item.filesId]} />
+              ))}
+            </ul>
+          )}
+          {others.length > 0 && (
+            <details className="unverified-section" data-section="unverified" open={verified.length === 0 && !!query}>
+              <summary>
+                Unverified ({others.length}) <span className="muted small">· nobody you trust vouches for these, and they couldn't be matched to an official release</span>
+              </summary>
+              <ul className="cards" data-list="unverified">
+                {others.map((item) => (
+                  <CatalogCard key={item.filesId} item={item} download={downloads[item.filesId]} />
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
     </section>
   );
 }
 
 function TrustBadge({ trust }: { trust: TrustLevel }) {
-  if (trust.kind === "verified-upstream")
+  if (trust.kind === "trusted")
     return (
-      <span className="badge badge-verified" title="The files match the original release on Hugging Face.">
-        Verified upstream
+      <span className="badge badge-verified" title={`Published or vouched for by ${trust.by.join(", ")}, whom you trust.`}>
+        Verified · {trust.by[0]}
+        {trust.by.length > 1 ? ` +${trust.by.length - 1}` : ""}
       </span>
     );
-  if (trust.kind === "vouched")
+  if (trust.kind === "verified-upstream")
     return (
-      <span className="badge badge-vouched" title="Independent operators confirmed on-chain that they hold identical files.">
-        {trust.operators} operators vouch
+      <span className="badge badge-verified" title={`This Mac checked that every file matches ${trust.source}.`}>
+        Verified · official release
+      </span>
+    );
+  if (trust.kind === "revoked")
+    return (
+      <span className="badge badge-revoked" title="The publisher withdrew this model.">
+        Revoked by publisher
       </span>
     );
   return (
-    <span className="badge badge-unverified" title="Only the publisher vouches for these files so far.">
+    <span className="badge badge-unverified" title="Nobody you trust vouches for these files, and they couldn't be matched to an official release.">
       Unverified
     </span>
   );
@@ -98,7 +152,20 @@ function TrustBadge({ trust }: { trust: TrustLevel }) {
 
 function CatalogCard({ item, download }: { item: CatalogItem; download?: DownloadStatus }) {
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState<{ toFolder: boolean } | null>(null);
   const active = download && download.phase !== "done" && download.phase !== "error";
+  const start = (toFolder: boolean, allow = false) => {
+    setError(null);
+    if (!item.verified && !allow) {
+      setConfirm({ toFolder });
+      return;
+    }
+    setConfirm(null);
+    api()
+      .download(item.filesId, toFolder, allow)
+      .catch((e) => setError(errorText(e)));
+  };
   const runCommand = download?.runCommand ?? `ollama run ${item.name}`;
   return (
     <li className="card" data-files-id={item.filesId}>
@@ -106,6 +173,9 @@ function CatalogCard({ item, download }: { item: CatalogItem; download?: Downloa
         <span className="model-name">{item.name}</span>
         <TrustBadge trust={item.trust} />
       </div>
+      {item.lookalike && <p className="small warn" data-warning="lookalike">{item.lookalike}</p>}
+      {item.publishersDisagree && <p className="small warn">Publishers disagree on this model's name or licence.</p>}
+      {item.upstreamCheck === "mismatch" && <p className="small warn">Its files don't match the release it says it comes from.</p>}
       {item.format === "gguf" && <div className="small muted">Model file (GGUF) · installs into Ollama, or save it to a folder</div>}
       {item.format === "safetensors" && <div className="small muted">Full model (safetensors) · saves to the Hugging Face cache, or a folder</div>}
       <dl className="facts">
@@ -119,12 +189,22 @@ function CatalogCard({ item, download }: { item: CatalogItem; download?: Downloa
         </div>
         <div>
           <dt>Sharing now</dt>
-          <dd>{item.seeders === 0 ? (item.upstream ? "nobody (falls back to the original)" : "nobody") : `${item.seeders} ${item.seeders === 1 ? "person" : "people"}`}</dd>
+          <dd title={item.claimedSeeders ? `${item.claimedSeeders} more not checked yet` : undefined}>
+            {item.seeders === 0 ? (item.upstream ? "nobody (falls back to the original)" : "nobody") : `${item.seeders} ${item.seeders === 1 ? "person" : "people"}`}
+          </dd>
         </div>
       </dl>
       {!item.licenseRedistributable && <p className="small warn">This licence may not allow resharing. Check it before you use the model.</p>}
       {error && <Notice tone="error">{error}</Notice>}
-      {download?.phase === "error" && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.phase === "error" && !download.needsConfirm && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
+      {(confirm || download?.needsConfirm) && (
+        <ConfirmUnverified
+          filesId={item.filesId}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => start(confirm?.toFolder ?? false, true)}
+        />
+      )}
       {active && (
         <div className="dl">
           <Progress value={download.downloaded} total={download.total} />
@@ -153,18 +233,14 @@ function CatalogCard({ item, download }: { item: CatalogItem; download?: Downloa
           </div>
         )
       )}
-      {!item.installed && download?.phase !== "done" && !active && (
+      {!item.installed && download?.phase !== "done" && !active && !confirm && !download?.needsConfirm && (
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={item.seeders === 0 && !item.upstream}
+          data-action="download"
+          disabled={item.seeders === 0 && item.claimedSeeders === 0 && !item.upstream}
           title={item.seeders === 0 ? (item.upstream ? "Nobody is sharing it right now, so it downloads from where it was published." : "Nobody is sharing this model right now.") : undefined}
-          onClick={() => {
-            setError(null);
-            api()
-              .download(item.filesId)
-              .catch((e) => setError(errorText(e)));
-          }}
+          onClick={() => start(false)}
         >
           {download?.phase === "error" ? "Try again" : "Download"}
         </button>
@@ -177,20 +253,100 @@ function CatalogCard({ item, download }: { item: CatalogItem; download?: Downloa
         </div>
       )}
       {item.format !== "ollama" && !item.installed && download?.phase !== "done" && !active && (item.seeders > 0 || !!item.upstream) && (
-        <button
-          type="button"
-          className="link small"
-          onClick={() => {
-            setError(null);
-            api()
-              .download(item.filesId, true)
-              .catch((e) => setError(errorText(e)));
-          }}
-        >
+        <button type="button" className="link small" onClick={() => start(true)}>
           Save the files to a folder instead…
         </button>
       )}
+      <button type="button" className="link small" data-action="details" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Hide details" : "Details: publishers, checks, chat template"}
+      </button>
+      {open && <ModelDetails filesId={item.filesId} />}
     </li>
+  );
+}
+
+function ConfirmUnverified({ filesId, onCancel, onConfirm }: { filesId: string; onCancel: () => void; onConfirm: () => void }) {
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => {
+    api()
+      .modelDetail(filesId)
+      .then(
+        (d) => setWhy(d.explanation),
+        () => setWhy(null),
+      );
+  }, [filesId]);
+  return (
+    <div className="panel" data-panel="confirm-unverified">
+      <h4>Download an unverified model?</h4>
+      {(why ?? "Nobody you trust has published or vouched for these files, and they couldn't be matched to an official release.\nThe download is still checked against the publisher's signed fingerprints, so it can't be swapped on the way. But the publisher could have modified the model itself, and it would still pass that check.")
+        .split("\n")
+        .map((line, i) => (
+          <p key={i}>{line}</p>
+        ))}
+      <div className="actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" data-action="confirm-unverified" onClick={onConfirm}>
+          Download anyway
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ModelDetails({ filesId }: { filesId: string }) {
+  const [d, setD] = useState<ModelDetailView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api()
+      .modelDetail(filesId)
+      .then(setD, (e) => setError(errorText(e)));
+  }, [filesId]);
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (!d) return <div className="small muted">Checking signatures, the upstream release and the chat template…</div>;
+  return (
+    <div className="model-detail" data-panel="details">
+      <p className="small">
+        {d.revoked
+          ? "Revoked by its publisher."
+          : d.reason === "trusted"
+            ? `Verified: published or vouched for by ${d.trustedBy.join(", ")}.`
+            : d.reason === "upstream"
+              ? `Verified: ${d.upstream?.detail}`
+              : "Unverified."}
+      </p>
+      {d.upstream && d.reason !== "upstream" && <p className="small muted">{d.upstream.detail}</p>}
+      {d.lookalike && <p className="small warn">{d.lookalike}</p>}
+      <h5>Published as</h5>
+      <ul className="detail-list">
+        {d.manifests.map((m) => (
+          <li key={m.manifestHash} className="small">
+            <code>{m.name}</code> · {m.license} · by{" "}
+            {m.publisherTrusted !== null ? <strong>{m.publisherTrusted || m.publisher}</strong> : <code title={m.publisher}>{m.publisher.slice(0, 10)}…</code>}
+            {m.upstream ? ` · from ${m.upstream}` : ""}
+            {m.attesters ? ` · ${m.attesters} other address${m.attesters === 1 ? "" : "es"} vouched${m.trustedAttesters.length ? ` (incl. ${m.trustedAttesters.join(", ")})` : ""}` : ""}
+            {m.revoked && <span className="warn"> · Revoked by publisher: {m.revokeReason}</span>}
+          </li>
+        ))}
+      </ul>
+      {d.publishersDisagree && <p className="small warn">Publishers gave these same files different names or licences. The one shown comes from {d.reason === "trusted" ? "the publisher you trust" : "the earliest publisher"}.</p>}
+      <h5>Chat template</h5>
+      {d.template ? (
+        <>
+          {d.templateDiffers && (
+            <p className="small warn" data-warning="template">
+              This template is different from the one in {d.upstreamTemplate?.label}. A changed template can change how the model behaves.
+            </p>
+          )}
+          {d.templateDiffers === false && <p className="small muted">Same as {d.upstreamTemplate?.label}.</p>}
+          <pre className={`template${d.templateDiffers ? " template-differs" : ""}`}>{d.template.text ?? "(none: the model has no chat template)"}</pre>
+          <p className="small muted">Read from {d.template.from}.</p>
+        </>
+      ) : (
+        <p className="small muted">{d.templateError ? `Couldn't read it: ${d.templateError}` : "Not a GGUF model: its template is in tokenizer_config.json."}</p>
+      )}
+    </div>
   );
 }
 

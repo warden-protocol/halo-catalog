@@ -26,6 +26,10 @@ writeFileSync(join(hfRepo, "blobs", hfSha), hfBytes);
 symlinkSync(`../../blobs/${hfSha}`, join(hfRepo, "snapshots", hfCommit, "Tiny-Q4_K_M.gguf"));
 process.env.HF_HUB_CACHE = hfHub;
 
+// A publisher the tester trusts (a placeholder address, set like a build-time default would be).
+const TRUSTED = "0x1111111111111111111111111111111111111111";
+process.env.HALO_MODELS_TRUSTED = `${TRUSTED}:Test Lab`;
+
 // Fake indexer. The fixture's filesId is learned from the app itself, then served back.
 let localFilesId = null;
 const remoteId = "0x" + "ab".repeat(32);
@@ -38,11 +42,19 @@ const server = createServer((req, res) => {
   const json = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (url.pathname === "/health") return json(200, { ok: true, registry: "0x0", chainId: 8453, syncedBlock: 1 });
   if (url.pathname === "/catalog") {
-    const all = [entry(remoteId, "remote-model:7b", { attesters: ["0x1", "0x2", "0x3"], seeders: 5 })];
+    const all = [
+      entry(remoteId, "remote-model:7b", {
+        attesters: [TRUSTED, "0x2", "0x3"],
+        publishers: [TRUSTED],
+        seeders: 5,
+        manifests: [{ manifestHash: "0x" + "00".repeat(32), publisher: TRUSTED, name: "remote-model:7b", license: "llama3.2", blockNumber: 1, logIndex: 0, revoked: false, attesters: [] }],
+      }),
+    ];
     if (localFilesId) all.push(entry(localFilesId, "tiny:latest", { upstreamVerified: true }));
     const q = url.searchParams.get("q");
     return json(200, q ? all.filter((e) => e.name.includes(q)) : all);
   }
+  if (url.pathname.startsWith("/models/")) return json(404, { error: "unknown model" });
   if (url.pathname === "/points") return json(200, []);
   if (url.pathname === "/challenges") return json(200, []);
   json(404, { error: "not found" });
@@ -121,13 +133,24 @@ async function run(win) {
   const cat = await js("window.haloModels.catalog('')");
   assert.deepEqual(cat.unreachable, []);
   const byName = Object.fromEntries(cat.items.map((i) => [i.name, i]));
-  assert.deepEqual(byName["remote-model:7b"].trust, { kind: "vouched", operators: 3 });
+  // Trust is the app's call: a trusted publisher makes it Verified; the indexer's own "upstream verified" claim and attester counts don't.
+  assert.deepEqual(byName["remote-model:7b"].trust, { kind: "trusted", by: ["Test Lab"] });
+  assert.equal(byName["remote-model:7b"].verified, true);
   assert.equal(byName["remote-model:7b"].installed, false);
-  assert.deepEqual(byName["tiny:latest"].trust, { kind: "verified-upstream" });
+  assert.deepEqual(byName["tiny:latest"].trust, { kind: "unverified" });
+  assert.equal(byName["tiny:latest"].verified, false);
   assert.equal(byName["tiny:latest"].installed, true);
+  assert.equal(cat.items[0].name, "remote-model:7b", "verified first");
+  assert.equal(cat.consistency, null);
   await js("document.querySelector('[data-tab=discover]').click()");
   await waitFor(() => js(`document.querySelectorAll('#discover .card').length === 2`), "catalog cards");
-  assert.equal(await js(`document.querySelector('[data-files-id="${remoteId}"] .badge').textContent`), "3 operators vouch");
+  assert.equal(await js(`document.querySelector('[data-files-id="${remoteId}"] .badge').textContent`), "Verified · Test Lab");
+  assert.equal(await js(`document.querySelectorAll('[data-list=verified] .card').length`), 1);
+  assert.equal(await js(`document.querySelectorAll('[data-section=unverified] .card').length`), 1);
+  assert.equal(await js(`document.querySelector('[data-section=unverified]').open`), false, "unverified models are collapsed but listed");
+  // The details panel opens (this fake indexer has no model details, so it says so plainly).
+  await js(`document.querySelector('[data-files-id="${remoteId}"] [data-action=details]').click()`);
+  await waitFor(() => js(`!!document.querySelector('[data-files-id="${remoteId}"] .notice-error')`), "details answer");
 
   // Activity and Settings answer; bad settings are rejected with a friendly message.
   await js("document.querySelector('[data-tab=activity]').click()");
@@ -135,11 +158,16 @@ async function run(win) {
   assert.deepEqual(activity.points, { points: 0, passed: 0, failed: 0 });
   const settings = await js("window.haloModels.getSettings()");
   assert.deepEqual(settings.indexers, [indexerUrl]);
+  assert.deepEqual(settings.trusted, [{ address: TRUSTED, label: "Test Lab" }]);
+  assert.equal(settings.dht, true);
+  const badTrust = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, trusted: [{ address: '0xnope', label: 'x' }] })).then(() => 'saved', (e) => e.message)");
+  assert.match(badTrust, /valid 0x/);
   assert.match(settings.rpcUrl, /^https?:\/\//); // fallback, or a build-time default
   const bad = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, rpcUrl: 'ftp://nope' })).then(() => 'saved', (e) => e.message)");
   assert.match(bad, /should start with http/);
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("!!document.querySelector('#save-settings')"), "settings form");
+  await waitFor(() => js("document.querySelectorAll('[data-testid=trusted-list] li').length === 1"), "trusted publishers listed");
 
   // Model folders: the HF cache is offered, can be added, and its GGUF shows up in My models.
   await waitFor(() => js("!!document.querySelector('[data-section=folders]')"), "folders section");

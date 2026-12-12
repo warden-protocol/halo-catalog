@@ -245,6 +245,11 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
           </span>
           {item.official && <span className="badge badge-verified" title="A well-known lab or model publisher.">Official</span>}
           {item.gated && <span className="badge badge-unverified" title="Needs a Hugging Face token and licence approval.">Gated</span>}
+          {item.lookalikeOf && (
+            <span className="badge badge-revoked" title={`"${author}" looks like "${item.lookalikeOf}" but isn't. Check this is the publisher you expect.`}>
+              Looks like {item.lookalikeOf}
+            </span>
+          )}
         </div>
         <div className="small muted">
           ↓ {compact(item.downloads)} · ♥ {compact(item.likes)}

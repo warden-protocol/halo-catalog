@@ -1,4 +1,4 @@
-import type { SignedManifest } from "./manifest.js";
+import type { SignedManifest, SignedRevocation } from "./manifest.js";
 import type { SignedSeedClaim } from "./protocol.js";
 import {
   TORRENT_CONTENT_TYPE,
@@ -221,26 +221,54 @@ export class IndexerClient implements IndexerApi {
 
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 
-/** Merge catalogs from several indexers by filesId (first indexer wins for names). */
+/**
+ * Merge catalogs from several indexers by filesId. Manifest summaries are unioned by hash, and
+ * the name, licence and canonical manifest are recomputed from the union the same way every
+ * indexer does (earliest manifest that isn't revoked), so the result doesn't depend on which
+ * indexer answered first. Seeders: the highest count any indexer reports.
+ */
 export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
   const out = new Map<string, CatalogEntry>();
   for (const list of lists) {
     for (const e of list) {
       const prev = out.get(e.filesId);
       if (!prev) {
-        out.set(e.filesId, { ...e, publishers: [...e.publishers], attesters: [...e.attesters] });
+        out.set(e.filesId, { ...e, publishers: [...e.publishers], attesters: [...e.attesters], ...(e.manifests ? { manifests: e.manifests.map((m) => ({ ...m })) } : {}) });
         continue;
       }
       prev.publishers = union(prev.publishers, e.publishers);
       prev.attesters = union(prev.attesters, e.attesters);
       prev.seeders = Math.max(prev.seeders, e.seeders);
+      prev.claimedSeeders = Math.max(prev.claimedSeeders ?? 0, e.claimedSeeders ?? 0);
       prev.upstreamVerified =
         prev.upstreamVerified === true || e.upstreamVerified === true
           ? true
           : prev.upstreamVerified === false || e.upstreamVerified === false
             ? false
             : null;
+      if (e.manifests) {
+        const byHash = new Map((prev.manifests ?? []).map((m) => [m.manifestHash, m]));
+        for (const m of e.manifests) {
+          const have = byHash.get(m.manifestHash);
+          if (!have) byHash.set(m.manifestHash, { ...m });
+          else {
+            have.attesters = union(have.attesters, m.attesters);
+            have.revoked = have.revoked || m.revoked;
+          }
+        }
+        prev.manifests = [...byHash.values()].sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+      }
     }
+  }
+  for (const e of out.values()) {
+    if (!e.manifests?.length) continue;
+    const live = e.manifests.filter((m) => !m.revoked);
+    const named = live[0] ?? e.manifests[0]!;
+    e.name = named.name;
+    e.license = named.license;
+    e.manifestHash = named.manifestHash;
+    e.revoked = live.length === 0;
+    e.publishersDisagree = new Set(e.manifests.map((m) => `${m.name}\u0000${m.license}`)).size > 1;
   }
   return [...out.values()];
 }
@@ -248,10 +276,12 @@ export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
 export function mergeDetails(details: ModelDetail[]): ModelDetail {
   const [first, ...rest] = details;
   const manifests = new Map<string, SignedManifest>();
+  const revocations = new Map<string, SignedRevocation>();
   const seeders = new Map<string, SeederView>();
   let torrents: string[] = [];
   for (const d of details) {
     for (const m of d.manifests) if (!manifests.has(m.manifestHash)) manifests.set(m.manifestHash, m);
+    for (const r of d.revocations ?? []) if (!revocations.has(r.manifestHash)) revocations.set(r.manifestHash, r);
     for (const s of d.seeders) {
       const k = `${s.address}|${s.endpoint}`;
       const prev = seeders.get(k);
@@ -260,5 +290,5 @@ export function mergeDetails(details: ModelDetail[]): ModelDetail {
     torrents = union(torrents, d.torrents);
   }
   const entry = mergeCatalogs([[first!.entry], ...rest.map((d) => [d.entry])])[0]!;
-  return { entry, manifests: [...manifests.values()], seeders: [...seeders.values()], torrents };
+  return { entry, manifests: [...manifests.values()], revocations: [...revocations.values()], seeders: [...seeders.values()], torrents };
 }

@@ -65,10 +65,28 @@ function makeCore(dataDir: string, settings: Settings, key: string) {
 async function consumer() {
   const settings: Settings = JSON.parse(process.env.E2E_SETTINGS!);
   const core = makeCore(process.env.E2E_DATA!, settings, Wallet.createRandom().privateKey);
-  const cat = await core.catalog("");
-  const item = cat.items.find((i) => i.name === "tiny:latest");
+  // First without trusting anyone: unverified, so the download stops and asks for confirmation.
+  const publisher = settings.trusted[0]!;
+  settings.trusted = [];
+  let cat = await core.catalog("");
+  let item = cat.items.find((i) => i.name === "tiny:latest");
   if (!item) throw new Error(`model not in catalog: ${JSON.stringify(cat)}`);
   if (item.installed) throw new Error("should not be installed yet");
+  if (item.verified || item.trust.kind !== "unverified") throw new Error(`should be unverified without a trust list: ${JSON.stringify(item)}`);
+  core.download(item.filesId);
+  const gated = await waitFor(async () => {
+    const d = core.downloads().find((x) => x.filesId === item!.filesId);
+    return d?.phase === "error" ? d : null;
+  }, "unverified gate");
+  if (!gated.needsConfirm) throw new Error(`expected the unverified gate, got ${gated.message}`);
+  console.log(`  consumer: unverified model needs confirmation (${gated.message})`);
+  // Trusting the publisher makes it verified (and it names the model).
+  settings.trusted = [publisher];
+  cat = await core.catalog("");
+  item = cat.items.find((i) => i.name === "tiny:latest")!;
+  if (!item.verified || item.trust.kind !== "trusted") throw new Error(`should be verified by a trusted publisher: ${JSON.stringify(item.trust)}`);
+  const detail = await core.modelDetail(item.filesId);
+  if (!detail.verified || detail.reason !== "trusted" || detail.manifests.length !== 1) throw new Error(`bad detail ${JSON.stringify(detail)}`);
   core.download(item.filesId);
   const done = await waitFor(async () => {
     const d = core.downloads()[0];
@@ -84,6 +102,10 @@ async function consumer() {
   // The plain GGUF shared from Core A's model folder: install into Ollama (Ollama not running) …
   const gguf = (await core.catalog("")).items.find((i) => i.name === "e2e-tiny-q4_k_m:latest");
   if (!gguf || gguf.format !== "gguf") throw new Error(`GGUF model not in catalog: ${JSON.stringify(gguf)}`);
+  // Its chat template is read from the person sharing it (verified pieces), before anything is installed.
+  const gd = await core.modelDetail(gguf.filesId);
+  if (!gd.template || gd.template.from !== "people sharing it") throw new Error(`template not read from peers: ${JSON.stringify({ t: gd.template, e: gd.templateError })}`);
+  console.log(`  consumer: read the GGUF's chat template from peers (${gd.template.text === null ? "none" : `${gd.template.text.length} chars`})`);
   const waitDone = (id: string) =>
     waitFor(async () => {
       const d = core.downloads().find((x) => x.filesId === id);
@@ -118,13 +140,26 @@ async function main() {
     await waitFor(() => fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' }).then((r) => r.ok), "anvil");
     const registry = (await cli(["deploy-registry", "--rpc", rpc], { HALO_SHARE_PRIVATE_KEY: ANVIL_KEYS[0]! })).trim().split("\n").pop()!;
     console.log(`registry ${registry}`);
-    await cli(["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", String(base + 1), "--poll", "500", "--challenge-interval", "3000"], {}, true);
+    await cli(
+      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", String(base + 1), "--poll", "500", "--challenge-interval", "3000", "--confirmations", "0", "--allow-private-endpoints"],
+      {},
+      true,
+    );
     await waitFor(() => fetch(`${ix}/health`).then((r) => r.ok), "indexer");
 
     const rootA = join(work, "ollama-a");
     process.env.OLLAMA_MODELS = rootA;
     makeOllamaFixture(rootA);
-    const settingsA: Settings = { ...DEFAULT_SETTINGS, indexers: [ix], rpcUrl: rpc, registry, listenPort: base + 10, advertiseHost: "127.0.0.1" };
+    const settingsA: Settings = {
+      ...DEFAULT_SETTINGS,
+      indexers: [ix],
+      rpcUrl: rpc,
+      registry,
+      listenPort: base + 10,
+      advertiseHost: "127.0.0.1",
+      dht: false, // no network needed
+      trusted: [{ address: new Wallet(ANVIL_KEYS[1]!).address, label: "Core A" }],
+    };
     const a = makeCore(join(work, "data-a"), settingsA, ANVIL_KEYS[1]!);
     const folderA = join(work, "lmstudio-a", "org", "Tiny-GGUF");
     mkdirSync(folderA, { recursive: true });
@@ -137,8 +172,9 @@ async function main() {
     await a.share(m.name, "Apache-2.0");
     const shared = await waitFor(async () => (await a.listModels()).find((x) => x.shareState === "sharing" || x.shareState === "error"), "sharing");
     if (shared.shareState !== "sharing") throw new Error(`share failed: ${shared.shareMessage}`);
-    await waitFor(async () => (await a.catalog("")).items.find((i) => i.seeders > 0), "seed claim visible");
-    console.log("Core A: sharing, catalog shows a seeder");
+    // Counted once the indexer proved the endpoint is A's and A passed a piece challenge.
+    await waitFor(async () => (await a.catalog("")).items.find((i) => i.seeders > 0), "seeder proven and challenged");
+    console.log("Core A: sharing, endpoint proven, challenge passed, catalog counts a seeder");
     console.log("Core A: share a plain GGUF from a model folder (publish kind files + seed in place)");
     await a.share(fm.id, "Apache-2.0");
     const sharedGguf = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && (x.shareState === "sharing" || x.shareState === "error")), "gguf sharing");
