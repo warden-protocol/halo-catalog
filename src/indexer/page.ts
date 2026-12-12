@@ -274,7 +274,7 @@ function addr(a) { return h("span", { class: "addr", title: a }, shortAddr(a), c
 function badges(e) {
   const out = [];
   if (e.revoked) out.push(h("span", { class: "badge b-err", title: "Every manifest was withdrawn by its publisher" }, "Revoked"));
-  else if (e.upstreamVerified === true) out.push(h("span", { class: "badge b-ok", title: "Every file matches the declared upstream release" }, "Official upstream match"));
+  else if (e.upstreamVerified === true) out.push(h("span", { class: "badge b-ok", title: "Every file matches the official release a signed manifest names, checked by this indexer" }, "Verified · official release"));
   else if (e.upstreamVerified === false) out.push(h("span", { class: "badge b-err", title: "The declared upstream does not contain these files" }, "Upstream mismatch"));
   else out.push(h("span", { class: "badge b-warn", title: "No upstream declared, or not checked yet" }, "Unverified"));
   if (e.publishersDisagree) out.push(h("span", { class: "badge b-warn", title: "Manifests for these files disagree on the name or licence" }, "Publishers disagree"));
@@ -403,11 +403,24 @@ function upstreamLink(up) {
   const rev = /^[0-9a-f]{40}$/.test(up.revision || "") ? up.revision : null;
   if (up.source === "huggingface") return { url: "https://huggingface.co/" + up.repo + (rev ? "/tree/" + rev : ""), label: "huggingface.co/" + up.repo, host: "Hugging Face" };
   if (up.source === "modelscope") return { url: "https://modelscope.cn/models/" + up.repo + "/files" + (rev ? "?Revision=" + rev : ""), label: "modelscope.cn/" + up.repo, host: "ModelScope" };
+  if (up.source === "ollama" && /^[\w.-]+$/.test(up.revision || "")) {
+    const name = (up.repo.startsWith("library/") ? up.repo.slice(8) : up.repo) + ":" + up.revision;
+    return { url: "https://ollama.com/" + (up.repo.startsWith("library/") ? "library/" : "") + name, label: "ollama.com/" + name, host: "the Ollama library" };
+  }
   return null;
 }
 function upstreamOf(body) {
   const u = body && body.upstream; if (!u) return null;
   return "source" in u ? { source: u.source, repo: u.repo, revision: u.revision } : { source: u.hub, repo: u.repo, revision: u.commit };
+}
+/** The naming manifest's upstream, else one a later manifest added (one this indexer confirmed first). */
+function upstreamFor(d, named) {
+  const own = named ? upstreamOf(named.body) : null;
+  if (own) return own;
+  const sums = new Map(((d.entry && d.entry.manifests) || []).map((m) => [m.manifestHash, m]));
+  const live = (d.manifests || []).filter((m) => !(sums.get(m.manifestHash) || {}).revoked && upstreamOf(m.body));
+  const best = live.find((m) => (sums.get(m.manifestHash) || {}).upstreamVerified === true) || live[0];
+  return best ? upstreamOf(best.body) : null;
 }
 const MEDIA = {
   "application/vnd.ollama.image.model": "weights",
@@ -447,7 +460,7 @@ async function renderModel(filesId) {
   const named = (d.manifests || []).find((m) => m.manifestHash === e.manifestHash) || (d.manifests || [])[0];
   const body = named ? named.body : null;
   const files = body && Array.isArray(body.files) ? body.files : [];
-  const up = body ? upstreamOf(body) : null;
+  const up = upstreamFor(d, named);
   const link = upstreamLink(up);
   const served = new Set(d.torrents || []);
   document.title = e.name + " · Halo Catalog";
