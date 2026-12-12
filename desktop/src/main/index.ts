@@ -1,7 +1,7 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type Settings, type ShareRequest } from "../shared/api.js";
+import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
 import { Core } from "./core.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
@@ -141,6 +141,12 @@ function showWindow() {
   void window.loadFile(rendererFile);
 }
 
+async function chooseFolder(title: string): Promise<string | null> {
+  const opts = { title, properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory"> };
+  const r = window && !window.isDestroyed() ? await dialog.showOpenDialog(window, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}
+
 function syncLoginItem(on: boolean) {
   if (app.getLoginItemSettings().openAtLogin !== on) app.setLoginItemSettings({ openAtLogin: on });
 }
@@ -202,7 +208,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet) {
         await core.unshare(req.name);
         const s = settings.get();
         await settings.save({ ...s, shared: s.shared.filter((n) => n !== req.name) });
-        send(IPC.modelsChanged, (await core.listModels()).map((m) => (m.name === req.name ? { ...m, shareState: "error", shareMessage: err.message } : m)));
+        send(IPC.modelsChanged, (await core.listModels()).map((m) => (m.id === req.name ? { ...m, shareState: "error", shareMessage: err.message } : m)));
       });
     } else {
       shared.delete(req.name);
@@ -212,16 +218,60 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet) {
     return core.listModels();
   });
   handle(IPC.catalog, (q) => core.catalog(typeof q === "string" ? q.slice(0, 200) : ""));
-  handle(IPC.download, (filesId) => {
+  handle(IPC.download, async (filesId, toFolder) => {
     if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    if (toFolder === true) {
+      // The folder always comes from the native picker, never from the page.
+      const dir = await chooseFolder("Save the model files in this folder");
+      if (dir) core.download(filesId, dir);
+      return;
+    }
     core.download(filesId);
+  });
+  handle(IPC.hfList, (input) => {
+    if (typeof input !== "string" || input.length > 500) throw new Error("Bad request");
+    return core.hfList(input);
+  });
+  handle(IPC.hfDownload, async (raw) => {
+    const req = raw as HfDownloadRequest;
+    if (!req || typeof req.repo !== "string" || typeof req.commit !== "string" || typeof req.modelId !== "string") throw new Error("Bad request");
+    if (req.target === "folder") {
+      const dir = await chooseFolder("Save the model files in this folder");
+      if (dir) core.hfDownload(req, dir);
+      return;
+    }
+    core.hfDownload(req);
+  });
+  handle(IPC.detectFolders, () => core.detectFolders());
+  handle(IPC.addFolder, async (raw) => {
+    let path: string | null;
+    if (typeof raw === "string") {
+      // Only a folder the app itself detected can be added without the picker.
+      path = (await core.detectFolders()).find((f) => f.path === raw)?.path ?? null;
+      if (!path) throw new Error("Bad request");
+    } else {
+      path = await chooseFolder("Add a folder with .gguf model files");
+    }
+    const current = settings.get();
+    if (!path || current.modelFolders.includes(path)) return current;
+    const next = await settings.save({ ...current, modelFolders: [...current.modelFolders, path] });
+    void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
+    return next;
+  });
+  handle(IPC.removeFolder, async (raw) => {
+    if (typeof raw !== "string") throw new Error("Bad request");
+    const current = settings.get();
+    const next = await settings.save({ ...current, modelFolders: current.modelFolders.filter((f) => f !== raw) });
+    void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
+    return next;
   });
   handle(IPC.downloads, () => core.downloads());
   handle(IPC.activity, async () => core.activity((await wallet.signer()).address));
   handle(IPC.getSettings, () => settings.get());
   handle(IPC.saveSettings, async (raw) => {
     const prev = settings.get();
-    const next = await settings.save({ ...(raw as Settings), shared: prev.shared });
+    // Shared models and folders have their own calls; a settings save never changes them.
+    const next = await settings.save({ ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders });
     syncLoginItem(next.startAtLogin);
     await core.applySettings(prev, next);
     return next;

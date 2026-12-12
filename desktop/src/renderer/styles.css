@@ -908,3 +908,34 @@ details summary {
     transition: none;
   }
 }
+
+/* Hugging Face downloads (Discover) */
+.row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.share-offer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.share-offer select {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+}
+[data-panel="hf"] .field-row {
+  align-items: center;
+}
+[data-panel="hf"] .search {
+  margin: 0;
+}

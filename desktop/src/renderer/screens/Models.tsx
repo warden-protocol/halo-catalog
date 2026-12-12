@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import type { BalanceInfo, LocalModel, OllamaStatus, WalletInfo } from "../../shared/api.js";
+import type { BalanceInfo, LocalModel, ModelSource, OllamaStatus, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Toggle } from "../ui.js";
 
-const LICENSES = [
+export const LICENSES = [
   "llama3.3",
   "llama3.2",
   "llama3.1",
@@ -42,12 +42,12 @@ export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ol
   const toggle = async (m: LocalModel, on: boolean, license?: string) => {
     setError(null);
     if (on && !m.inCatalog && license === undefined) {
-      setPublishing(m.name);
+      setPublishing(m.id);
       return;
     }
     setPublishing(null);
     try {
-      setModels(await api().setShare({ name: m.name, on, license }));
+      setModels(await api().setShare({ name: m.id, on, license }));
     } catch (e) {
       setError(errorText(e));
     }
@@ -59,8 +59,9 @@ export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ol
         <div>
           <h2>My models</h2>
           <p className="sub">
-            Models in Ollama on this Mac{ollama ? ` (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with
-            other testers. Sharing keeps running from the menu bar when you close this window.
+            Models in Ollama on this Mac{ollama ? ` (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}, and model files in the folders you
+            add in Settings. Switch one on to share it with other testers. Files are shared where they are; nothing is copied. Sharing keeps running
+            from the menu bar when you close this window.
           </p>
         </div>
       </header>
@@ -68,19 +69,25 @@ export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ol
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
         <Empty title="No models yet">
-          Download one in Ollama (for example, <code>ollama pull llama3.2:1b</code>) or from the Discover tab, and it will show up here.
+          Download one in Ollama (for example, <code>ollama pull llama3.2:1b</code>) or from the Discover tab, or add a folder with .gguf files
+          (such as LM Studio's) in Settings, and it will show up here.
         </Empty>
       )}
       <ul className="list" data-testid="model-list">
         {models?.map((m) => {
           const on = m.shareState !== "off" && m.shareState !== "error";
           return (
-            <li key={m.name} className="row model-row" data-model={m.name}>
+            <li key={m.id} className="row model-row" data-model={m.id}>
               <div className="row-main">
                 <div className="row-title">
                   <span className="model-name">{m.name}</span>
                   <span className="pill">{formatBytes(m.size)}</span>
                   {m.inCatalog && <span className="pill pill-teal">On the network</span>}
+                </div>
+                <div className="row-sub small muted" data-location>
+                  {sourceLabel(m.source)}
+                  {m.source !== "ollama" || m.upstream ? ` · ${m.upstream ?? m.location}` : ""}
+                  {m.fileCount > 1 ? ` · ${m.fileCount} files` : ""}
                 </div>
                 <div className="row-sub">
                   <StatusLine m={m} />
@@ -88,12 +95,12 @@ export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ol
               </div>
               <Toggle
                 label={`Share ${m.name}`}
-                on={on || publishing === m.name}
+                on={on || publishing === m.id}
                 busy={BUSY.has(m.shareState)}
                 disabled={!!m.notShareable || BUSY.has(m.shareState)}
                 onChange={(v) => void toggle(m, v)}
               />
-              {publishing === m.name && <PublishPanel model={m} wallet={wallet} onCancel={() => setPublishing(null)} onPublish={(lic) => void toggle(m, true, lic)} />}
+              {publishing === m.id && <PublishPanel model={m} wallet={wallet} onCancel={() => setPublishing(null)} onPublish={(lic) => void toggle(m, true, lic)} />}
               {m.shareState === "needs-gas" && wallet && <FundPanel wallet={wallet} onRetry={() => void toggle(m, true, m.suggestedLicense)} />}
             </li>
           );
@@ -103,11 +110,18 @@ export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ol
   );
 }
 
+function sourceLabel(source: ModelSource): string {
+  if (source === "huggingface") return "From Hugging Face";
+  if (source === "folder") return "Model file";
+  return "Ollama";
+}
+
 function StatusLine({ m }: { m: LocalModel }) {
   if (m.notShareable) return <span className="muted">Can't be shared: {m.notShareable}</span>;
   switch (m.shareState) {
     case "off":
-      return <span className="muted">{m.inCatalog ? "Others already share this model. Switch on to help — no fee needed." : "New to the network."}</span>;
+      if (m.inCatalog) return <span className="muted">Others already share this model. Switch on to help — no fee needed.</span>;
+      return <span className="muted">{m.filesId ? "New to the network." : "Not checked yet. Switching it on checks the files first."}</span>;
     case "sharing":
       return (
         <span className="ok">
@@ -134,8 +148,9 @@ function PublishPanel({ model, wallet, onCancel, onPublish }: { model: LocalMode
     <div className="panel" data-panel="publish">
       <h4>Put {model.name} on the network</h4>
       <p>
-        Nobody has shared this exact model yet. Sharing it first publishes a signed list of its files, so downloaders can check every byte. That's
-        one small transaction on Base, paid from your wallet.
+        {model.filesId ? "Nobody has shared this exact model yet. Sharing it" : "If nobody has shared these exact files yet, sharing them"} first publishes
+        a signed list of its files, so downloaders can check every byte. That's one small transaction on Base, paid from your wallet.
+        {model.upstream ? ` It records that the files come from ${model.upstream} on Hugging Face, so others can see they match the original.` : ""}
       </p>
       <label className="field">
         <span>Licence</span>

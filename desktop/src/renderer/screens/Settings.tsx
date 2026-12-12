@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BackupInfo, Settings, WalletInfo } from "../../shared/api.js";
+import type { BackupInfo, DetectedFolder, Settings, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, errorText, Notice } from "../ui.js";
 
 export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
@@ -8,8 +8,10 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [backup, setBackup] = useState<BackupInfo | null>(null);
+  const [detected, setDetected] = useState<DetectedFolder[]>([]);
 
   useEffect(() => {
+    void api().detectFolders().then(setDetected, () => {});
     void api()
       .getSettings()
       .then((s) => {
@@ -140,6 +142,16 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         </div>
       </form>
 
+      <FoldersSection
+        folders={form.modelFolders}
+        detected={detected}
+        onChange={(next) => {
+          setForm({ ...form, modelFolders: next.modelFolders });
+          void api().detectFolders().then(setDetected, () => {});
+        }}
+        onError={setError}
+      />
+
       <fieldset className="form">
         <legend>Wallet</legend>
         {wallet && (
@@ -191,4 +203,72 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
       </fieldset>
     </section>
   );
+}
+
+function FoldersSection({
+  folders,
+  detected,
+  onChange,
+  onError,
+}: {
+  folders: string[];
+  detected: DetectedFolder[];
+  onChange: (s: Settings) => void;
+  onError: (msg: string) => void;
+}) {
+  const run = (p: Promise<Settings>) => p.then(onChange, (e) => onError(errorText(e)));
+  const offer = detected.filter((d) => !folders.includes(d.path));
+  const label = (path: string) => detected.find((d) => d.path === path)?.label;
+  return (
+    <fieldset className="form" data-section="folders">
+      <legend>Model folders</legend>
+      <p className="small muted">
+        Besides Ollama, the app can share .gguf model files from other folders, such as LM Studio's or your Hugging Face downloads. Files stay
+        where they are.
+      </p>
+      {folders.length > 0 && (
+        <ul className="list compact" data-testid="folder-list">
+          {folders.map((f) => (
+            <li key={f} className="row">
+              <div className="row-main">
+                <div className="row-title">{label(f) ?? "Folder"}</div>
+                <div className="row-sub small muted">
+                  <code>{tildePath(f)}</code>
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().removeFolder(f))}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {offer.length > 0 && (
+        <ul className="list compact" data-testid="folder-suggestions">
+          {offer.map((d) => (
+            <li key={d.path} className="row">
+              <div className="row-main">
+                <div className="row-title">{d.label}</div>
+                <div className="row-sub small muted">
+                  Found on this Mac · <code>{tildePath(d.path)}</code>
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().addFolder(d.path))}>
+                Add
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button type="button" className="btn btn-ghost" onClick={() => void run(api().addFolder())}>
+          Add a folder…
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+function tildePath(p: string): string {
+  return p.replace(/^\/Users\/[^/]+/, "~");
 }

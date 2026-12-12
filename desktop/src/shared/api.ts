@@ -13,8 +13,16 @@ export interface Settings {
   listenPort: number;
   advertiseHost: string;
   startAtLogin: boolean;
-  /** Names of local models the user has switched "Share" on. Restored on every launch. */
+  /** Ids of local models the user has switched "Share" on (an Ollama name, or "gguf:<path>"). Restored on every launch. */
   shared: string[];
+  /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). */
+  modelFolders: string[];
+}
+
+export interface DetectedFolder {
+  path: string;
+  label: string;
+  added: boolean;
 }
 
 export interface OllamaStatus {
@@ -48,8 +56,20 @@ export type ShareState =
   | "sharing"
   | "error";
 
+export type ModelSource = "ollama" | "folder" | "huggingface";
+
 export interface LocalModel {
+  /** Stable id used for sharing: the Ollama name, or "gguf:<path>" for a file in a folder. */
+  id: string;
+  /** Display name. */
   name: string;
+  source: ModelSource;
+  /** Where it lives, for display (e.g. "~/.lmstudio/models"). */
+  location: string;
+  /** Hugging Face repo it came from, when known. */
+  upstream: string | null;
+  /** Number of files (split parts and projectors count). */
+  fileCount: number;
   size: number;
   filesId: string | null;
   /** Why the model cannot be shared (file policy), or null if it can. */
@@ -69,6 +89,8 @@ export type TrustLevel =
 export interface CatalogItem {
   filesId: string;
   name: string;
+  /** Plain GGUF files (can also be saved into a folder) or an Ollama model. */
+  format: "gguf" | "ollama";
   license: string;
   licenseRedistributable: boolean;
   size: number;
@@ -87,14 +109,47 @@ export interface CatalogResult {
 export type DownloadPhase = "queued" | "finding" | "downloading" | "verifying" | "installing" | "done" | "error";
 
 export interface DownloadStatus {
+  /** The catalog filesId, or "hf:<repo>@<commit>:<file>" for a Hugging Face download. */
   filesId: string;
   name: string;
+  source?: "peers" | "huggingface";
   phase: DownloadPhase;
   downloaded: number;
   total: number;
   peers: number;
   message?: string;
   runCommand?: string;
+  /** Folder the files were saved into (when not installed into Ollama). */
+  savedTo?: string;
+  /** After a Hugging Face download into Ollama: the local model id to share, and a licence guess. */
+  shareId?: string;
+  suggestedLicense?: string;
+}
+
+export interface HfModelView {
+  id: string; // path of the (first) weights file in the repo
+  label: string;
+  quant: string | null;
+  size: number;
+  fileCount: number;
+  split: boolean;
+  installName: string;
+  installed: boolean;
+}
+
+export interface HfListingView {
+  repo: string;
+  commit: string;
+  models: HfModelView[];
+  incomplete: string[];
+}
+
+export interface HfDownloadRequest {
+  repo: string;
+  commit: string;
+  modelId: string;
+  /** "ollama" (default) installs into Ollama; "folder" asks for a folder and saves the files there. */
+  target: "ollama" | "folder";
 }
 
 export interface SeedingRow {
@@ -131,6 +186,7 @@ export interface Activity {
 }
 
 export interface ShareRequest {
+  /** LocalModel.id */
   name: string;
   on: boolean;
   /** Licence for a first-time publish. Ignored when the model is already in the catalog. */
@@ -154,7 +210,14 @@ export interface HaloModelsApi {
   listModels(): Promise<LocalModel[]>;
   setShare(req: ShareRequest): Promise<LocalModel[]>;
   catalog(query: string): Promise<CatalogResult>;
-  download(filesId: string): Promise<void>;
+  /** Download from peers. toFolder asks for a folder (plain GGUF models only) instead of installing into Ollama. */
+  download(filesId: string, toFolder?: boolean): Promise<void>;
+  hfList(input: string): Promise<HfListingView>;
+  hfDownload(req: HfDownloadRequest): Promise<void>;
+  detectFolders(): Promise<DetectedFolder[]>;
+  /** Opens a folder picker in the main process; returns the updated settings (unchanged if cancelled). */
+  addFolder(path?: string): Promise<Settings>;
+  removeFolder(path: string): Promise<Settings>;
   downloads(): Promise<DownloadStatus[]>;
   activity(): Promise<Activity>;
   getSettings(): Promise<Settings>;
@@ -175,6 +238,11 @@ export const IPC = {
   setShare: "hm:set-share",
   catalog: "hm:catalog",
   download: "hm:download",
+  hfList: "hm:hf-list",
+  hfDownload: "hm:hf-download",
+  detectFolders: "hm:detect-folders",
+  addFolder: "hm:add-folder",
+  removeFolder: "hm:remove-folder",
   downloads: "hm:downloads",
   activity: "hm:activity",
   getSettings: "hm:get-settings",

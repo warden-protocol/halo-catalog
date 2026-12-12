@@ -2,7 +2,8 @@
 // Launches the real main process against a temp profile, a fixture Ollama models root
 // and a fake indexer, then drives the renderer and the IPC bridge.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,18 @@ import { makeOllamaFixture } from "./fixture.mjs";
 const work = mkdtempSync(join(tmpdir(), "halo-models-smoke-"));
 const modelsRoot = join(work, "ollama");
 const fixture = makeOllamaFixture(modelsRoot);
+
+// A Hugging Face cache with one GGUF, found through HF_HUB_CACHE like a real one.
+const hfHub = join(work, "hf-hub");
+const hfRepo = join(hfHub, "models--org--Tiny-GGUF");
+const hfCommit = "c".repeat(40);
+const hfBytes = Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(32 * 1024, 3)]);
+const hfSha = createHash("sha256").update(hfBytes).digest("hex");
+mkdirSync(join(hfRepo, "blobs"), { recursive: true });
+mkdirSync(join(hfRepo, "snapshots", hfCommit), { recursive: true });
+writeFileSync(join(hfRepo, "blobs", hfSha), hfBytes);
+symlinkSync(`../../blobs/${hfSha}`, join(hfRepo, "snapshots", hfCommit, "Tiny-Q4_K_M.gguf"));
+process.env.HF_HUB_CACHE = hfHub;
 
 // Fake indexer. The fixture's filesId is learned from the app itself, then served back.
 let localFilesId = null;
@@ -127,6 +140,37 @@ async function run(win) {
   assert.match(bad, /should start with http/);
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("!!document.querySelector('#save-settings')"), "settings form");
+
+  // Model folders: the HF cache is offered, can be added, and its GGUF shows up in My models.
+  await waitFor(() => js("!!document.querySelector('[data-section=folders]')"), "folders section");
+  const detected = await js("window.haloModels.detectFolders()");
+  const hf = detected.find((d) => d.path === hfHub);
+  assert.ok(hf, "HF cache detected");
+  assert.equal(hf.added, false);
+  const rejected = await js("window.haloModels.addFolder('/etc').then(() => 'added', (e) => e.message)");
+  assert.match(rejected, /Bad request/, "only detected folders can be added without the picker");
+  const afterAdd = await js(`window.haloModels.addFolder(${JSON.stringify(hfHub)})`);
+  assert.deepEqual(afterAdd.modelFolders, [hfHub]);
+  const withFolder = await js("window.haloModels.listModels()");
+  const gguf = withFolder.find((m) => m.source === "huggingface");
+  assert.ok(gguf, "GGUF from the HF cache is listed");
+  assert.equal(gguf.name, "Tiny-Q4_K_M");
+  assert.equal(gguf.upstream, "org/Tiny-GGUF");
+  assert.match(gguf.filesId, /^0x[0-9a-f]{64}$/, "hash known from the HF blob name, no hashing");
+  assert.match(gguf.id, /^gguf:/);
+  // A settings save keeps the folders; remove takes it out again.
+  const saved = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, modelFolders: [] }))");
+  assert.deepEqual(saved.modelFolders, [hfHub]);
+  const afterRemove = await js(`window.haloModels.removeFolder(${JSON.stringify(hfHub)})`);
+  assert.deepEqual(afterRemove.modelFolders, []);
+  assert.equal((await js("window.haloModels.listModels()")).length, 1);
+
+  // Discover offers Hugging Face downloads; a bad name gets a plain answer without any network call.
+  await js("document.querySelector('[data-tab=discover]').click()");
+  await waitFor(() => js("!!document.querySelector('#hf-lookup')"), "Hugging Face panel");
+  const badHf = await js("window.haloModels.hfList('not a model').then(() => 'ok', (e) => e.message)");
+  assert.match(badHf, /Hugging Face model/);
+  await js("document.querySelector('[data-tab=settings]').click()");
 
   // Backup is available on demand only.
   const backup = await js("window.haloModels.showBackup()");

@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { isAddress } from "ethers";
 import type { EngineChoice, Settings } from "../shared/api.js";
 
@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   advertiseHost: "",
   startAtLogin: false,
   shared: [],
+  modelFolders: [],
 };
 
 function isHttpUrl(value: unknown): value is string {
@@ -76,7 +77,10 @@ export function validateSettings(input: unknown): Settings {
   } else {
     engine = { kind: "builtin" };
   }
-  const shared = Array.isArray(s.shared) ? s.shared.filter((n): n is string => typeof n === "string" && n.length < 512) : [];
+  const shared = Array.isArray(s.shared) ? s.shared.filter((n): n is string => typeof n === "string" && n.length < 4096) : [];
+  const modelFolders = Array.isArray(s.modelFolders)
+    ? s.modelFolders.filter((p): p is string => typeof p === "string" && p.length < 4096 && isAbsolute(p) && !p.includes("\0")).slice(0, 20)
+    : [];
   return {
     indexers: [...new Set(indexers)],
     rpcUrl: s.rpcUrl,
@@ -86,6 +90,7 @@ export function validateSettings(input: unknown): Settings {
     advertiseHost,
     startAtLogin: s.startAtLogin === true,
     shared: [...new Set(shared)],
+    modelFolders: [...new Set(modelFolders)],
   };
 }
 

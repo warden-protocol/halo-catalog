@@ -7,7 +7,7 @@
  *   npm run test:e2e      (needs ~/.foundry/bin/anvil)
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import { DEFAULT_SETTINGS } from "../src/main/settings.js";
 import type { Settings } from "../src/shared/api.js";
 // @ts-expect-error plain JS helper
 import { makeOllamaFixture } from "./fixture.mjs";
+import { ggufBytes } from "../../test/gguf-fixture.js";
 
 const ANVIL_KEYS = [
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -79,6 +80,31 @@ async function consumer() {
   console.log(`  consumer: ${done.message} → ${done.runCommand}`);
   const local = await core.listModels();
   if (!local.some((m) => m.name === "tiny:latest" && m.filesId === item.filesId)) throw new Error("not installed with the same filesId");
+
+  // The plain GGUF shared from Core A's model folder: install into Ollama (Ollama not running) …
+  const gguf = (await core.catalog("")).items.find((i) => i.name === "e2e-tiny-q4_k_m:latest");
+  if (!gguf || gguf.format !== "gguf") throw new Error(`GGUF model not in catalog: ${JSON.stringify(gguf)}`);
+  const waitDone = (id: string) =>
+    waitFor(async () => {
+      const d = core.downloads().find((x) => x.filesId === id);
+      if (d?.phase === "error") throw new Error(d.message);
+      return d?.phase === "done" ? d : null;
+    }, "gguf download");
+  core.download(gguf.filesId);
+  const g = await waitDone(gguf.filesId);
+  console.log(`  consumer: ${g.message} → ${g.runCommand}`);
+  const root = process.env.OLLAMA_MODELS!;
+  const manifest = JSON.parse(readFileSync(join(root, "manifests/registry.ollama.ai/library/e2e-tiny-q4_k_m/latest"), "utf8"));
+  const config = JSON.parse(readFileSync(join(root, "blobs", manifest.config.digest.replace(":", "-")), "utf8"));
+  if (config.model_format !== "gguf" || config.model_family !== "qwen2" || config.file_type !== "Q4_K_M") throw new Error(`bad config ${JSON.stringify(config)}`);
+  const after = await core.listModels();
+  const installed = after.find((m) => m.name === "e2e-tiny-q4_k_m:latest");
+  if (!installed?.inCatalog || installed.filesId !== gguf.filesId) throw new Error(`installed GGUF not matched to the catalog: ${JSON.stringify(installed)}`);
+  // … and the consumer can share it back from Ollama without publishing again.
+  await core.share(installed.id);
+  const back = await waitFor(async () => (await core.listModels()).find((m) => m.id === installed.id && (m.shareState === "sharing" || m.shareState === "error")), "reshare");
+  if (back.shareState !== "sharing") throw new Error(`reshare failed: ${back.shareMessage}`);
+  console.log("  consumer: sharing the GGUF back from Ollama");
   await core.stop();
 }
 
@@ -100,14 +126,24 @@ async function main() {
     makeOllamaFixture(rootA);
     const settingsA: Settings = { ...DEFAULT_SETTINGS, indexers: [ix], rpcUrl: rpc, registry, listenPort: base + 10, advertiseHost: "127.0.0.1" };
     const a = makeCore(join(work, "data-a"), settingsA, ANVIL_KEYS[1]!);
-    const [m] = await a.listModels();
+    const folderA = join(work, "lmstudio-a", "org", "Tiny-GGUF");
+    mkdirSync(folderA, { recursive: true });
+    writeFileSync(join(folderA, "e2e-tiny-Q4_K_M.gguf"), ggufBytes({ arch: "qwen2", fileType: 15, dataBytes: 96 * 1024 }));
+    settingsA.modelFolders = [join(work, "lmstudio-a")];
+    const [m, fm] = await a.listModels();
     if (!m || m.inCatalog) throw new Error("fixture should be new to the network");
+    if (!fm || fm.source !== "folder" || fm.filesId !== null) throw new Error(`folder model should be listed, not yet hashed: ${JSON.stringify(fm)}`);
     console.log("Core A: share (publish + seed)");
     await a.share(m.name, "Apache-2.0");
     const shared = await waitFor(async () => (await a.listModels()).find((x) => x.shareState === "sharing" || x.shareState === "error"), "sharing");
     if (shared.shareState !== "sharing") throw new Error(`share failed: ${shared.shareMessage}`);
     await waitFor(async () => (await a.catalog("")).items.find((i) => i.seeders > 0), "seed claim visible");
     console.log("Core A: sharing, catalog shows a seeder");
+    console.log("Core A: share a plain GGUF from a model folder (publish kind files + seed in place)");
+    await a.share(fm.id, "Apache-2.0");
+    const sharedGguf = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && (x.shareState === "sharing" || x.shareState === "error")), "gguf sharing");
+    if (sharedGguf.shareState !== "sharing") throw new Error(`gguf share failed: ${sharedGguf.shareMessage}`);
+    await waitFor(async () => (await a.catalog("")).items.find((i) => i.format === "gguf" && i.seeders > 0), "gguf seed claim visible");
 
     console.log("Core C (separate process): download");
     const rootC = join(work, "ollama-c");
