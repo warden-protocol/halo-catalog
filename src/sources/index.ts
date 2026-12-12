@@ -1,0 +1,281 @@
+import { unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { downloadVerified, type FetchImpl } from "../download.js";
+import { ollamaSafe, splitGgufName } from "../gguf.js";
+import { sha256File } from "../hash.js";
+import { installIntoHfCache } from "../hfcache.js";
+import { cleanStaging, installGgufFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
+import type { RepoUpstream, Upstream } from "../manifest.js";
+import { blobPath, checkLayerPolicy, installOllamaModel, MEDIA_MODEL, MEDIA_PROJECTOR } from "../ollama.js";
+import { SOURCE_NOTE } from "../repos.js";
+import { checkFileOnDisk } from "../safety.js";
+import { lookupHuggingFace } from "./huggingface.js";
+import { lookupModelScope } from "./modelscope.js";
+import { lookupOllamaLibrary } from "./ollama.js";
+import { SOURCE_LABELS, type GetOption, type InstallTargetKind, type LookupOptions, type SourceFile, type SourceKind, type SourceListing } from "./types.js";
+import { lookupDirectLink } from "./url.js";
+
+export * from "./types.js";
+export { lookupHuggingFace } from "./huggingface.js";
+export { lookupModelScope, parseModelScopeRef } from "./modelscope.js";
+export { lookupOllamaLibrary, parseOllamaLibraryRef } from "./ollama.js";
+export { lookupDirectLink, parseDirectLink } from "./url.js";
+
+/**
+ * Turn a source spec into a source and its input:
+ *   hf:org/repo[@rev] · huggingface.co/… links           → Hugging Face
+ *   ollama:llama3.1:8b · ollama.com/library/… links     → the Ollama library
+ *   modelscope:org/repo[@rev] · modelscope.cn/… links    → ModelScope
+ *   https://… (anything else)                             → a direct link to one file
+ * Returns null for a plain name (e.g. a catalog model name).
+ */
+export function parseSourceSpec(spec: string): { source: SourceKind; input: string } | null {
+  const s = spec.trim();
+  const prefix = /^(hf|huggingface|ollama|modelscope|ms):(?!\/\/)(.+)$/i.exec(s);
+  if (prefix) {
+    const p = prefix[1]!.toLowerCase();
+    const source: SourceKind = p === "hf" || p === "huggingface" ? "huggingface" : p === "ollama" ? "ollama" : "modelscope";
+    return { source, input: prefix[2]! };
+  }
+  if (/^https?:\/\//i.test(s)) {
+    let host = "";
+    try {
+      host = new URL(s).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return { source: "url", input: s };
+    }
+    if (host === "huggingface.co" || host === "hf.co") {
+      // A link to one file under /resolve/ is still a Hugging Face model (pinned, verified, token-aware).
+      return { source: "huggingface", input: s };
+    }
+    if (host === "modelscope.cn" || host === "modelscope.ai") return { source: "modelscope", input: s };
+    if (host === "ollama.com") return { source: "ollama", input: s };
+    return { source: "url", input: s };
+  }
+  if (/^hf\.co\//i.test(s)) return { source: "huggingface", input: s };
+  return null;
+}
+
+export async function lookupSource(source: SourceKind, input: string, opts: LookupOptions = {}): Promise<SourceListing> {
+  switch (source) {
+    case "huggingface":
+      return lookupHuggingFace(input, opts);
+    case "modelscope":
+      return lookupModelScope(input, opts);
+    case "ollama":
+      return lookupOllamaLibrary(input, opts);
+    case "url":
+      return lookupDirectLink(input, opts);
+  }
+}
+
+/** What to call a model downloaded from a source when it is shared (and the upstream to record). */
+export type ShareHint =
+  | { kind: "ollama"; name: string }
+  | { kind: "files"; name: string; dir: string; fileNames: string[]; upstream?: Upstream }
+  | { kind: "repo"; name: string; dir: string; upstream?: RepoUpstream }
+  | { kind: "none"; reason: string };
+
+export interface GetResult extends InstallResult {
+  /** Final location of every file, with its verified SHA-256. */
+  files: Array<{ path: string; sha256: string; size: number; diskPath: string }>;
+  share: ShareHint;
+}
+
+export interface GetOptions {
+  /** Install name for GGUF models going into Ollama. */
+  name?: string;
+  fetchImpl?: FetchImpl;
+  signal?: AbortSignal;
+  onProgress?: (downloaded: number, total: number, file: string) => void;
+}
+
+export function targetKind(t: InstallTarget): InstallTargetKind {
+  return t.kind;
+}
+
+function friendlyTarget(t: InstallTargetKind): string {
+  return t === "hf-cache" ? "the Hugging Face cache" : t === "ollama" ? "Ollama" : "a folder";
+}
+
+/** Download every file of one option, verify it, check its content, and install it at `target`. */
+export async function downloadOption(listing: SourceListing, option: GetOption, target: InstallTarget, opts: GetOptions = {}): Promise<GetResult> {
+  if (!option.targets.includes(target.kind)) {
+    const why = option.kind === "snapshot" ? "Safetensors models go into the Hugging Face cache or a folder." : `This model can go into ${option.targets.map(friendlyTarget).join(" or ")}.`;
+    throw new Error(`It can't be installed into ${friendlyTarget(target.kind)}. ${why}`);
+  }
+  if (option.kind === "snapshot" && option.incomplete) throw new Error(`This model is incomplete upstream (${option.incomplete}).`);
+  const staging = stagingDir(target);
+  const label = SOURCE_LABELS[listing.source];
+  const total = option.size ?? 0;
+  let base = 0;
+  const got: Array<{ file: SourceFile; path: string; sha256: string; size: number; reused: boolean }> = [];
+  try {
+    for (const f of option.files) {
+      // An Ollama blob we already have is reused as is.
+      if (target.kind === "ollama" && f.sha256 && f.size !== null) {
+        const existing = blobPath(target.root, `sha256:${f.sha256}`);
+        if ((await sha256File(existing).catch(() => null)) === f.sha256) {
+          got.push({ file: f, path: existing, sha256: f.sha256, size: f.size, reused: true });
+          base += f.size;
+          opts.onProgress?.(base, total, f.path);
+          continue;
+        }
+      }
+      const r = await downloadVerified({ url: f.url, size: f.size, sha256: f.sha256, gitOid: f.gitOid ?? null, name: f.path.split("/").at(-1)! }, staging, {
+        fetchImpl: opts.fetchImpl,
+        signal: opts.signal,
+        headers: listing.auth?.headers,
+        authOrigin: listing.auth?.origin,
+        label: label.replace(/^the /, ""),
+        ...(listing.source === "url" ? { label: "the website", expected: "the SHA-256 you entered" } : {}),
+        onProgress: (n, t) => opts.onProgress?.(base + n, total || base + t, f.path),
+      });
+      base += r.size;
+      got.push({ file: f, path: r.path, sha256: r.sha256, size: r.size, reused: false });
+      // Content check before anything is installed: GGUF magic, safetensors header, JSON, layer policy.
+      try {
+        if (f.role === "ollama-layer" || f.mediaType === MEDIA_MODEL || f.mediaType === MEDIA_PROJECTOR) await checkLayerPolicy(r.path, { mediaType: f.mediaType, digest: `sha256:${r.sha256}`, size: r.size });
+        else await checkFileOnDisk(r.path, { path: f.path, size: r.size, mediaType: f.mediaType, role: f.role });
+      } catch (err) {
+        await unlink(r.path).catch(() => undefined);
+        throw new Error(`Refusing to install ${f.path}: ${(err as Error).message} (deleted the download).`);
+      }
+    }
+    const result = await install(listing, option, target, got, opts);
+    await cleanStaging(target);
+    return result;
+  } catch (err) {
+    await cleanStaging(target);
+    throw err;
+  }
+}
+
+async function install(
+  listing: SourceListing,
+  option: GetOption,
+  target: InstallTarget,
+  got: Array<{ file: SourceFile; path: string; sha256: string; size: number; reused: boolean }>,
+  opts: GetOptions,
+): Promise<GetResult> {
+  const ref = listing.revision && listing.revision !== listing.pinned ? { ref: listing.revision, overwriteRef: true } : {};
+
+  if (option.kind === "ollama") {
+    if (target.kind === "ollama") {
+      const sources = new Map(got.map((g) => [`sha256:${g.sha256}`, g.path]));
+      await installOllamaModel(target.root, option.ref, option.rawManifest, sources, { move: true });
+      return {
+        target: "ollama",
+        where: option.installName,
+        runCommand: `ollama run ${option.installName}`,
+        files: got.map((g) => ({ path: g.file.path, sha256: g.sha256, size: g.size, diskPath: blobPath(target.root, `sha256:${g.sha256}`) })),
+        share: { kind: "ollama", name: option.installName },
+      };
+    }
+    // To a folder: keep the GGUF weights (and projector) under readable names; drop Ollama's own layers.
+    const weights = got.filter((g) => g.file.mediaType === MEDIA_MODEL);
+    const projectors = got.filter((g) => g.file.mediaType === MEDIA_PROJECTOR);
+    for (const g of got) if (!weights.includes(g) && !projectors.includes(g) && !g.reused) await unlink(g.path).catch(() => undefined);
+    const stem = `${ollamaSafe(option.ref.model)}-${ollamaSafe(option.ref.tag)}`;
+    const files: VerifiedGgufFile[] = [
+      ...weights.map((g, i) => ({
+        fileName: weights.length > 1 ? `${stem}-${String(i + 1).padStart(5, "0")}-of-${String(weights.length).padStart(5, "0")}.gguf` : `${stem}.gguf`,
+        sha256: g.sha256,
+        size: g.size,
+        mediaType: MEDIA_MODEL,
+        path: g.path,
+        keepSource: g.reused,
+      })),
+      ...projectors.map((g, i) => ({ fileName: `mmproj-${stem}${projectors.length > 1 ? `-${i + 1}` : ""}.gguf`, sha256: g.sha256, size: g.size, mediaType: MEDIA_PROJECTOR, path: g.path, keepSource: g.reused })),
+    ];
+    const r = await installGgufFiles(files, option.installName, target);
+    const dir = (target as { dir: string }).dir;
+    return {
+      ...r,
+      files: files.map((f) => ({ path: f.fileName, sha256: f.sha256, size: f.size, diskPath: join(dir, f.fileName) })),
+      share: { kind: "files", name: option.installName, dir, fileNames: files.map((f) => f.fileName) },
+    };
+  }
+
+  if (option.kind === "gguf" || (option.kind === "file" && option.format === "gguf")) {
+    const name = opts.name ?? option.installName;
+    if (target.kind === "hf-cache") {
+      const snapshot = await installIntoHfCache(
+        target.cache,
+        listing.repo,
+        listing.pinned,
+        got.map((g) => ({ path: g.file.path, size: g.size, sha256: g.sha256, lfs: true, src: g.path, keepSource: g.reused })),
+        ref,
+      );
+      return {
+        target: "hf-cache",
+        where: snapshot,
+        files: got.map((g) => ({ path: g.file.path, sha256: g.sha256, size: g.size, diskPath: join(snapshot, ...g.file.path.split("/")) })),
+        share: { kind: "files", name, dir: snapshot, fileNames: got.map((g) => g.file.path), ...(listing.ggufUpstream ? { upstream: listing.ggufUpstream } : {}) },
+      };
+    }
+    const files: VerifiedGgufFile[] = got.map((g) => ({
+      fileName: g.file.path.split("/").at(-1)!,
+      sha256: g.sha256,
+      size: g.size,
+      mediaType: g.file.mediaType,
+      path: g.path,
+      keepSource: g.reused,
+    }));
+    if (files.length > 1 && files.filter((f) => f.mediaType === MEDIA_MODEL).some((f) => !splitGgufName(f.fileName))) throw new Error("several weights files must form one split set");
+    const r = await installGgufFiles(files, name, target);
+    const finalPath = (f: VerifiedGgufFile) => (target.kind === "ollama" ? blobPath(target.root, `sha256:${f.sha256}`) : join((target as { dir: string }).dir, f.fileName));
+    return {
+      ...r,
+      files: files.map((f) => ({ path: f.fileName, sha256: f.sha256, size: f.size, diskPath: finalPath(f) })),
+      share:
+        target.kind === "ollama"
+          ? { kind: "ollama", name: r.where }
+          : { kind: "files", name, dir: r.where, fileNames: files.map((f) => f.fileName), ...(listing.ggufUpstream ? { upstream: listing.ggufUpstream } : {}) },
+    };
+  }
+
+  // A repository snapshot, or a single safetensors file.
+  if (target.kind === "hf-cache") {
+    const snapshot = await installIntoHfCache(
+      target.cache,
+      listing.repo,
+      listing.pinned,
+      got.map((g) => ({ path: g.file.path, size: g.size, sha256: g.sha256, lfs: g.file.lfs ?? true, ...(g.file.gitOid ? { gitOid: g.file.gitOid } : {}), src: g.path, keepSource: g.reused })),
+      ref,
+    );
+    return {
+      target: "hf-cache",
+      where: snapshot,
+      files: got.map((g) => ({ path: g.file.path, sha256: g.sha256, size: g.size, diskPath: join(snapshot, ...g.file.path.split("/")) })),
+      share: { kind: "repo", name: listing.repo, dir: snapshot, ...(listing.repoUpstream ? { upstream: listing.repoUpstream } : {}) },
+    };
+  }
+  if (target.kind !== "folder") throw new Error("Safetensors models go into the Hugging Face cache or a folder.");
+  const dir = option.kind === "file" ? target.dir : join(target.dir, repoFolderName(listing.repo));
+  await installRepoFolder(
+    got.map((g) => ({ path: g.file.path, sha256: g.sha256, size: g.size, src: g.path, keepSource: g.reused })),
+    dir,
+  );
+  if (option.kind === "snapshot" && listing.repoUpstream) await writeFile(join(dir, SOURCE_NOTE), `${JSON.stringify(listing.repoUpstream)}\n`).catch(() => undefined);
+  return {
+    target: "folder",
+    where: dir,
+    files: got.map((g) => ({ path: g.file.path, sha256: g.sha256, size: g.size, diskPath: join(dir, ...g.file.path.split("/")) })),
+    share:
+      option.kind === "file"
+        ? { kind: "none", reason: "A single safetensors file isn't a complete model. Put it in a folder with its config and tokenizer to share it." }
+        : { kind: "repo", name: listing.repo, dir, ...(listing.repoUpstream ? { upstream: listing.repoUpstream } : {}) },
+  };
+}
+
+/** Pick an option by id, quant label or file name (CLI convenience). */
+export function findOption(listing: SourceListing, want: string | undefined): GetOption | undefined {
+  if (!want) return undefined;
+  const w = want.toLowerCase();
+  return (
+    listing.options.find((o) => o.id.toLowerCase() === w || o.files.some((f) => f.path.toLowerCase() === w)) ??
+    listing.options.find((o) => o.kind === "gguf" && o.quant?.toLowerCase() === w) ??
+    listing.options.find((o) => o.label.toLowerCase().includes(w))
+  );
+}
