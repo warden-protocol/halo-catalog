@@ -7,7 +7,7 @@ import { parseEndpoint } from "../challenge.js";
 import type { ProveFn } from "../proof.js";
 import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from "../protocol.js";
 import { isPrivateAddress } from "../reach.js";
-import { latestBlock, readRegistryEvents } from "../registry.js";
+import { latestBlock, readRegistryEvents, type RegistryEvent } from "../registry.js";
 import { readTorrent, type TorrentInfo } from "../torrent.js";
 import { IndexerDb, type SeedClaimRow } from "./db.js";
 export { HttpError } from "./errors.js";
@@ -86,6 +86,8 @@ export const RECHECK_SECONDS = 24 * 3600;
 /** Verified manifests re-checked per sync pass, at most. */
 export const RECHECKS_PER_PASS = 5;
 const MAX_PROOFS_QUEUED = 256;
+/** Blocks read, stored and committed at a time by the sync. */
+const SYNC_CHUNK = 2000;
 /** Blocks per getLogs when backfilling transactions of rows stored before schema 3. */
 const BACKFILL_CHUNK = 2000;
 /** Block headers fetched per pass (in parallel batches of BLOCK_TIME_BATCH). */
@@ -168,19 +170,55 @@ export class Indexer {
     // Trail the head by some confirmations: an event in a block that gets reorged away is
     // never stored, and the cursor never moves past a block that could still change.
     const head = (await latestBlock(this.provider)) - this.confirmations;
-    const from = Math.max(this.config.fromBlock, this.syncedBlock() + 1);
-    if (from > head) return;
-    const events = await readRegistryEvents(this.provider, this.registry, from, head);
-    for (const ev of events) {
-      if (ev.kind === "published") await this.onPublished(ev);
-      else {
-        const attester = getAddress(ev.attester);
-        this.db.insertAttestation(ev.filesId, ev.manifestHash, attester, ev.blockNumber, { txHash: ev.txHash, sender: attester });
-      }
+    let from = Math.max(this.config.fromBlock, this.syncedBlock() + 1);
+    // One range at a time: its events and the cursor are stored in one transaction, so a crash
+    // or an RPC failure part-way never leaves half a range behind, and a long catch-up keeps
+    // what it has read so far.
+    while (from <= head) {
+      const to = Math.min(head, from + SYNC_CHUNK - 1);
+      const events = await readRegistryEvents(this.provider, this.registry, from, to, SYNC_CHUNK);
+      const fresh = this.applyEvents(events, to);
+      // The witness talks to the network, so it runs after the range is stored and can never
+      // hold it back; anything it couldn't do is picked up again by rewitness().
+      if (this.config.hfWitness) for (const m of fresh) if (m.body.upstream) await this.witness(m).catch(() => undefined);
+      from = to + 1;
     }
-    // Cursor only advances after every event in the range is stored. Block times are fetched
-    // afterwards (enrich), so a failing header lookup never holds the cursor back.
-    this.db.setMeta("cursor", String(head));
+  }
+
+  /**
+   * Store one range of registry events and move the cursor to `upTo`, in one transaction. Every
+   * event is handled on its own: whatever goes wrong with one (a manifest that passes the
+   * checks and still can't be stored, say) is logged, recorded in skipped_events and skipped.
+   * One event can never stop the ones after it or hold the cursor back. Returns the manifests
+   * stored for the first time.
+   */
+  applyEvents(events: RegistryEvent[], upTo: number): SignedManifest[] {
+    const fresh: SignedManifest[] = [];
+    this.db.transaction(() => {
+      for (const ev of events) {
+        try {
+          this.db.savepoint(() => {
+            if (ev.kind === "published") {
+              const m = this.onPublished(ev);
+              if (m) fresh.push(m);
+            } else {
+              const attester = getAddress(ev.attester);
+              this.db.insertAttestation(ev.filesId, ev.manifestHash, attester, ev.blockNumber, { txHash: ev.txHash, sender: attester });
+            }
+          });
+        } catch (err) {
+          const msg = describeError(err);
+          this.log(`skipping ${ev.kind} event in tx ${ev.txHash} (block ${ev.blockNumber}, log ${ev.logIndex}): ${msg}`);
+          try {
+            this.db.skipEvent(ev, msg, this.now());
+          } catch {
+            // Even the note failed; the event is still skipped.
+          }
+        }
+      }
+      this.db.setMeta("cursor", String(upTo));
+    });
+    return fresh;
   }
 
   /**
@@ -198,13 +236,14 @@ export class Indexer {
 
   /**
    * Fetch the timestamp of every block holding a stored event that lacks one: one header per
-   * distinct block, remembered in the database. Stops at the first failure (the RPC is likely
-   * struggling) and leaves the rest for the next pass. Returns the number of blocks filled.
+   * distinct block, remembered in the database. A block that can't be read is left for the
+   * next pass without holding up the others. Returns the number of blocks filled.
    */
   async fillBlockTimes(limit = BLOCK_TIMES_PER_PASS): Promise<number> {
     const provider = this.provider;
     if (!provider) return 0;
     const blocks = this.db.blocksMissingTime(limit);
+    const failed: number[] = [];
     let filled = 0;
     for (let i = 0; i < blocks.length; i += BLOCK_TIME_BATCH) {
       const batch = await Promise.all(
@@ -220,8 +259,10 @@ export class Indexer {
         this.db.setBlockTime(b, t);
         filled++;
       }
-      if (batch.some((x) => x.t === null)) throw new Error(`couldn't read block ${batch.find((x) => x.t === null)!.b}`);
+      for (const x of batch) if (x.t === null) failed.push(x.b);
     }
+    // One unreadable block never starves the others: the rest were filled, and this one is retried next pass.
+    if (failed.length) throw new Error(`couldn't read block ${failed[0]}${failed.length > 1 ? ` and ${failed.length - 1} more` : ""}`);
     return filled;
   }
 
@@ -293,7 +334,9 @@ export class Indexer {
       } catch {
         continue;
       }
-      if ((await this.witness(m)).match !== null) decided++;
+      // One manifest's witness failing (even while storing its result) never stops the others.
+      const w = await this.witness(m).catch(() => null);
+      if (w && w.match !== null) decided++;
     }
     return decided;
   }
@@ -315,26 +358,30 @@ export class Indexer {
     this.db.insertRevocation(r, ev.blockNumber, ev.logIndex, { txHash: ev.txHash, sender: getAddress(ev.sender) });
   }
 
-  private async onPublished(ev: { filesId: string; manifestHash: string; manifestJson: string; blockNumber: number; logIndex: number; txHash: string; sender: string }) {
+  /** Store a published manifest or revocation. Returns the manifest when it is new. Never touches the network. */
+  private onPublished(ev: { filesId: string; manifestHash: string; manifestJson: string; blockNumber: number; logIndex: number; txHash: string; sender: string }): SignedManifest | null {
     let m: SignedManifest;
     let publisher: string;
     try {
       const parsed = JSON.parse(ev.manifestJson) as unknown;
-      if (isRevocation(parsed)) return this.onRevocation(parsed, ev);
+      if (isRevocation(parsed)) {
+        this.onRevocation(parsed, ev);
+        return null;
+      }
       m = parsed as SignedManifest;
       publisher = verifyManifest(m);
       if (m.body.filesId.toLowerCase() !== ev.filesId.toLowerCase()) throw new Error("event filesId != manifest filesId");
       if (m.manifestHash.toLowerCase() !== ev.manifestHash.toLowerCase()) throw new Error("event manifestHash != manifest manifestHash");
     } catch (err) {
       this.log(`ignoring invalid manifest in tx ${ev.txHash}: ${(err as Error).message}`);
-      return;
+      return null;
     }
-    if (this.db.hasManifest(m.manifestHash)) return;
+    if (this.db.hasManifest(m.manifestHash)) return null;
     const chain = { txHash: ev.txHash, sender: getAddress(ev.sender) };
     this.db.insertManifest(m, ev.blockNumber, ev.logIndex, null, chain);
-    if (this.config.hfWitness && m.body.upstream) await this.witness(m);
     // The signer of a manifest vouches for it: count them as an attester.
     this.db.insertAttestation(m.body.filesId, m.manifestHash, publisher, ev.blockNumber, chain);
+    return m;
   }
 
   // ---- torrents ----------------------------------------------------------------------

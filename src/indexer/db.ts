@@ -98,6 +98,18 @@ CREATE TABLE IF NOT EXISTS block_times (
   time INTEGER NOT NULL
 );
 
+-- Registry events this indexer could not handle (an unexpected failure while storing one). They
+-- are skipped so one bad event can never hold back the sync, and kept here to be looked at.
+CREATE TABLE IF NOT EXISTS skipped_events (
+  tx_hash TEXT NOT NULL,
+  log_index INTEGER NOT NULL,
+  block_number INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  error TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (tx_hash, log_index)
+);
+
 CREATE TABLE IF NOT EXISTS manifest_files (
   sha256 TEXT NOT NULL,
   manifest_hash TEXT NOT NULL,
@@ -292,6 +304,43 @@ export class IndexerDb {
 
   close(): void {
     this.db.close();
+  }
+
+  /** Run `fn` in one transaction: everything it writes is kept together, or none of it. */
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  /** A savepoint inside a transaction: a failure undoes only what `fn` wrote. */
+  savepoint<T>(fn: () => T): T {
+    this.db.exec("SAVEPOINT ev");
+    try {
+      const out = fn();
+      this.db.exec("RELEASE ev");
+      return out;
+    } catch (err) {
+      this.db.exec("ROLLBACK TO ev");
+      this.db.exec("RELEASE ev");
+      throw err;
+    }
+  }
+
+  skipEvent(ev: { txHash: string; logIndex: number; blockNumber: number; kind: string }, error: string, at: number): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO skipped_events (tx_hash, log_index, block_number, kind, error, at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(String(ev.txHash).toLowerCase(), ev.logIndex, ev.blockNumber, ev.kind, error.slice(0, 500), at);
+  }
+
+  skippedEvents(): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM skipped_events").get() as { n: number }).n);
   }
 
   getMeta(key: string): string | undefined {

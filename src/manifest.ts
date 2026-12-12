@@ -1,4 +1,4 @@
-import { getAddress, verifyTypedData, type Signer, type TypedDataDomain } from "ethers";
+import { getAddress, isAddress, verifyTypedData, type Signer, type TypedDataDomain } from "ethers";
 import { join } from "node:path";
 import { canonicalHash, SHA256_HEX, sha256File } from "./hash.js";
 import { isPartialDownload, splitGgufName } from "./gguf.js";
@@ -424,12 +424,120 @@ export function checkFilesPolicy(b: FilesManifestBody): void {
   }
 }
 
+// ── Strict shapes ────────────────────────────────────────────────────────────
+
+/**
+ * Characters that never belong in a name, licence, reason or path: control characters (newlines
+ * and tabs included), bidirectional overrides and marks, zero-width characters, line and
+ * paragraph separators. They let text look like something it isn't, or break out of a line.
+ */
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+export function hasUnsafeText(s: string): boolean {
+  return UNSAFE_TEXT.test(s);
+}
+
+export const MAX_NAME_LENGTH = 300;
+export const MAX_LICENSE_LENGTH = 200;
+export const MAX_PATH_LENGTH = 1024;
+/** Files per manifest of kinds "ollama" and "files" (kind "repo" has its own cap). */
+export const MAX_GGUF_FILES = 256;
+export const MAX_OLLAMA_MANIFEST_BYTES = 1024 * 1024;
+export const MAX_PIECE_LENGTH = 1 << 30;
+
+function plainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+function text(v: unknown, what: string, max: number, min = 1): string {
+  if (typeof v !== "string") throw new Error(`${what} must be text`);
+  if (v.length < min || v.length > max) throw new Error(`${what} must be ${min} to ${max} characters`);
+  if (hasUnsafeText(v)) throw new Error(`${what} contains control, invisible or text-direction characters`);
+  return v;
+}
+
+function onlyKeys(o: Record<string, unknown>, allowed: readonly string[], what: string): void {
+  const extra = Object.keys(o).find((k) => !allowed.includes(k));
+  if (extra !== undefined) throw new Error(`unexpected ${what} field ${JSON.stringify(extra.slice(0, 40))}`);
+}
+
+function checkUpstreamShape(up: unknown): void {
+  if (!plainObject(up)) throw new Error("bad upstream");
+  if ("source" in up) {
+    onlyKeys(up, ["source", "repo", "revision", "ref", "manifestDigest"], "upstream");
+    if (up.source !== "huggingface" && up.source !== "modelscope" && up.source !== "ollama") throw new Error("unknown upstream source");
+    text(up.repo, "upstream repo", 200);
+    text(up.revision, "upstream revision", 200);
+    if (up.ref !== undefined) text(up.ref, "upstream ref", 100);
+    if (up.manifestDigest !== undefined) text(up.manifestDigest, "upstream manifestDigest", 80);
+    return;
+  }
+  // The first shape: { hub, repo, commit }.
+  onlyKeys(up, ["hub", "repo", "commit"], "upstream");
+  if (up.hub !== "huggingface" && up.hub !== "modelscope") throw new Error("unknown upstream hub");
+  text(up.repo, "upstream repo", 200);
+  text(up.commit, "upstream commit", 200);
+}
+
+const BODY_KEYS = ["version", "kind", "name", "format", "license", "upstream", "files", "filesId", "createdAt", "publisher"] as const;
+
+/**
+ * The exact shape of a signed manifest, before anything else looks at it: every field has the
+ * type and size it should, and nothing else is there. A manifest is public input that anyone can
+ * put on-chain, so a field of the wrong type (a createdAt that is an object, an infohash that is
+ * a list) must be refused here rather than surprise the code that stores or shows it.
+ */
+export function checkManifestShape(m: unknown): asserts m is SignedManifest {
+  if (!plainObject(m)) throw new Error("not a manifest");
+  onlyKeys(m, ["body", "manifestHash", "signature"], "manifest");
+  // Their exact values are checked against the body afterwards (the hash must equal the body's, the signature must recover the publisher).
+  if (typeof m.manifestHash !== "string" || m.manifestHash.length > 66) throw new Error("bad manifestHash");
+  if (typeof m.signature !== "string" || m.signature.length > 200) throw new Error("bad signature");
+  const b = m.body;
+  if (!plainObject(b)) throw new Error("manifest has no body");
+  if (b.version !== MANIFEST_VERSION) throw new Error(`unsupported manifest version ${String(b.version).slice(0, 20)}`);
+  if (b.kind !== "ollama" && b.kind !== "files" && b.kind !== "repo") throw new Error("unsupported manifest kind");
+  // "ollamaManifest" on another kind is refused further on, with its own message.
+  onlyKeys(b, [...BODY_KEYS, "ollamaManifest"], "manifest");
+  text(b.name, "name", MAX_NAME_LENGTH);
+  if (typeof b.format !== "string") throw new Error("unsupported manifest format");
+  if (typeof b.license !== "string" || !b.license) throw new Error("manifest has no license");
+  text(b.license, "license", MAX_LICENSE_LENGTH);
+  if (typeof b.filesId !== "string" || !HASH32.test(b.filesId)) throw new Error("bad filesId");
+  if (!Number.isSafeInteger(b.createdAt) || (b.createdAt as number) < 0) throw new Error("createdAt must be a whole number of seconds");
+  if (typeof b.publisher !== "string" || !isAddress(b.publisher)) throw new Error("bad publisher address");
+  if (b.kind === "ollama") {
+    if (typeof b.ollamaManifest !== "string" || b.ollamaManifest.length > MAX_OLLAMA_MANIFEST_BYTES) throw new Error("bad embedded Ollama manifest");
+  }
+  if (b.upstream !== undefined) checkUpstreamShape(b.upstream);
+  if (!Array.isArray(b.files)) throw new Error("manifest has no files");
+  if (b.files.length === 0) throw new Error("manifest has no files");
+  if (b.files.length > (b.kind === "repo" ? MAX_REPO_FILES : MAX_GGUF_FILES)) throw new Error("manifest has too many files");
+  for (const f of b.files as unknown[]) {
+    if (!plainObject(f)) throw new Error("bad file entry");
+    onlyKeys(f, b.kind === "repo" ? ["path", "size", "sha256", "mediaType", "torrent", "role"] : ["path", "size", "sha256", "mediaType", "torrent"], "file");
+    const path = text(f.path, "file path", MAX_PATH_LENGTH);
+    if (!Number.isSafeInteger(f.size) || (f.size as number) < 0) throw new Error(`bad size for ${path}`);
+    if (typeof f.sha256 !== "string" || !SHA256_HEX.test(f.sha256)) throw new Error(`bad sha256 for ${path}`);
+    text(f.mediaType, "file type", 200);
+    if (b.kind === "repo") text(f.role, "file role", 40);
+    if (f.torrent !== undefined) {
+      const t = f.torrent;
+      if (!plainObject(t)) throw new Error(`bad torrent reference for ${path}`);
+      onlyKeys(t, ["infohash", "pieceLength"], "torrent");
+      if (typeof t.infohash !== "string" || !/^[0-9a-f]{40}$/.test(t.infohash)) throw new Error(`bad torrent reference for ${path}`);
+      if (!Number.isSafeInteger(t.pieceLength) || (t.pieceLength as number) <= 0 || (t.pieceLength as number) > MAX_PIECE_LENGTH) throw new Error(`bad torrent reference for ${path}`);
+    }
+  }
+}
+
 /**
  * Verify everything that can be checked without the files: structure, policy,
  * consistency with the embedded Ollama manifest (kind "ollama"), both hashes, and the
  * signature. Returns the recovered publisher address.
  */
 export function verifyManifest(m: SignedManifest): string {
+  checkManifestShape(m);
   const b = m.body;
   if (b.version !== MANIFEST_VERSION) throw new Error(`unsupported manifest version ${String(b.version)}`);
   if (b.kind === "repo") {
@@ -670,13 +778,16 @@ export function buildRevocation(filesId: string, revokes: string[], publisher: s
 }
 
 function checkRevocation(b: RevocationBody): void {
+  if (!plainObject(b)) throw new Error("not a revocation");
   if (b.version !== MANIFEST_VERSION || b.kind !== "revoke") throw new Error("not a revocation");
   if (typeof b.filesId !== "string" || !HASH32.test(b.filesId)) throw new Error("bad filesId");
   if (!Array.isArray(b.revokes) || b.revokes.length === 0 || b.revokes.length > MAX_REVOKES) throw new Error("a revocation names 1 to 64 manifests");
   for (const h of b.revokes) if (typeof h !== "string" || !HASH32.test(h)) throw new Error(`bad manifestHash ${String(h)}`);
   if (new Set(b.revokes).size !== b.revokes.length) throw new Error("duplicate manifestHash");
   if (typeof b.reason !== "string" || b.reason.length > MAX_REVOKE_REASON) throw new Error("reason is too long");
-  if (!Number.isSafeInteger(b.createdAt)) throw new Error("bad createdAt");
+  if (hasUnsafeText(b.reason)) throw new Error("reason contains control, invisible or text-direction characters");
+  if (!Number.isSafeInteger(b.createdAt) || b.createdAt < 0) throw new Error("bad createdAt");
+  if (typeof b.publisher !== "string" || !isAddress(b.publisher)) throw new Error("bad publisher address");
   const extra = Object.keys(b).filter((k) => !["version", "kind", "filesId", "revokes", "reason", "createdAt", "publisher"].includes(k));
   if (extra.length) throw new Error(`unexpected field ${extra[0]}`);
 }
@@ -692,6 +803,9 @@ export async function signRevocation(body: RevocationBody, signer: Signer): Prom
 
 /** Verify a revocation's structure, hash and signature. Returns the publisher (signer) address. */
 export function verifyRevocation(r: SignedRevocation): string {
+  if (!plainObject(r)) throw new Error("not a revocation");
+  if (typeof r.manifestHash !== "string" || !HASH32.test(r.manifestHash)) throw new Error("bad manifestHash");
+  if (typeof r.signature !== "string" || !/^0x[0-9a-fA-F]{128,130}$/.test(r.signature)) throw new Error("bad signature");
   const b = r.body;
   checkRevocation(b);
   if (canonicalHash(b) !== r.manifestHash) throw new Error("manifestHash does not match body");

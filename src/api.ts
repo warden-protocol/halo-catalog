@@ -174,6 +174,8 @@ export interface Health {
   fingerprintBlock?: number;
   /** Distinct seeder wallets whose latest challenge in the last 30 minutes passed. Absent from older indexers. */
   seedersOnline?: number;
+  /** Registry events this indexer couldn't handle and skipped (0 on a healthy one). Absent from older indexers. */
+  skippedEvents?: number;
 }
 
 /**

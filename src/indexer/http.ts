@@ -236,6 +236,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
       fingerprint: fp.fingerprint,
       fingerprintBlock: fp.block,
       seedersOnline: seedersOnline(ix),
+      skippedEvents: ix.db.skippedEvents(),
     });
   }
   if (method === "GET" && url.pathname === "/fingerprint") {
