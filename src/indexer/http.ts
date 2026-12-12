@@ -123,11 +123,14 @@ function sameSecret(given: string, expected: string): boolean {
  * - Behind a trusted gateway (e.g. a Cloudflare Worker) that knows `proxySecret`: when the
  *   request carries x-halo-proxy-secret equal to it, x-halo-client-ip is the caller (if it is a
  *   valid IP address). Without the secret both headers are ignored entirely.
- * - A request arriving from loopback came through a local reverse proxy (e.g. a Cloudflare
- *   tunnel), so CF-Connecting-IP (or the first X-Forwarded-For entry) is used.
+ * - Only when the operator says so (--trust-proxy-headers): a request arriving from loopback
+ *   came through a local reverse proxy (e.g. a Cloudflare tunnel), so CF-Connecting-IP (or the
+ *   first X-Forwarded-For entry) is used. That proxy MUST overwrite those headers itself;
+ *   one that passes a client's own header through lets every caller pick its IP. Off by
+ *   default: any local process (or a proxy that appends) could otherwise forge the caller.
  * - From anywhere else the headers are ignored, so they can't be spoofed.
  */
-export function observedIp(req: IncomingMessage, proxySecret?: string): string {
+export function observedIp(req: IncomingMessage, proxySecret?: string, trustProxyHeaders = false): string {
   if (proxySecret) {
     const given = req.headers[PROXY_SECRET_HEADER];
     const ip = req.headers[PROXY_CLIENT_IP_HEADER];
@@ -137,7 +140,7 @@ export function observedIp(req: IncomingMessage, proxySecret?: string): string {
     }
   }
   const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
-  if (remote === "127.0.0.1" || remote === "::1") {
+  if (trustProxyHeaders && (remote === "127.0.0.1" || remote === "::1")) {
     const fwd = req.headers["cf-connecting-ip"] ?? String(req.headers["x-forwarded-for"] ?? "").split(",")[0];
     const ip = String(fwd ?? "").trim();
     if (isIP(ip)) return ip;
@@ -227,13 +230,14 @@ function sendPage(req: IncomingMessage, res: ServerResponse, head: boolean): voi
 interface HttpContext {
   limiter: RateLimiter;
   proxySecret?: string;
+  trustProxyHeaders: boolean;
 }
 
 async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://indexer");
   const parts = url.pathname.split("/").filter(Boolean);
   const method = req.method ?? "GET";
-  const callerIp = observedIp(req, ctx.proxySecret);
+  const callerIp = observedIp(req, ctx.proxySecret, ctx.trustProxyHeaders);
   const cls: keyof RateLimits = method === "POST" ? "write" : url.pathname === "/reach" ? "probe" : url.pathname === "/snapshot" ? "snapshot" : "read";
   if (method !== "OPTIONS") {
     const wait = ctx.limiter.take(callerIp, cls);
@@ -329,7 +333,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   }
   if (method === "POST" && url.pathname === "/torrents") {
     const body = await readBody(req, MAX_TORRENT_BYTES);
-    return send(res, 200, { infohash: await ix.addTorrent(body) });
+    return send(res, 200, { infohash: await ix.addTorrent(body, callerIp) });
   }
   if (method === "POST" && url.pathname === "/seeds") {
     const body = await readBody(req, MAX_JSON_BYTES);
@@ -357,9 +361,9 @@ export async function startHttp(
   ix: Indexer,
   host: string,
   port: number,
-  opts: { rateLimits?: Partial<RateLimits>; proxySecret?: string } = {},
+  opts: { rateLimits?: Partial<RateLimits>; proxySecret?: string; trustProxyHeaders?: boolean } = {},
 ): Promise<{ url: string; close(): Promise<void> }> {
-  const ctx: HttpContext = { limiter: new RateLimiter({ ...DEFAULT_RATE_LIMITS, ...opts.rateLimits }), proxySecret: opts.proxySecret || undefined };
+  const ctx: HttpContext = { limiter: new RateLimiter({ ...DEFAULT_RATE_LIMITS, ...opts.rateLimits }), proxySecret: opts.proxySecret || undefined, trustProxyHeaders: opts.trustProxyHeaders === true };
   const server = createServer((req, res) => {
     route(ix, ctx, req, res).catch((err: unknown) => {
       if (res.headersSent) {

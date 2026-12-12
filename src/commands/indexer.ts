@@ -41,6 +41,10 @@ Options:
                               HALO_INDEXER_PROXY_SECRET). Requests carrying x-halo-proxy-secret
                               equal to it are taken to come from x-halo-client-ip; without it
                               both headers are ignored.
+  --trust-proxy-headers       Take the caller IP from CF-Connecting-IP / X-Forwarded-For on requests
+                              that arrive from loopback (a local reverse proxy or tunnel). Off by
+                              default. Only use it when that proxy overwrites those headers itself:
+                              one that passes a client's header through lets callers forge their IP.
 `;
 
 function int(value: string | undefined, name: string, fallback: number): number {
@@ -71,6 +75,7 @@ export async function cmdIndexer(args: string[]): Promise<number> {
       "allow-private-endpoints": { type: "boolean", default: false },
       points: { type: "boolean", default: false },
       "proxy-secret-file": { type: "string" },
+      "trust-proxy-headers": { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
   });
@@ -107,6 +112,7 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     allowPrivateEndpoints: values["allow-private-endpoints"],
     points: values.points || process.env.HALO_INDEXER_POINTS === "1",
     ...(proxySecret ? { proxySecret } : {}),
+    trustProxyHeaders: values["trust-proxy-headers"],
     // Sync and challenge failures go to stderr with a timestamp, so a rate-limited RPC is visible.
     log: (m) => console.error(`${new Date().toISOString()} [indexer] ${m}`),
   });

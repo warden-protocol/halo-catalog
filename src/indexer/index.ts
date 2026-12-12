@@ -51,6 +51,15 @@ export interface IndexerConfig {
   rateLimits?: Partial<RateLimits>;
   /** Shared secret of a trusted reverse proxy that passes the caller IP in x-halo-client-ip. */
   proxySecret?: string;
+  /**
+   * Take the caller IP from CF-Connecting-IP / X-Forwarded-For on requests arriving from
+   * loopback (a local reverse proxy or tunnel that overwrites them). Default false.
+   */
+  trustProxyHeaders?: boolean;
+  /** Ceilings for stored .torrent files: all of them together, and what one IP may upload per day. */
+  maxTorrentBytes?: number;
+  maxTorrents?: number;
+  maxTorrentBytesPerIp?: number;
   challengeIntervalMs: number;
   challengeTimeoutMs?: number;
   /** Ask Hugging Face whether the declared upstream really contains the weights. */
@@ -101,6 +110,10 @@ export const RECHECK_SECONDS = 24 * 3600;
 /** Verified manifests re-checked per sync pass, at most. */
 export const RECHECKS_PER_PASS = 5;
 const MAX_PROOFS_QUEUED = 256;
+/** Ceilings for the .torrent store (each file is at most 2 MiB): everything together, the number of files, and per caller IP per day. */
+export const MAX_TORRENT_BYTES = 4 * 1024 ** 3;
+export const MAX_TORRENTS = 200_000;
+export const MAX_TORRENT_BYTES_PER_IP = 256 * 1024 ** 2;
 /** Blocks read, stored and committed at a time by the sync. */
 const SYNC_CHUNK = 2000;
 /** Blocks per getLogs when backfilling transactions of rows stored before schema 3. */
@@ -140,6 +153,7 @@ export class Indexer {
   private proofQueue: Array<{ address: string; endpoint: string }> = [];
   private proofKeys = new Set<string>();
   private proofIdle: Array<() => void> = [];
+  private torrentUploads = new Map<string, { day: number; bytes: number }>();
   private lastEnrichError: string | null = null;
   /** How the last sync picked its newest block ("safe", "finalized", "latest", or "time-margin" when the RPC has no such tag). */
   finalityVia: Finality | "time-margin" | null = null;
@@ -499,7 +513,7 @@ export class Indexer {
   // ---- torrents ----------------------------------------------------------------------
 
   /** Accept a .torrent only if a stored manifest references it with matching name/length/pieceLength. */
-  async addTorrent(bytes: Buffer): Promise<string> {
+  async addTorrent(bytes: Buffer, ip: string | null = null): Promise<string> {
     let info: TorrentInfo;
     try {
       info = await readTorrent(bytes);
@@ -509,6 +523,30 @@ export class Indexer {
     const refs = this.db.torrentRefsByInfohash(info.infohash);
     const match = refs.find((r) => info.name === `sha256-${r.sha256}` && info.length === r.size && info.pieceLength === r.piece_length);
     if (!match) throw new HttpError(400, refs.length ? "torrent does not match the manifest file" : "no known manifest references this infohash");
+    if (this.db.getTorrent(info.infohash)) return info.infohash; // already held: nothing to store or count
+    // What one caller may add per day, so a single address can't fill the store.
+    if (ip) {
+      const day = Math.floor(this.now() / 86400);
+      const used = this.torrentUploads.get(ip);
+      const sofar = used && used.day === day ? used.bytes : 0;
+      if (sofar + bytes.length > (this.config.maxTorrentBytesPerIp ?? MAX_TORRENT_BYTES_PER_IP)) throw new HttpError(429, "too many torrents uploaded from this address today");
+      if (this.torrentUploads.size > 50_000) this.torrentUploads.clear();
+      this.torrentUploads.set(ip, { day, bytes: sofar + bytes.length });
+    }
+    // The store has a ceiling. When it is reached, torrents that no standing manifest refers to
+    // (every manifest naming them was revoked) go first; if that isn't enough, the upload is refused.
+    const maxBytes = this.config.maxTorrentBytes ?? MAX_TORRENT_BYTES;
+    const maxRows = this.config.maxTorrents ?? MAX_TORRENTS;
+    let usage = this.db.torrentUsage();
+    if (usage.bytes + bytes.length > maxBytes || usage.count + 1 > maxRows) {
+      const evicted = this.db.evictUnreferencedTorrents();
+      if (evicted) {
+        this.torrentCache.clear();
+        this.log(`torrent store full: dropped ${evicted} torrent(s) no standing manifest refers to`);
+      }
+      usage = this.db.torrentUsage();
+      if (usage.bytes + bytes.length > maxBytes || usage.count + 1 > maxRows) throw new HttpError(507, "this indexer's torrent store is full");
+    }
     this.db.putTorrent(info.infohash, bytes, this.now());
     this.torrentCache.set(info.infohash, info);
     return info.infohash;
@@ -785,7 +823,7 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
     tick();
   };
 
-  const server = await startHttp(ix, config.host, config.port, { rateLimits: config.rateLimits, proxySecret: config.proxySecret });
+  const server = await startHttp(ix, config.host, config.port, { rateLimits: config.rateLimits, proxySecret: config.proxySecret, trustProxyHeaders: config.trustProxyHeaders });
   loop(syncOnce, config.pollMs);
   if (config.challenge && config.challengeIntervalMs > 0) {
     const t = setTimeout(() => {

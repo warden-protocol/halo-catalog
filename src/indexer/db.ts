@@ -652,6 +652,32 @@ export class IndexerDb {
     this.db.prepare("INSERT OR IGNORE INTO torrents (infohash, bytes, added_at) VALUES (?, ?, ?)").run(infohash, bytes, now);
   }
 
+  /** How much the .torrent store holds. */
+  torrentUsage(): { count: number; bytes: number } {
+    const row = this.db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(bytes)), 0) AS b FROM torrents").get() as { n: number; b: number };
+    return { count: Number(row.n), bytes: Number(row.b) };
+  }
+
+  /**
+   * Drop stored torrents that no standing manifest refers to: every manifest naming the
+   * infohash was revoked by its publisher (or none names it any more). Returns how many went.
+   */
+  evictUnreferencedTorrents(): number {
+    const live = new Set<string>();
+    const revokedByFiles = new Map<string, Set<string>>();
+    for (const r of this.db.prepare("SELECT infohash, files_id, manifest_hash FROM torrent_refs").all() as { infohash: string; files_id: string; manifest_hash: string }[]) {
+      let revoked = revokedByFiles.get(r.files_id);
+      if (!revoked) revokedByFiles.set(r.files_id, (revoked = this.revokedHashes(r.files_id)));
+      if (!revoked.has(r.manifest_hash)) live.add(r.infohash);
+    }
+    let n = 0;
+    const del = this.db.prepare("DELETE FROM torrents WHERE infohash = ?");
+    for (const row of this.db.prepare("SELECT infohash FROM torrents").all() as { infohash: string }[]) {
+      if (!live.has(row.infohash)) n += Number(del.run(row.infohash).changes);
+    }
+    return n;
+  }
+
   getTorrent(infohash: string): Buffer | undefined {
     const row = this.db.prepare("SELECT bytes FROM torrents WHERE infohash = ?").get(infohash) as { bytes: Uint8Array } | undefined;
     return row ? Buffer.from(row.bytes) : undefined;

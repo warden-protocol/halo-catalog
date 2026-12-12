@@ -36,11 +36,17 @@ test("observedIp: a trusted gateway's client IP only with the right secret; CF h
   assert.equal(observedIp(req("198.51.100.1", { ...viaGateway, "x-halo-client-ip": "evil.example" }), secret), "198.51.100.1");
   assert.equal(observedIp(req("198.51.100.1", { ...viaGateway, "x-halo-client-ip": "1.2.3.4, 5.6.7.8" }), secret), "198.51.100.1");
   // Without the gateway: the loopback rule is unchanged.
-  assert.equal(observedIp(req("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" })), "203.0.113.9");
-  assert.equal(observedIp(req("::ffff:127.0.0.1", { "cf-connecting-ip": "203.0.113.9" }), secret), "203.0.113.9");
+  // Proxy headers from loopback count only when the operator turned them on (--trust-proxy-headers):
+  // by default any local process, or a proxy that passes a client's header through, could forge the caller.
+  assert.equal(observedIp(req("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" })), "127.0.0.1");
+  assert.equal(observedIp(req("127.0.0.1", { "x-forwarded-for": "203.0.113.9" }), secret), "127.0.0.1");
+  assert.equal(observedIp(req("::1", { "cf-connecting-ip": "203.0.113.9" }), undefined, false), "::1");
+  assert.equal(observedIp(req("198.51.100.1", { "cf-connecting-ip": "203.0.113.9" }), undefined, true), "198.51.100.1", "never from a remote address, flag or not");
+  assert.equal(observedIp(req("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" }), undefined, true), "203.0.113.9");
+  assert.equal(observedIp(req("::ffff:127.0.0.1", { "cf-connecting-ip": "203.0.113.9" }), secret, true), "203.0.113.9");
   assert.equal(observedIp(req("198.51.100.1", { "cf-connecting-ip": "203.0.113.9" })), "198.51.100.1");
   // A bad gateway header falls back to the loopback rule, not to the bad value.
-  assert.equal(observedIp(req("127.0.0.1", { ...viaGateway, "x-halo-client-ip": "nope", "cf-connecting-ip": "203.0.113.9" }), secret), "203.0.113.9");
+  assert.equal(observedIp(req("127.0.0.1", { ...viaGateway, "x-halo-client-ip": "nope", "cf-connecting-ip": "203.0.113.9" }), secret, true), "203.0.113.9");
 });
 
 test("rate limiter: per IP and class, refills over time, bounded memory", () => {

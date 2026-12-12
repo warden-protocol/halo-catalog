@@ -15,12 +15,12 @@ test("private address detection covers LAN, loopback, CGNAT and ULA", () => {
 });
 
 test("observedIp trusts proxy headers only from loopback", () => {
-  assert.equal(observedIp(fakeReq("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" })), "203.0.113.9");
-  assert.equal(observedIp(fakeReq("::ffff:127.0.0.1", { "x-forwarded-for": "203.0.113.7, 10.0.0.1" })), "203.0.113.7");
+  assert.equal(observedIp(fakeReq("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" }), undefined, true), "203.0.113.9");
+  assert.equal(observedIp(fakeReq("::ffff:127.0.0.1", { "x-forwarded-for": "203.0.113.7, 10.0.0.1" }), undefined, true), "203.0.113.7");
   // A direct client can't spoof its address with a header.
   assert.equal(observedIp(fakeReq("198.51.100.4", { "cf-connecting-ip": "203.0.113.9" })), "198.51.100.4");
   // Garbage header from the proxy falls back to the socket address.
-  assert.equal(observedIp(fakeReq("127.0.0.1", { "cf-connecting-ip": "not-an-ip" })), "127.0.0.1");
+  assert.equal(observedIp(fakeReq("127.0.0.1", { "cf-connecting-ip": "not-an-ip" }), undefined, true), "127.0.0.1");
 });
 
 test("router help names the port and the Mac's LAN address", () => {
