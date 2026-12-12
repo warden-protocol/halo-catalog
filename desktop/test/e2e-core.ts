@@ -87,6 +87,9 @@ async function consumer() {
   if (!item.verified || item.trust.kind !== "trusted") throw new Error(`should be verified by a trusted publisher: ${JSON.stringify(item.trust)}`);
   const detail = await core.modelDetail(item.filesId);
   if (!detail.verified || detail.reason !== "trusted" || detail.manifests.length !== 1) throw new Error(`bad detail ${JSON.stringify(detail)}`);
+  if (detail.files.length < 1 || !detail.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)) || detail.size !== item.size || !detail.manifests[0]!.canonical) throw new Error(`bad model page data ${JSON.stringify(detail.files)}`);
+  if (!item.publisher || item.manifestCount !== 1 || item.publishedBlock === null) throw new Error(`catalog row misses publisher/block: ${JSON.stringify(item)}`);
+  if ((await core.modelReadme(item.filesId)).upstream !== null) throw new Error("no upstream, so no model card fetch");
   core.download(item.filesId);
   const done = await waitFor(async () => {
     const d = core.downloads()[0];

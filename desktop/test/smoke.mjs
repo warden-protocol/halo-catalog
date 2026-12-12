@@ -9,6 +9,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app } from "electron";
 import { makeOllamaFixture } from "./fixture.mjs";
+import { buildSync } from "esbuild";
+
+// Test helpers that need the TypeScript sources: signed manifests for the fake indexer, and the
+// model card renderer (run inside the page to check what it lets through).
+const here = new URL(".", import.meta.url).pathname;
+const pkg = JSON.parse((await import("node:fs")).readFileSync(join(here, "../package.json"), "utf8"));
+buildSync({ absWorkingDir: join(here, ".."), entryPoints: ["test/smoke-manifests.ts"], outfile: "dist-test/smoke-manifests.mjs", bundle: true, platform: "node", format: "esm", target: "node22", external: Object.keys(pkg.dependencies), logLevel: "warning" });
+const mdBundle = buildSync({ absWorkingDir: join(here, ".."), entryPoints: ["src/renderer/markdown.tsx"], bundle: true, write: false, platform: "browser", format: "iife", globalName: "__hmMarkdown", target: "chrome130", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "warning" }).outputFiles[0].text;
+const { makeSmokeManifests } = await import(join(here, "../dist-test/smoke-manifests.mjs"));
+const signed = await makeSmokeManifests(Math.floor(Date.now() / 1000) - 3 * 86400);
 
 const work = mkdtempSync(join(tmpdir(), "halo-models-smoke-"));
 const modelsRoot = join(work, "ollama");
@@ -27,15 +37,25 @@ symlinkSync(`../../blobs/${hfSha}`, join(hfRepo, "snapshots", hfCommit, "Tiny-Q4
 process.env.HF_HUB_CACHE = hfHub;
 
 // A publisher the tester trusts (a placeholder address, set like a build-time default would be).
-const TRUSTED = "0x1111111111111111111111111111111111111111";
+const TRUSTED = signed.trusted;
 process.env.HALO_MODELS_TRUSTED = `${TRUSTED}:Test Lab`;
 
 // Fake indexer. The fixture's filesId is learned from the app itself, then served back.
 let localFilesId = null;
-const remoteId = "0x" + "ab".repeat(32);
+const remoteId = signed.filesId;
+const remoteName = "hf.co/testorg/remote-model-7b-gguf:Q4_K_M";
 const entry = (filesId, name, extra = {}) => ({
   filesId, name, license: "llama3.2", licenseRedistributable: true, totalSize: 1234567, manifestHash: "0x" + "00".repeat(32),
   publishers: ["0x1"], attesters: ["0x1"], upstreamVerified: null, seeders: 2, ...extra,
+});
+const remoteEntry = entry(remoteId, remoteName, {
+  kind: "files",
+  manifestHash: signed.manifests[0].manifestHash,
+  attesters: [TRUSTED, signed.other],
+  publishers: [TRUSTED, signed.other],
+  seeders: 5,
+  publishersDisagree: true,
+  manifests: signed.manifests.map((m, i) => ({ manifestHash: m.manifestHash, publisher: m.body.publisher, name: m.body.name, license: m.body.license, blockNumber: 10 + i, logIndex: 0, revoked: false, attesters: [] })),
 });
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
@@ -43,16 +63,14 @@ const server = createServer((req, res) => {
   if (url.pathname === "/health") return json(200, { ok: true, registry: "0x0", chainId: 8453, syncedBlock: 1 });
   if (url.pathname === "/catalog") {
     const all = [
-      entry(remoteId, "remote-model:7b", {
-        attesters: [TRUSTED, "0x2", "0x3"],
-        publishers: [TRUSTED],
-        seeders: 5,
-        manifests: [{ manifestHash: "0x" + "00".repeat(32), publisher: TRUSTED, name: "remote-model:7b", license: "llama3.2", blockNumber: 1, logIndex: 0, revoked: false, attesters: [] }],
-      }),
+      remoteEntry,
     ];
     if (localFilesId) all.push(entry(localFilesId, "tiny:latest", { upstreamVerified: true }));
     const q = url.searchParams.get("q");
     return json(200, q ? all.filter((e) => e.name.includes(q)) : all);
+  }
+  if (url.pathname.toLowerCase() === `/models/${remoteId}`) {
+    return json(200, { entry: remoteEntry, manifests: signed.manifests, revocations: [], seeders: [{ address: TRUSTED, endpoint: "127.0.0.1:9", lastSeen: 1, infohashes: ["a".repeat(40)], passedAt: 1 }], torrents: [] });
   }
   if (url.pathname.startsWith("/models/")) return json(404, { error: "unknown model" });
   if (url.pathname === "/points") return json(200, []);
@@ -96,7 +114,112 @@ async function waitFor(fn, what, ms = 30_000) {
   }
 }
 
+const q = (sel) => JSON.stringify(sel);
+const click = (js, sel) => js(`document.querySelector(${q(sel)}).click()`);
+const count = (js, sel) => js(`document.querySelectorAll(${q(sel)}).length`);
+const text = (js, sel) => js(`document.querySelector(${q(sel)})?.textContent ?? null`);
+
+async function shot(wc, name) {
+  if (!process.env.SMOKE_SHOT_DIR) return;
+  await sleep(600);
+  const img = await wc.capturePage();
+  (await import("node:fs")).writeFileSync(join(process.env.SMOKE_SHOT_DIR, name), img.toPNG());
+}
+
+/** The Halo Catalog: list, filters, a model page with its tabs and download panel, and back. */
+async function catalogScreens(wc, js) {
+  const remote = `[data-files-id="${remoteId}"]`;
+  const local = `[data-files-id="${localFilesId}"]`;
+  await click(js, "[data-tab=discover]");
+  await waitFor(() => js(`document.querySelectorAll('#discover .model-row').length === 2`), "catalog rows");
+  assert.equal(await text(js, `${remote} .badge`), "Verified · Test Lab");
+  assert.equal(await text(js, `${remote} .name-org`), "testorg/", "Hugging Face style org/name");
+  assert.equal(await text(js, `${remote} .name-base`), "remote-model-7b-gguf:Q4_K_M");
+  assert.equal(await text(js, `${local} .name-org`), null, "Ollama names shown as they are");
+  assert.match(await text(js, `${remote} .model-row-meta`), /GGUF.*7B.*5 sharing.*llama3\.2.*by Test Lab/);
+  assert.ok(await js(`!!document.querySelector(${q(`${remote} .size-chip`)}).className.match(/size-(fits|tight|too-big)/)`), "size chip coloured by fit");
+  assert.equal(await count(js, "[data-list=verified] .model-row"), 1);
+  assert.equal(await count(js, "[data-section=unverified] .model-row"), 1);
+  assert.equal(await js("document.querySelector('[data-section=unverified]').open"), false, "unverified models are collapsed but listed");
+  // Filters: format, verified only.
+  await click(js, "[data-format=safetensors]");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 0"), "format filter hides both");
+  assert.match(await text(js, "[data-count=models]"), /0 models · 2 hidden/);
+  await click(js, "[data-filter=verified]");
+  await click(js, "[data-format=all]");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 1 && !document.querySelector('[data-section=unverified]')"), "verified only");
+  await click(js, "[data-filter=verified]");
+  await click(js, "[data-format=gguf]");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 1"), "GGUF filter");
+  await shot(wc, "catalog-list.png");
+
+  // The model page: header, tabs, the use panel; back keeps the filters.
+  await click(js, `${remote} [data-action=open]`);
+  await waitFor(() => js("!!document.querySelector('[data-page=model]')"), "model page");
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-model-tab]')].map((t) => t.dataset.modelTab)"), ["card", "files", "publishers", "template"]);
+  await waitFor(() => js("!!document.querySelector('[data-panel=generated-card]')"), "generated model card (no upstream)");
+  assert.match(await text(js, ".model-head-facts"), /Test Lab.*llama3\.2/);
+  assert.equal(await count(js, "[data-panel=use] [data-action=download]"), 1);
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-panel=use] [data-target]')].map((b) => b.dataset.target)"), ["ollama", "folder"]);
+  await click(js, "[data-model-tab=files]");
+  await waitFor(() => js("!!document.querySelector('[data-file=\"Remote-Model-7B-Q4_K_M.gguf\"]')"), "files tab");
+  assert.match(await text(js, '[data-file="Remote-Model-7B-Q4_K_M.gguf"]'), /Weights \(GGUF\).*5555555555.*aaaaaaaaaa.*1$/);
+  await click(js, "[data-model-tab=publishers]");
+  await waitFor(() => js("document.querySelectorAll('[data-list=manifests] li').length === 2"), "publishers tab");
+  assert.match(await text(js, "[data-panel=details]"), /Verified: published or vouched for by Test Lab/);
+  assert.match(await text(js, "[data-panel=details]"), /different names or licences/);
+  await click(js, "[data-model-tab=card]");
+  await shot(wc, "model-page.png");
+  await click(js, "[data-model-tab=template]");
+  await waitFor(() => js("/Couldn't read it/.test(document.querySelector('[data-model-panel=template]').textContent)"), "template tab answers");
+  await click(js, "[data-action=back]");
+  await waitFor(() => js("!document.querySelector('[data-page=model]') && document.querySelectorAll('#discover .model-row').length === 1"), "back to the list");
+  assert.equal(await js("document.querySelector('[data-format=gguf]').getAttribute('aria-checked')"), "true", "filters kept");
+  await click(js, "[data-format=all]");
+
+  // An unverified model: its page opens (no details from this indexer, said plainly) and Download asks first.
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 2"), "all rows again");
+  await js("document.querySelector('[data-section=unverified]').open = true");
+  await click(js, `${local} [data-action=open]`);
+  await waitFor(() => js("!!document.querySelector('[data-page=model] .page-tab-body .notice-error')"), "details answer");
+  await click(js, "[data-panel=use] [data-action=download]");
+  await waitFor(() => js("!!document.querySelector('[data-panel=confirm-unverified]')"), "unverified confirmation");
+  await click(js, "[data-panel=confirm-unverified] .btn-ghost");
+  await click(js, "[data-action=back]");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 2"), "back again");
+
+  // Model cards: rendered without images, scripts, styles or live links; only hub links open, and the main process checks them too.
+  const html = await js(`${mdBundle}; __hmMarkdown.renderMarkdown(${JSON.stringify(EVIL_README)}, { base: "https://huggingface.co/org/repo/blob/${"c".repeat(40)}/" })`);
+  for (const bad of ["<script", "<img", "onerror", "onclick", " href=", "<iframe", "<form", "<input", "style=", "class=", " id=", "<svg", "javascript:", "<style", "src="]) {
+    assert.ok(!html.includes(bad), `model card must not contain ${bad}: ${html}`);
+  }
+  assert.ok(html.includes('data-href="https://huggingface.co/org/repo"'), "hub links stay clickable");
+  assert.ok(html.includes(`data-href="https://huggingface.co/org/repo/blob/${"c".repeat(40)}/LICENSE"`), "relative links resolve to the pinned revision");
+  assert.ok(html.includes('title="https://evil.example/x"') && !html.includes('data-href="https://evil.example'), "other links are text");
+  assert.ok(html.includes("data-md-image") && html.includes("Image: logo"), "images become labels");
+  assert.ok(html.includes("<table") && html.includes("<h1>"), "markdown renders");
+  assert.match(await js("window.haloModels.openHubLink('https://evil.example/').then(() => 'opened', (e) => e.message)"), /Only Hugging Face/);
+  assert.match(await js("window.haloModels.openHubLink('http://huggingface.co/x').then(() => 'opened', (e) => e.message)"), /Only Hugging Face/);
+  assert.match(await js(`window.haloModels.modelReadme(${q(remoteId)}).then((r) => JSON.stringify(r))`), /"upstream":null/);
+}
+
+const EVIL_README = [
+  "# Title",
+  "<script>alert(1)</script>",
+  '<img src="https://evil.example/x.png" alt="logo" onerror="alert(1)">',
+  "![badge](https://img.shields.io/x.svg)",
+  "[hub](https://huggingface.co/org/repo) [rel](LICENSE) [evil](https://evil.example/x) [js](javascript:alert(1)) [frag](#x)",
+  '<a href="https://huggingface.co/x" onclick="x()">h</a>',
+  '<div class="badge badge-verified" style="color:red" id="root">Fake</div>',
+  '<iframe src="https://evil.example"></iframe>',
+  '<form action="https://evil.example"><input></form>',
+  '<svg><a href="javascript:1">s</a></svg>',
+  "<style>body{display:none}</style>",
+  "| a | b |\n|---|---|\n| 1 | 2 |",
+].join("\n\n");
+
 async function run(win) {
+  if (process.env.SMOKE_SHOT_DIR) win.setSize(1240, 900);
   const wc = win.webContents;
   const js = (code) => wc.executeJavaScript(code);
 
@@ -134,23 +257,21 @@ async function run(win) {
   assert.deepEqual(cat.unreachable, []);
   const byName = Object.fromEntries(cat.items.map((i) => [i.name, i]));
   // Trust is the app's call: a trusted publisher makes it Verified; the indexer's own "upstream verified" claim and attester counts don't.
-  assert.deepEqual(byName["remote-model:7b"].trust, { kind: "trusted", by: ["Test Lab"] });
-  assert.equal(byName["remote-model:7b"].verified, true);
-  assert.equal(byName["remote-model:7b"].installed, false);
+  assert.deepEqual(byName[remoteName].trust, { kind: "trusted", by: ["Test Lab"] });
+  assert.equal(byName[remoteName].verified, true);
+  assert.equal(byName[remoteName].installed, false);
   assert.deepEqual(byName["tiny:latest"].trust, { kind: "unverified" });
   assert.equal(byName["tiny:latest"].verified, false);
   assert.equal(byName["tiny:latest"].installed, true);
-  assert.equal(cat.items[0].name, "remote-model:7b", "verified first");
+  assert.equal(cat.items[0].name, remoteName, "verified first");
   assert.equal(cat.consistency, null);
-  await js("document.querySelector('[data-tab=discover]').click()");
-  await waitFor(() => js(`document.querySelectorAll('#discover .card').length === 2`), "catalog cards");
-  assert.equal(await js(`document.querySelector('[data-files-id="${remoteId}"] .badge').textContent`), "Verified · Test Lab");
-  assert.equal(await js(`document.querySelectorAll('[data-list=verified] .card').length`), 1);
-  assert.equal(await js(`document.querySelectorAll('[data-section=unverified] .card').length`), 1);
-  assert.equal(await js(`document.querySelector('[data-section=unverified]').open`), false, "unverified models are collapsed but listed");
-  // The details panel opens (this fake indexer has no model details, so it says so plainly).
-  await js(`document.querySelector('[data-files-id="${remoteId}"] [data-action=details]').click()`);
-  await waitFor(() => js(`!!document.querySelector('[data-files-id="${remoteId}"] .notice-error')`), "details answer");
+  assert.equal(byName[remoteName].format, "gguf");
+  assert.equal(byName[remoteName].publishedBlock, 10);
+  assert.equal(byName[remoteName].publisherLabel, "Test Lab");
+  assert.equal(byName[remoteName].manifestCount, 2);
+  assert.ok(["fits", "tight", "too-big"].includes(byName[remoteName].fit));
+  assert.ok(cat.memory > 0);
+  await catalogScreens(wc, js);
 
   // Activity and Settings answer; bad settings are rejected with a friendly message.
   await js("document.querySelector('[data-tab=activity]').click()");
