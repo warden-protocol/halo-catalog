@@ -1,5 +1,5 @@
 import { fetchFollow } from "../download.js";
-import { HF_ORIGIN, hfAuthHeaders, hfListingFromTree, hfResolveUrl, hfToken, listHfTree, parseHfRef, type HfRef, type TreeEntry } from "../hf.js";
+import { HF_ORIGIN, hfAuthHeaders, hfListingFromTree, hfResolveUrl, hfToken, listHfTree, parseHfRef, type HfGgufModel, type HfRef, type TreeEntry } from "../hf.js";
 import { classifyFile, matchesFilters, MEDIA_SAFETENSORS, SMALL_FILE_MAX_BYTES, isWeightsMedia } from "../safety.js";
 import type { GgufOption, LookupOptions, RefusedFile, SnapshotOption, SourceFile, SourceListing } from "./types.js";
 
@@ -93,8 +93,9 @@ export function snapshotOption(files: SourceFile[], missing: string[]): Snapshot
   };
 }
 
-export function ggufOptions(listing: ReturnType<typeof hfListingFromTree>, urlFor: (path: string) => string): GgufOption[] {
-  return listing.models.map((m) => ({
+/** One option per GGUF model, plus split sets with missing parts as unavailable options (with the reason). */
+export function ggufOptions(listing: Pick<ReturnType<typeof hfListingFromTree>, "models" | "incompleteModels">, urlFor: (path: string) => string): GgufOption[] {
+  const option = (m: HfGgufModel, unavailable?: string): GgufOption => ({
     kind: "gguf",
     id: m.id,
     label: m.dir ? `${m.dir}/${m.stem}` : m.stem,
@@ -104,7 +105,9 @@ export function ggufOptions(listing: ReturnType<typeof hfListingFromTree>, urlFo
     size: m.size,
     files: m.files.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256, lfs: true, url: urlFor(f.path), role: "weights" as const, mediaType: f.mediaType })),
     targets: ["ollama", "folder", "hf-cache"],
-  }));
+    ...(unavailable ? { unavailable } : {}),
+  });
+  return [...listing.models.map((m) => option(m)), ...(listing.incompleteModels ?? []).map((m) => option(m, m.reason))];
 }
 
 /** List a Hugging Face repo: GGUF variants and/or a whole-repo snapshot, pinned to a commit. */

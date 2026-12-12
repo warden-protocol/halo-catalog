@@ -62,6 +62,8 @@ export interface GgufOption extends OptionBase {
   split: boolean;
   /** Ollama name it installs as. */
   installName: string;
+  /** Why it can't be downloaded (e.g. split parts missing from the repo). Shown, never offered. */
+  unavailable?: string;
 }
 
 /** A whole repository snapshot (safetensors models): every allowed file. */

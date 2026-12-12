@@ -42,10 +42,11 @@ export async function cmdGetFromSource(spec: string, flags: GetFlags): Promise<n
   const listing = await lookupSource(parsed.source, parsed.input, { hfToken: hfToken(), include: flags.include, exclude: flags.exclude, sha256: flags.sha256 });
   const label = SOURCE_LABELS[listing.source];
   console.log(`${label.replace(/^the /, "")}: ${listing.repo}${listing.pinned ? ` @ ${listing.pinned}` : ""}`);
-  for (const o of listing.options) console.log(`  ${describe(o).padEnd(72)} ${gib(o.size)}`);
+  const usable = listing.options.filter((o) => !(o.kind === "gguf" && o.unavailable));
+  for (const o of usable) console.log(`  ${describe(o).padEnd(72)} ${gib(o.size)}`);
   for (const r of listing.refused) console.log(`  not downloaded: ${r.path}  ${r.reason}`);
-  for (const i of listing.incomplete) console.log(`  ${i}  (split set with missing parts; skipped)`);
-  if (listing.options.length === 0) {
+  for (const o of listing.options) if (o.kind === "gguf" && o.unavailable) console.log(`  unavailable: ${o.id}  ${o.unavailable}`);
+  if (usable.length === 0) {
     console.error("nothing here can be downloaded safely");
     return 1;
   }
@@ -55,7 +56,7 @@ export async function cmdGetFromSource(spec: string, flags: GetFlags): Promise<n
   if (want && !option) throw new Error(`nothing matching "${want}" in ${listing.repo}`);
   if (!option) {
     const snapshot = listing.options.find((o) => o.kind === "snapshot");
-    option = snapshot ?? (listing.options.length === 1 ? listing.options[0] : undefined);
+    option = snapshot ?? (usable.length === 1 ? usable[0] : undefined);
   }
   if (!option) {
     console.log("pick one with --get <quant|file> (Q4_K_M is a good start)");

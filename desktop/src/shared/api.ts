@@ -404,6 +404,8 @@ export interface GetOptionView {
   fit?: "fits" | "tight" | "too-big" | "unknown";
   hint?: string;
   incomplete?: string;
+  /** Why this variant can't be downloaded (e.g. split parts missing from the repo). Shown greyed out, never picked. */
+  unavailable?: string;
   installed?: boolean;
 }
 

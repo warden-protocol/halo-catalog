@@ -3,6 +3,7 @@ import Wire from "bittorrent-protocol";
 import { newPeerId, parseEndpoint } from "./challenge.js";
 import { fetchFollow, type FetchImpl } from "./download.js";
 import { GgufTruncatedError, parseGgufBuffer, readGgufInfo } from "./gguf.js";
+import type { PrefixFetcher } from "./ggufcheck.js";
 import { hfAuthHeaders, HF_ORIGIN, hfResolveUrl, listHfTree } from "./hf.js";
 import { upstreamOf, type ModelManifestBody } from "./manifest.js";
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, MEDIA_MODEL, parseModelName, parseOllamaManifest } from "./ollama.js";
@@ -147,6 +148,29 @@ export async function templateFromPeers(endpoints: string[], info: TorrentInfo, 
     }
   }
   throw new Error(errors.length ? `couldn't read it from anyone sharing it (${errors[0]})` : "nobody is sharing it right now");
+}
+
+/**
+ * A prefix reader over the first pieces of a shared file, from the first peer that answers
+ * (each piece checked against its SHA-1 from the torrent, whose infohash is signed).
+ */
+export function peerPrefix(endpoints: string[], info: TorrentInfo, opts: { timeoutMs?: number } = {}): PrefixFetcher {
+  const cache: Buffer[] = [];
+  return async (bytes) => {
+    const want = Math.min(bytes, info.length);
+    const need = Math.min(info.pieces.length, Math.ceil(want / info.pieceLength));
+    let lastError: Error | null = null;
+    for (const ep of endpoints.slice(0, 4)) {
+      if (cache.length >= need) break;
+      try {
+        cache.push(...(await fetchPieces(ep, info, Array.from({ length: need - cache.length }, (_, i) => cache.length + i), opts.timeoutMs ?? 20_000)));
+      } catch (err) {
+        lastError = err as Error;
+      }
+    }
+    if (cache.length < need) throw lastError ?? new Error("nobody is sharing it right now");
+    return Buffer.concat(cache).subarray(0, want);
+  };
 }
 
 /**

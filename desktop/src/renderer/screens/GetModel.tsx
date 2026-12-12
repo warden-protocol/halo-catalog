@@ -400,13 +400,14 @@ function ListingPanel({ listing, downloads, onBack }: { listing: SourceListingVi
           </ul>
         </details>
       )}
-      {listing.incomplete.length > 0 && <p className="small muted">Skipped {listing.incomplete.length} model(s) with missing parts.</p>}
+      {gguf.length > 0 && gguf.every((o) => o.unavailable) && <Notice tone="warn">None of the GGUF files here can be used: every split model is missing parts in the repository.</Notice>}
     </div>
   );
 }
 
 function VariantPicker({ listing, options, downloads }: { listing: SourceListingView; options: GetOptionView[]; downloads: Record<string, DownloadStatus> }) {
-  const initial = options.find((o) => o.recommended)?.id ?? options[0]!.id;
+  const usable = options.filter((o) => !o.unavailable);
+  const initial = usable.find((o) => o.recommended)?.id ?? usable[0]?.id ?? options[0]!.id;
   const [selected, setSelected] = useState(initial);
   const groups = useMemo(() => {
     const m = new Map<string, GetOptionView[]>();
@@ -429,13 +430,19 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
           <div key={group} className="variant-group">
             <div className="group-title">{group}</div>
             {list.map((o) => (
-              <label key={o.id} className={`variant${o.id === selected ? " on" : ""}${o.fit === "too-big" ? " dim" : ""}`} data-variant={o.id}>
-                <input type="radio" name="variant" checked={o.id === selected} onChange={() => setSelected(o.id)} />
+              <label
+                key={o.id}
+                className={`variant${o.id === selected ? " on" : ""}${o.fit === "too-big" || o.unavailable ? " dim" : ""}${o.unavailable ? " unavailable" : ""}`}
+                data-variant={o.id}
+                data-unavailable={o.unavailable ? "true" : undefined}
+                title={o.unavailable}
+              >
+                <input type="radio" name="variant" checked={o.id === selected} disabled={!!o.unavailable} onChange={() => setSelected(o.id)} />
                 <span className="variant-name">{o.quant ?? o.label}</span>
-                <span className="pill">{o.size === null ? "?" : formatBytes(o.size)}</span>
-                {o.recommended && <span className="badge badge-verified">Recommended</span>}
+                <span className="pill">{o.unavailable ? "Unavailable" : o.size === null ? "?" : formatBytes(o.size)}</span>
+                {o.recommended && !o.unavailable && <span className="badge badge-verified">Recommended</span>}
                 {o.installed && <span className="pill pill-teal">In Ollama</span>}
-                <span className={`small ${o.fit === "too-big" ? "warn" : "muted"}`}>{o.hint}</span>
+                <span className={`small ${o.fit === "too-big" ? "warn" : "muted"}`}>{o.unavailable ?? o.hint}</span>
               </label>
             ))}
           </div>
@@ -523,7 +530,7 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
               </div>
               <small>{TARGET_HINTS[target]}</small>
             </div>
-            <button type="button" className="btn btn-primary" disabled={!!option.incomplete} onClick={start} data-download={option.id}>
+            <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
               {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
             </button>
             {option.fit === "too-big" && <span className="small warn">This one is likely too big to run on this Mac. A smaller size will work better.</span>}

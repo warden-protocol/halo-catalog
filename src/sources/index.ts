@@ -2,6 +2,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadVerified, type FetchImpl } from "../download.js";
 import { ollamaSafe, splitGgufName } from "../gguf.js";
+import { checkGgufWeights, httpPrefix, type GgufCheckResult } from "../ggufcheck.js";
 import { sha256File } from "../hash.js";
 import { installIntoHfCache } from "../hfcache.js";
 import { cleanStaging, installGgufFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
@@ -88,6 +89,34 @@ export interface GetOptions {
   fetchImpl?: FetchImpl;
   signal?: AbortSignal;
   onProgress?: (downloaded: number, total: number, file: string) => void;
+  /** Read each GGUF weights file's header first and refuse an unusable set before downloading (default true). */
+  checkGguf?: boolean;
+  /** What the header check could and couldn't read. */
+  onGgufCheck?: (r: GgufCheckResult) => void;
+}
+
+/** The weights files of a GGUF option, in load order (projectors aren't models on their own). */
+export function ggufWeightsOf(option: GetOption): SourceFile[] {
+  if (option.kind === "file") return option.format === "gguf" ? option.files : [];
+  if (option.kind === "gguf" || option.kind === "ollama") return option.files.filter((f) => f.mediaType === MEDIA_MODEL);
+  return [];
+}
+
+/**
+ * Read the start of each GGUF weights file and refuse up front when they can't make a usable
+ * model (a part of a split set without the others, an adapter or projector as the model).
+ * Throws UnusableGgufError; anything it can't read is left to the checks after the download.
+ */
+export async function checkOptionGguf(listing: SourceListing, option: GetOption, opts: Pick<GetOptions, "fetchImpl"> = {}): Promise<GgufCheckResult> {
+  const weights = ggufWeightsOf(option);
+  if (!weights.length) return { checked: [], skipped: [] };
+  return checkGgufWeights(
+    weights.map((f) => ({
+      name: option.kind === "ollama" ? option.installName : f.path.split("/").at(-1)!,
+      size: f.size,
+      prefix: httpPrefix(f.url, { fetchImpl: opts.fetchImpl, headers: listing.auth?.headers, authOrigin: listing.auth?.origin }),
+    })),
+  );
 }
 
 export function targetKind(t: InstallTarget): InstallTargetKind {
@@ -105,6 +134,11 @@ export async function downloadOption(listing: SourceListing, option: GetOption, 
     throw new Error(`It can't be installed into ${friendlyTarget(target.kind)}. ${why}`);
   }
   if (option.kind === "snapshot" && option.incomplete) throw new Error(`This model is incomplete upstream (${option.incomplete}).`);
+  if (option.kind === "gguf" && option.unavailable) throw new Error(option.unavailable);
+  if (opts.checkGguf !== false) {
+    const check = await checkOptionGguf(listing, option, opts);
+    opts.onGgufCheck?.(check);
+  }
   const staging = stagingDir(target);
   const label = SOURCE_LABELS[listing.source];
   const total = option.size ?? 0;
@@ -222,7 +256,9 @@ async function install(
       path: g.path,
       keepSource: g.reused,
     }));
-    if (files.length > 1 && files.filter((f) => f.mediaType === MEDIA_MODEL).some((f) => !splitGgufName(f.fileName))) throw new Error("several weights files must form one split set");
+    // A projector next to one weights file is fine; several weights files must be one split set.
+    const weightFiles = files.filter((f) => f.mediaType === MEDIA_MODEL);
+    if (weightFiles.length > 1 && weightFiles.some((f) => !splitGgufName(f.fileName))) throw new Error("several weights files must form one split set");
     const r = await installGgufFiles(files, name, target);
     const finalPath = (f: VerifiedGgufFile) => (target.kind === "ollama" ? blobPath(target.root, `sha256:${f.sha256}`) : join((target as { dir: string }).dir, f.fileName));
     return {

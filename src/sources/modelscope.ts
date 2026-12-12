@@ -129,7 +129,7 @@ export async function lookupModelScope(input: string | ModelScopeRef, opts: Look
   const found = snapshotOption(files, missingShards(files.map((f) => f.path), indexes));
   const snap = found ? { ...found, targets: ["folder" as const] } : null;
   const gguf = hfModelsFromFiles(ref.repo, ggufFilesFromTree(entries));
-  const ggufListing = { repo: ref.repo, revision: ref.revision, commit: sha, models: gguf.models, incomplete: gguf.incomplete, upstream: { hub: "modelscope" as const, repo: ref.repo, commit: sha } };
+  const ggufListing = { repo: ref.repo, revision: ref.revision, commit: sha, models: gguf.models, incomplete: gguf.incomplete, incompleteModels: gguf.incompleteModels, upstream: { hub: "modelscope" as const, repo: ref.repo, commit: sha } };
   const variants = ggufOptions(ggufListing, urlFor).map((o) => ({ ...o, installName: o.installName.replace(/^hf\.co\//, "modelscope.cn/"), targets: o.targets.filter((t) => t !== "hf-cache") }));
   return {
     source: "modelscope",

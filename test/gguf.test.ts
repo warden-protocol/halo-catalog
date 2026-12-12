@@ -172,7 +172,7 @@ test("ollama: a split GGUF installs as ordered model layers and requires Ollama 
 
   // Parts out of order, or a lone part, are refused.
   const one = await writeGguf(join(src, "Lone-00001-of-00002.gguf"), { split: { no: 0, count: 2 } });
-  await assert.rejects(installGgufIntoOllama(root, "lone:latest", [{ sha256: one.sha256, size: one.size, mediaType: MEDIA_MODEL, path: one.path }]), /part 1 of 2/);
+  await assert.rejects(installGgufIntoOllama(root, "lone:latest", [{ sha256: one.sha256, size: one.size, mediaType: MEDIA_MODEL, path: one.path }]), /part 1 of 2 of a split model/);
 });
 
 test("ollama: gemma4 gets the renderer, parser and stop token `ollama create` adds", async () => {

@@ -242,7 +242,7 @@ function fileSource(fh: FileHandle, size: number): ByteSource {
  * Parse a GGUF header held in memory: a whole file, or the first bytes of one whose full size
  * is `fileSize` (then a GgufTruncatedError means "fetch more bytes and try again").
  */
-export function parseGgufBuffer(buf: Buffer, fileSize = buf.length): Promise<GgufInfo> {
+export function parseGgufBuffer(buf: Buffer, fileSize = buf.length, opts: ParseOptions = {}): Promise<GgufInfo> {
   if (fileSize < buf.length) fileSize = buf.length;
   return parseGguf(
     {
@@ -253,11 +253,20 @@ export function parseGgufBuffer(buf: Buffer, fileSize = buf.length): Promise<Ggu
       },
     },
     "the file",
+    opts,
   );
 }
 
+export interface ParseOptions {
+  /**
+   * Stop after the metadata key/values: the tensor index isn't read, so parameterCount is 0.
+   * Enough for the type, split and template keys, and needs fewer bytes of a remote file.
+   */
+  metadataOnly?: boolean;
+}
+
 /** Read a GGUF header from any byte source. Throws a plain Error on anything malformed, never hangs. */
-export async function parseGguf(src: ByteSource, label = "the file"): Promise<GgufInfo> {
+export async function parseGguf(src: ByteSource, label = "the file", opts: ParseOptions = {}): Promise<GgufInfo> {
   {
     const r = new Reader(src);
     if (src.size < 4 || (await r.bytes(4)).toString("latin1") !== GGUF_MAGIC) throw new Error(`${label} is not a GGUF file`);
@@ -280,7 +289,7 @@ export async function parseGguf(src: ByteSource, label = "the file"): Promise<Gg
       }
     }
     let parameterCount = 0n;
-    for (let i = 0; i < tensorCount; i++) {
+    for (let i = 0; i < (opts.metadataOnly ? 0 : tensorCount); i++) {
       await r.string(); // name
       const dims = await r.u32();
       if (dims > 8) throw new Error("GGUF tensor has too many dimensions");

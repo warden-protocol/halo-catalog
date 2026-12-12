@@ -278,7 +278,7 @@ export async function ollamaConfigForGguf(weightPaths: string[]): Promise<{ conf
       if (info.architecture !== primary.architecture) throw new Error("the split parts are from different models");
     });
   } else if ((primary.splitCount ?? 1) > 1) {
-    throw new Error(`this file is part 1 of ${primary.splitCount}; the other parts are needed too`);
+    throw new Error(`this file is part ${(primary.splitNo ?? 0) + 1} of ${primary.splitCount} of a split model; the other parts are needed too`);
   }
   const arch = primary.architecture;
   const config: OllamaGgufConfig = {

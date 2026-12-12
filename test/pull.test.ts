@@ -15,7 +15,7 @@ import { installIntoHfCache } from "../src/hfcache.js";
 import { hashRepoFiles, scanRepoFolder } from "../src/repos.js";
 import { sha256, tinyRepoFiles } from "./repo-fixture.js";
 import { HashCache, hashModelFiles, scanGgufFolder } from "../src/folders.js";
-import { writeGguf } from "./gguf-fixture.js";
+import { ggufBytes, writeGguf } from "./gguf-fixture.js";
 import { pullModel } from "../src/commands/pull.js";
 import { startSeeder } from "../src/commands/seed.js";
 import { WebTorrentEngine } from "../src/engine/webtorrent.js";
@@ -37,7 +37,8 @@ async function writeBlob(root: string, buf: Buffer) {
 /** Operator Ollama root with one ~2 MB fake GGUF model. */
 async function operatorRoot() {
   const root = await mkdtemp(join(tmpdir(), "halo-pull-op-"));
-  const weightsBuf = Buffer.concat([Buffer.from("GGUF"), randomBytes(2 * 1024 * 1024)]);
+  // A real GGUF header: pull reads it before downloading (the bytes after it are random).
+  const weightsBuf = ggufBytes({ dataBytes: 2 * 1024 * 1024 });
   const weights = await writeBlob(root, weightsBuf);
   const template = await writeBlob(root, Buffer.from("{{ .Prompt }}"));
   const config = await writeBlob(root, Buffer.from(JSON.stringify({ model_format: "gguf", model_family: "llama" })));
@@ -256,6 +257,34 @@ test("pull: a plain GGUF from a folder is seeded in place, downloaded, verified 
     assert.deepEqual(reseeder.models.map((m) => [m.name, m.kind, m.filesId]), [["tiny-q4_k_m:latest", "files", prepared.signed.body.filesId]]);
   } finally {
     await reseedEngine.stop();
+    await consumerEngine.stop();
+    await seederEngine.stop();
+    await idx.stop();
+  }
+});
+
+test("pull: a shared GGUF that is one part of a split model is refused before anything is downloaded (header read from peers)", async () => {
+  const lm = await mkdtemp(join(tmpdir(), "halo-pull-lone-"));
+  // Named like a single file, but its header says part 1 of 2.
+  await writeGguf(join(lm, "org", "Big-GGUF", "Big-Q8_0.gguf"), { split: { no: 0, count: 2 }, dataBytes: 1024 * 1024 });
+  const scan = await scanGgufFolder(lm);
+  const cache = new HashCache(null);
+  const linkDir = await mkdtemp(join(tmpdir(), "halo-pull-links-"));
+  const prepared = await prepareFilesModel(await hashModelFiles(scan.models[0]!, cache), publisher, { name: "big-q8_0:latest", license: "Apache-2.0", linkDir, now: 1_800_000_000 });
+  const idx = await fakeIndexer(prepared.signed, new Map([...prepared.torrents.values()].map((t) => [t.infohash, t.torrent])));
+  const seederEngine = new WebTorrentEngine();
+  const consumerEngine = new WebTorrentEngine();
+  try {
+    await Promise.all([seederEngine.ready(), consumerEngine.ready()]);
+    const indexer = new IndexerClient([idx.url]);
+    await startSeeder({ root: await mkdtemp(join(tmpdir(), "halo-pull-noollama-")), indexer, engine: seederEngine, signer: seederWallet, claimIntervalMs: 0, folders: { models: scan.models, hashCache: cache, linkDir } });
+    const folder = await mkdtemp(join(tmpdir(), "halo-pull-lone-to-"));
+    await assert.rejects(
+      pullModel({ root: await mkdtemp(join(tmpdir(), "halo-pull-o-")), query: "big-q8_0:latest", indexer, engine: consumerEngine, target: { kind: "folder", dir: folder }, timeoutMs: 30_000, upstreamFallback: false }),
+      /Big-Q8_0\.gguf is part 1 of 2 of a model split into 2 files.*Nothing was downloaded\./,
+    );
+    assert.deepEqual(await readdir(join(folder, ".halo-downloads")).catch(() => []), [], "no file was started");
+  } finally {
     await consumerEngine.stop();
     await seederEngine.stop();
     await idx.stop();

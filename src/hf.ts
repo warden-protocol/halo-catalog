@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 import { DownloadError, downloadVerified } from "./download.js";
 import { groupGgufFiles, ggufModelName, quantFromName } from "./gguf.js";
+import { checkGgufWeights, httpPrefix } from "./ggufcheck.js";
 import type { Upstream } from "./manifest.js";
 import { MEDIA_MODEL, MEDIA_PROJECTOR } from "./ollama.js";
 import { installIntoHfCache } from "./hfcache.js";
@@ -101,7 +102,22 @@ export interface HfListing {
   models: HfGgufModel[];
   /** Split sets with parts missing from the repo (not offered). */
   incomplete: string[];
+  /** The same split sets in detail, to show them as unavailable with the reason. */
+  incompleteModels?: HfIncompleteModel[];
   upstream: Upstream;
+}
+
+/** A split set the repo lists only some parts of: shown, never downloadable. */
+export interface HfIncompleteModel extends HfGgufModel {
+  have: number;
+  expected: number;
+  /** Plain reason, e.g. "Only 1 of its 2 parts is in the repository, so it can't be used." */
+  reason: string;
+}
+
+/** Why a split set with missing parts can't be downloaded. */
+export function missingPartsReason(have: number, expected: number): string {
+  return `Only ${have} of its ${expected} parts ${have === 1 ? "is" : "are"} in the repository, so it can't be used.`;
 }
 
 export class HfError extends Error {
@@ -149,13 +165,28 @@ export function ggufFilesFromTree(entries: TreeEntry[]): Array<Omit<HfFile, "med
 }
 
 /** Group a repo's GGUF files into downloadable models and give each a unique Ollama name. */
-export function hfModelsFromFiles(repo: string, files: Array<Omit<HfFile, "mediaType">>): { models: HfGgufModel[]; incomplete: string[] } {
+export function hfModelsFromFiles(repo: string, files: Array<Omit<HfFile, "mediaType">>): { models: HfGgufModel[]; incomplete: string[]; incompleteModels: HfIncompleteModel[] } {
   const groups = groupGgufFiles(files.map((f) => ({ ...f, rel: f.path })));
   const models: HfGgufModel[] = [];
   const incomplete: string[] = [];
+  const incompleteModels: HfIncompleteModel[] = [];
   for (const g of groups) {
     if (g.incomplete) {
       incomplete.push(`${g.dir ? `${g.dir}/` : ""}${g.stem}`);
+      const present = g.weights.map((f) => ({ path: f.path, fileName: f.fileName, size: f.size, sha256: f.sha256, mediaType: MEDIA_MODEL as typeof MEDIA_MODEL }));
+      incompleteModels.push({
+        id: g.weights[0]!.path,
+        stem: g.stem,
+        dir: g.dir,
+        quant: quantFromName(g.stem),
+        files: present,
+        size: present.reduce((n, f) => n + f.size, 0),
+        split: true,
+        suggestedName: ggufModelName(g.stem, repo),
+        have: g.incomplete.have,
+        expected: g.incomplete.expected,
+        reason: missingPartsReason(g.incomplete.have, g.incomplete.expected),
+      });
       continue;
     }
     const files: HfFile[] = [
@@ -177,7 +208,7 @@ export function hfModelsFromFiles(repo: string, files: Array<Omit<HfFile, "media
   const counts = new Map<string, number>();
   for (const m of models) counts.set(m.suggestedName, (counts.get(m.suggestedName) ?? 0) + 1);
   for (const m of models) if ((counts.get(m.suggestedName) ?? 0) > 1) m.suggestedName = ggufModelName(m.stem, repo).replace(/:[^:]+$/, `:${m.stem.replace(/[^A-Za-z0-9_.-]+/g, "-").slice(0, 80)}`);
-  return { models, incomplete };
+  return { models, incomplete, incompleteModels };
 }
 
 /** Resolve the revision to a commit and list every file of the repo at that commit (paged tree API). */
@@ -206,8 +237,8 @@ export async function listHfGguf(ref: HfRef, fetchImpl: FetchImpl = fetch, signa
 }
 
 export function hfListingFromTree(ref: HfRef, commit: string, entries: TreeEntry[]): HfListing {
-  const { models, incomplete } = hfModelsFromFiles(ref.repo, ggufFilesFromTree(entries));
-  return { repo: ref.repo, revision: ref.revision, commit, models, incomplete, upstream: { hub: "huggingface", repo: ref.repo, commit } };
+  const { models, incomplete, incompleteModels } = hfModelsFromFiles(ref.repo, ggufFilesFromTree(entries));
+  return { repo: ref.repo, revision: ref.revision, commit, models, incomplete, incompleteModels, upstream: { hub: "huggingface", repo: ref.repo, commit } };
 }
 
 export function hfResolveUrl(repo: string, commit: string, path: string): string {
@@ -248,11 +279,21 @@ export async function downloadHfFile(repo: string, commit: string, file: Pick<Hf
 
 export interface HfInstallOptions extends Omit<HfDownloadOptions, "onProgress"> {
   name?: string;
+  /** Read the weights' headers first and refuse an unusable set before downloading (default true). */
+  checkGguf?: boolean;
   onProgress?: (downloaded: number, total: number, file: string) => void;
 }
 
 /** Download every file of one listed model, verify it, and install it (Ollama by default). */
 export async function downloadHfModel(listing: HfListing, model: HfGgufModel, target: InstallTarget, opts: HfInstallOptions = {}): Promise<InstallResult & { files: VerifiedGgufFile[] }> {
+  if (opts.checkGguf !== false) {
+    const headers = hfAuthHeaders(opts.token);
+    await checkGgufWeights(
+      model.files
+        .filter((f) => f.mediaType === MEDIA_MODEL)
+        .map((f) => ({ name: f.fileName, size: f.size, prefix: httpPrefix(hfResolveUrl(listing.repo, listing.commit, f.path), { fetchImpl: opts.fetchImpl, headers, authOrigin: HF_ORIGIN }) })),
+    );
+  }
   const staging = stagingDir(target);
   const total = model.size;
   let base = 0;

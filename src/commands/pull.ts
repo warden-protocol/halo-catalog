@@ -1,4 +1,4 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -11,7 +11,10 @@ import { downloadVerified } from "../download.js";
 import { guessLfs, hfHubCache, hfRepoFolderName, installIntoHfCache } from "../hfcache.js";
 import { cleanStaging, installGgufFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
 import { checkManifestFileOnDisk, licenseIsRedistributable, upstreamOf, verifyManifest, type ManifestFile, type ManifestKind, type SignedManifest } from "../manifest.js";
-import { blobPath, DEFAULT_HOST, formatModelRef, installOllamaModel, modelsRoot, parseModelName } from "../ollama.js";
+import { blobPath, DEFAULT_HOST, formatModelRef, installOllamaModel, MEDIA_MODEL, modelsRoot, parseModelName } from "../ollama.js";
+import { checkGgufWeights, filePrefix, httpPrefix, type PrefixFetcher } from "../ggufcheck.js";
+import { peerPrefix } from "../template.js";
+import { readTorrent } from "../torrent.js";
 import { SOURCE_NOTE } from "../repos.js";
 import { parseSourceSpec } from "../sources/index.js";
 import { upstreamSource, type UpstreamSource } from "../upstream.js";
@@ -96,6 +99,12 @@ export interface PullOptions {
    * needs --allow-unverified, for a model that isn't verified).
    */
   gate?: (a: Assessment, detail: ModelDetail) => Promise<void>;
+  /**
+   * Read the GGUF weights' headers first (a local copy, the upstream with a range request, or the
+   * first torrent pieces) and refuse a set that can't make a usable model before downloading
+   * anything. Default true.
+   */
+  checkGguf?: boolean;
   /** Install this signed manifest instead of looking the model up (works with no indexer: peers come from the DHT). */
   manifest?: SignedManifest;
   log?: Log;
@@ -109,6 +118,24 @@ export interface PullResult {
   /** sha256 of files fetched from the upstream instead of peers. */
   fromUpstream: string[];
   install: InstallResult;
+}
+
+/** Read from `first`; if that fails, from what `next` gives (once). */
+function orElse(first: PrefixFetcher, next: () => Promise<PrefixFetcher | null>): PrefixFetcher {
+  let use = first;
+  let switched = false;
+  return async (bytes) => {
+    try {
+      return await use(bytes);
+    } catch (err) {
+      if (switched) throw err;
+      switched = true;
+      const other = await next();
+      if (!other) throw err;
+      use = other;
+      return use(bytes);
+    }
+  };
 }
 
 /** An existing local file with the expected policy, size and SHA-256, or null. */
@@ -217,6 +244,34 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     fromUpstream.push(f.sha256);
     return r.path;
   };
+
+  // Before anything big is downloaded: do the GGUF weights make a usable model?
+  const weights = b.kind === "repo" ? [] : b.files.filter((f) => f.mediaType === MEDIA_MODEL);
+  if (weights.length && opts.checkGguf !== false) {
+    const prefixFor = async (f: ManifestFile): Promise<PrefixFetcher> => {
+      const local = [blobPath(opts.root, `sha256:${f.sha256}`), ...(target.kind === "folder" && b.kind === "files" ? [join(target.dir, f.path)] : [])];
+      for (const p of local) if ((await stat(p).catch(() => null))?.size === f.size) return filePrefix(p);
+      // Peers first, like the download itself; the upstream when nobody is sharing it.
+      const infohash = f.torrent?.infohash;
+      const endpoints = infohash ? detail.seeders.filter((s) => s.infohashes.includes(infohash)).map((s) => s.endpoint) : [];
+      const buf = infohash && endpoints.length ? await opts.indexer.torrent(infohash).catch(() => null) : null;
+      const info = buf ? await readTorrent(buf).catch(() => null) : null;
+      const fromUpstream = async (): Promise<PrefixFetcher | null> => {
+        const remote = mayUpstream ? await getUpstream() : null;
+        const r = remote?.files.get(f.sha256);
+        return r ? httpPrefix(r.url, { fetchImpl: opts.fetchImpl, headers: remote!.headers, authOrigin: remote!.authOrigin }) : null;
+      };
+      if (info && info.infohash === infohash && info.length === f.size) return orElse(peerPrefix(endpoints, info), fromUpstream);
+      return (
+        (await fromUpstream()) ??
+        (async () => {
+          throw new Error("no copy to read it from yet");
+        })
+      );
+    };
+    const check = await checkGgufWeights(await Promise.all(weights.map(async (f) => ({ name: b.kind === "ollama" ? b.name : f.path.split("/").at(-1)!, size: f.size, prefix: await prefixFor(f) }))));
+    for (const s of check.skipped) log(`  couldn't read the header of ${s.name} before downloading (${s.reason}); the finished file is checked instead`);
+  }
 
   for (const f of b.files) {
     const digest = `sha256:${f.sha256}`;

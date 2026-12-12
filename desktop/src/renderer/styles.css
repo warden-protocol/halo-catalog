@@ -1135,6 +1135,10 @@ details summary {
 .variant.dim {
   opacity: 0.6;
 }
+.variant.unavailable {
+  cursor: not-allowed;
+  border-style: dashed;
+}
 .variant-name {
   font-family: var(--mono);
   font-size: 13px;

@@ -51,7 +51,7 @@ import {
   type UpstreamCheck,
 } from "../../../src/trust.js";
 import { hashRepoFiles, repoHashesKnown, scanRepoFolder, type LocalRepoModel } from "../../../src/repos.js";
-import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, searchHf, type GetOption, type SourceListing } from "../../../src/sources/index.js";
+import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, quantGroup, searchHf, type GetOption, type SourceListing } from "../../../src/sources/index.js";
 import {
   blobPath,
   DEFAULT_HOST,
@@ -1489,7 +1489,8 @@ export class Core {
     this.sourceListings.set(key, listing);
     if (req.source === "huggingface" && !wantFile) wantFile = parseHfRef(input).file;
     const memory = totalmem();
-    const gguf = listing.options.filter((o): o is Extract<GetOption, { kind: "gguf" }> => o.kind === "gguf");
+    // Split sets with parts missing are listed (with the reason) but never advised or picked.
+    const gguf = listing.options.filter((o): o is Extract<GetOption, { kind: "gguf" }> => o.kind === "gguf" && !o.unavailable);
     const advice = new Map(adviseGguf(gguf, memory).map((a) => [a.id, a]));
     // A pasted file link picks that variant.
     const picked = wantFile ? gguf.find((o) => o.files.some((f) => f.path === wantFile)) : undefined;
@@ -1507,6 +1508,7 @@ export class Core {
         ...(o.kind === "gguf" ? { quant: o.quant } : {}),
         ...(a ? { group: a.group, fit: a.fit, hint: a.hint, recommended: picked ? picked.id === o.id : a.recommended } : {}),
         ...(o.kind === "snapshot" && o.incomplete ? { incomplete: o.incomplete } : {}),
+        ...(o.kind === "gguf" && o.unavailable ? { unavailable: o.unavailable, group: quantGroup(o.quant), recommended: false, hint: o.unavailable } : {}),
       };
     });
     return { key, source: listing.source, repo: listing.repo, pinned: listing.pinned, options, refused: listing.refused, incomplete: listing.incomplete, memory };
