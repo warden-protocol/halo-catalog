@@ -254,6 +254,12 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
 }
 
 function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChange: (s: Settings) => void; onError: (msg: string | null) => void }) {
+  const [iCloud, setICloud] = useState(false);
+  useEffect(() => {
+    void api()
+      .downloadDirSyncsToICloud()
+      .then(setICloud, () => setICloud(false));
+  }, [dir]);
   return (
     <fieldset className="form" data-section="download-folder">
       <legend>Download folder</legend>
@@ -264,6 +270,12 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
       <div className="address" data-testid="download-dir">
         <code>{tildePath(dir)}</code>
       </div>
+      {iCloud && (
+        <Notice tone="warn">
+          This folder syncs to iCloud (Desktop &amp; Documents Folders is on), so every model saved here would also upload to iCloud. To keep
+          models on this Mac only, choose a folder outside Documents and Desktop, for example a new folder in your home folder.
+        </Notice>
+      )}
       <div className="actions">
         <button
           type="button"

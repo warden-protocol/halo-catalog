@@ -33,7 +33,7 @@ export function FirstRun({
             {ollama === null && <div className="step-body">Looking for models on this Mac…</div>}
             {ollama && (
               <div className="step-body">
-                Downloads go into your Halo Catalog folder (<code>{downloadDir ? tildePath(downloadDir) : "~/Halo Catalog"}</code>), and everything
+                Downloads go into your Halo Catalog folder (<code>{downloadDir ? tildePath(downloadDir) : "~/Documents/Halo/Catalog"}</code>), and everything
                 in it can be shared. You can also share models from other folders, like LM Studio's or the Hugging Face cache: add them in Settings.
               </div>
             )}

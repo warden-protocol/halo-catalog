@@ -23,7 +23,7 @@ Halo Catalog downloads, catalogues and shares open-weight models: get new ones s
 
 ## Using it
 
-- **First run.** The app looks for models on your Mac and creates a wallet for you. Downloads go into your **Halo Catalog folder** (`~/Halo Catalog`), each model in a folder of its own; change it in **Settings → Download folder**. Everything in it can be shared, and LM Studio, llama.cpp and other apps can open the files there. The wallet signs what you share and collects your points. You never need to type a seed phrase.
+- **First run.** The app looks for models on your Mac and creates a wallet for you. Downloads go into your **Halo Catalog folder** (`~/Documents/Halo/Catalog`), each model in a folder of its own; change it in **Settings → Download folder**. Everything in it can be shared, and LM Studio, llama.cpp and other apps can open the files there. The wallet signs what you share and collects your points. You never need to type a seed phrase.
 - **Settings.** Paste the indexer address from your invite and click **Save settings**.
 - **My models.** Models in your Halo Catalog folder, in Ollama if you use it, and in the folders you add in **Settings → Model folders** (LM Studio, the Hugging Face cache, any folder). That includes full safetensors models, not just GGUF files. Switch **Share** on for any model.
   - If other testers already share the same model, it starts sharing straight away. There is no fee.

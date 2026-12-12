@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize } from "node:path";
@@ -28,10 +29,10 @@ function pick(runtime: string | undefined, buildTime: string, fallback: string):
   return runtime?.trim() || buildTime.trim() || fallback;
 }
 
-/** Where downloads go unless changed: ~/Halo Catalog (HALO_MODELS_DOWNLOAD_DIR overrides it, for tests). */
+/** Where downloads go unless changed: ~/Documents/Halo/Catalog (HALO_MODELS_DOWNLOAD_DIR overrides it, for tests). */
 export function defaultDownloadDir(): string {
   const env = process.env.HALO_MODELS_DOWNLOAD_DIR?.trim();
-  return env && isAbsolute(env) ? normalize(env) : join(homedir(), "Halo Catalog");
+  return env && isAbsolute(env) ? normalize(env) : join(homedir(), "Documents", "Halo", "Catalog");
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -208,4 +209,14 @@ export class SettingsStore {
     await rename(tmp, this.file);
     return this.get();
   }
+}
+
+/**
+ * Does this folder sync to iCloud? With "Desktop & Documents Folders" on, macOS keeps a copy of
+ * ~/Documents and ~/Desktop in iCloud Drive, and multi-gigabyte models would upload there too.
+ */
+export function syncsToICloud(dir: string, home: string = homedir()): boolean {
+  const inside = (base: string) => dir === base || dir.startsWith(base + "/");
+  const synced = (name: string) => existsSync(join(home, "Library", "Mobile Documents", "com~apple~CloudDocs", name));
+  return (inside(join(home, "Documents")) && synced("Documents")) || (inside(join(home, "Desktop")) && synced("Desktop"));
 }

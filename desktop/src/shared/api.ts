@@ -18,7 +18,7 @@ export interface Settings {
   /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). The download folder is always scanned too, first. */
   modelFolders: string[];
   /**
-   * Where downloads go by default (absolute path; default ~/Halo Catalog, created when first
+   * Where downloads go by default (absolute path; default ~/Documents/Halo/Catalog, created when first
    * needed). Always one of the shared model folders. Changed only through chooseDownloadDir.
    */
   downloadDir: string;
@@ -536,6 +536,8 @@ export interface HaloModelsApi {
   chooseDownloadDir(): Promise<Settings>;
   /** Open the download folder in Finder (created if it doesn't exist yet). */
   showDownloadDir(): Promise<void>;
+  /** True when the download folder syncs to iCloud (Desktop & Documents Folders). */
+  downloadDirSyncsToICloud(): Promise<boolean>;
   downloads(): Promise<DownloadStatus[]>;
   activity(): Promise<Activity>;
   getSettings(): Promise<Settings>;
@@ -583,6 +585,7 @@ export const IPC = {
   removeFolder: "hm:remove-folder",
   chooseDownloadDir: "hm:choose-download-dir",
   showDownloadDir: "hm:show-download-dir",
+  downloadDirICloud: "hm:download-dir-icloud",
   downloads: "hm:downloads",
   activity: "hm:activity",
   checkReach: "hm:check-reach",

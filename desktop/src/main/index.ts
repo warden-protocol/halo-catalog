@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
 import { Core, hubLink } from "./core.js";
 import { TokenStore } from "./secrets.js";
-import { SettingsStore } from "./settings.js";
+import { SettingsStore, syncsToICloud } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME } from "./identity.js";
 
@@ -375,6 +375,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
   });
+  handle(IPC.downloadDirICloud, () => syncsToICloud(settings.get().downloadDir));
   handle(IPC.downloads, () => core.downloads());
   handle(IPC.transferStats, () => core.transferStats());
   handle(IPC.cancelDownload, (id) => {

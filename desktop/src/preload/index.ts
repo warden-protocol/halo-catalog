@@ -33,6 +33,7 @@ const api: HaloModelsApi = {
   removeFolder: (path) => invoke(IPC.removeFolder, String(path)),
   chooseDownloadDir: () => invoke(IPC.chooseDownloadDir),
   showDownloadDir: () => invoke(IPC.showDownloadDir),
+  downloadDirSyncsToICloud: () => invoke(IPC.downloadDirICloud),
   downloads: () => invoke(IPC.downloads),
   activity: () => invoke(IPC.activity),
   checkReach: () => invoke(IPC.checkReach),
