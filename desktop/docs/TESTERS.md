@@ -1,11 +1,11 @@
 # Halo Catalog — tester guide
 
-Halo Catalog lets you share the AI models you already have with other testers, download theirs, and get new ones straight from Hugging Face, the Ollama library, ModelScope or a link. It works with whatever you use to run models: Ollama, LM Studio, llama.cpp, transformers or MLX. This is a proof of concept on a test network. It is separate from production Halo.
+Halo Catalog downloads, catalogues and shares open-weight models: get new ones straight from Hugging Face, the Ollama library, ModelScope, a link or other testers, keep them in one folder, and share what you have. Running models is up to the app you like: LM Studio, llama.cpp, Ollama, transformers or MLX. This is a proof of concept on a test network. It is separate from production Halo.
 
 ## Before you start
 
 1. Have your **indexer address** ready. The test organiser sends it with your invite.
-2. Optional: an app to run models, such as Ollama (https://ollama.com/download) or LM Studio. The app doesn't need either to download or share.
+2. Optional: an app to run models, such as LM Studio, llama.cpp or Ollama (https://ollama.com/download). Halo Catalog doesn't need any of them to download, share or publish.
 
 ## Install
 
@@ -23,9 +23,9 @@ Halo Catalog lets you share the AI models you already have with other testers, d
 
 ## Using it
 
-- **First run.** The app looks for models on your Mac and creates a wallet for you. The wallet signs what you share and collects your points. You never need to type a seed phrase.
+- **First run.** The app looks for models on your Mac and creates a wallet for you. Downloads go into your **Halo Catalog folder** (`~/Halo Catalog`), each model in a folder of its own; change it in **Settings → Download folder**. Everything in it can be shared, and LM Studio, llama.cpp and other apps can open the files there. The wallet signs what you share and collects your points. You never need to type a seed phrase.
 - **Settings.** Paste the indexer address from your invite and click **Save settings**.
-- **My models.** Models in Ollama and in the folders you add in **Settings → Model folders** (LM Studio, the Hugging Face cache, any folder). That includes full safetensors models, not just GGUF files. Switch **Share** on for any model.
+- **My models.** Models in your Halo Catalog folder, in Ollama if you use it, and in the folders you add in **Settings → Model folders** (LM Studio, the Hugging Face cache, any folder). That includes full safetensors models, not just GGUF files. Switch **Share** on for any model.
   - If other testers already share the same model, it starts sharing straight away. There is no fee.
   - If the model is new to the network, the app first publishes it. Publishing costs a very small network fee (well under one cent), paid in ETH on Base. If your wallet is empty, the app shows your wallet address. Ask the organiser for a little test ETH.
 - **Get a model.** Pick where it comes from:
@@ -33,9 +33,10 @@ Halo Catalog lets you share the AI models you already have with other testers, d
   - **Ollama library:** type a name like `llama3.2:3b`. You don't need the Ollama app for this.
   - **ModelScope:** paste a name like `Qwen/Qwen2.5-0.5B-Instruct`.
   - **Direct link:** paste an https link to a `.gguf` or `.safetensors` file. If the website lists the SHA-256, paste that too.
-  Then choose where it goes: **Ollama**, the **Hugging Face cache** (used by transformers, MLX, vLLM and LM Studio) or **a folder**. When it's done, you can share it straight away.
+  Then choose where it goes: the **Halo Catalog folder** (the default), the **Hugging Face cache** (used by transformers, MLX, vLLM and LM Studio), **Ollama** (to run it with Ollama) or **another folder**. The app remembers your last choice. Ollama library models saved to a folder become a GGUF file plus a `Modelfile` that keeps Ollama's chat template and settings (`ollama create <name> -f Modelfile` rebuilds it). When it's done, you can share it straight away.
+  - A GGUF that can't work is refused before the download starts: a model split into several files with parts missing from the repository is shown as unavailable, and a single file whose header says it is one part of a split model is refused with the reason, after reading only its first few hundred KB.
   - Gated models (Llama, Gemma and others) need a Hugging Face token: accept the licence on huggingface.co, then paste a read token in **Settings → Hugging Face**.
-- **Discover.** Models other testers share. **Verified** models come first: someone you trust published them (add publishers in **Settings → Trusted publishers**), or the app checked that their files are exactly the official release on Hugging Face, ModelScope or the Ollama library. Everything else is under **Unverified**: you can still download it, but the app asks first, because anyone can publish anything. **Details** shows who published a model and its chat template. Click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
+- **Catalog.** Models other testers share. **Verified** models come first: someone you trust published them (add publishers in **Settings → Trusted publishers**), or the app checked that their files are exactly the official release on Hugging Face, ModelScope or the Ollama library. Everything else is under **Unverified**: you can still download it, but the app asks first, because anyone can publish anything. **Details** shows who published a model and its chat template. Pick where it goes (the Halo Catalog folder by default) and click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
 - **Activity.** Shows what you're sharing and your points. Now and then the network asks you for a random piece of a model you share. Each answer earns points. Points are capped per internet connection, so several wallets on one connection earn what one does.
 - **Closing the window** doesn't stop sharing. Halo Catalog stays in the menu bar (the ring icon at the top of the screen). To stop completely, choose **Quit Halo Catalog** from that menu.
 

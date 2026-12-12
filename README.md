@@ -6,7 +6,7 @@ This runs on its own test mesh and is **separate from production Halo**: nothing
 
 ## Status
 
-Everything below is built and tested: 109 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
+Everything below is built and tested: 122 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
 
 | Piece | Where |
 |---|---|
@@ -22,7 +22,8 @@ Everything below is built and tested: 109 unit and integration tests (including 
 | Sources: Hugging Face (any repo, plus search), the Ollama library, ModelScope, a plain link | `src/sources/`, `src/download.ts` |
 | File safety policy for repository files (safetensors header check, pickle and code refused) | `src/safety.ts` |
 | Repository snapshots (kind `"repo"`), the Hugging Face cache layout, upstream fallback | `src/manifest.ts`, `src/hfcache.ts`, `src/repos.ts`, `src/upstream.ts` |
-| macOS app for testers | `desktop/` |
+| macOS app for testers (Halo Catalog) | `desktop/` |
+| GGUF pre-download check (split parts, adapters, projectors) from a range read | `src/ggufcheck.ts` |
 
 ### What `npm run mesh` proves
 
@@ -65,7 +66,7 @@ The layers are the weights (`application/vnd.ollama.image.model`, one per split 
 
 ### Getting models from anywhere
 
-Halo Models works with any downloader and any runtime. A model can come from four sources, all downloaded straight to this machine (Halo hosts nothing) and all verified before anything is installed:
+Halo Catalog (the app) and `halo-share` work with any downloader and any runtime. A model can come from four sources, all downloaded straight to this machine (Halo hosts nothing) and all verified before anything is installed:
 
 | Source | Spec | Pinned to | Verified by |
 |---|---|---|---|
@@ -74,7 +75,9 @@ Halo Models works with any downloader and any runtime. A model can come from fou
 | ModelScope | `modelscope:org/repo[@rev]`, modelscope.cn links | the branch's commit sha | the SHA-256 ModelScope lists for every file |
 | Direct link | any `https://…/file.gguf` or `.safetensors` | — | the expected SHA-256 if given; it is always computed and printed |
 
-A Hugging Face repo offers each GGUF quantization separately (as before) and, for safetensors models, a **whole-repo snapshot**: config, tokenizer, chat template, licence and every `*.safetensors` shard. `--include` / `--exclude` globs narrow it; a `*.safetensors.index.json` that names a missing shard marks the snapshot incomplete. Ollama library models install into Ollama's store without the Ollama app (blobs plus the manifest, byte for byte), or have their GGUF weights extracted to a folder.
+A Hugging Face repo offers each GGUF quantization separately (as before) and, for safetensors models, a **whole-repo snapshot**: config, tokenizer, chat template, licence and every `*.safetensors` shard. `--include` / `--exclude` globs narrow it; a `*.safetensors.index.json` that names a missing shard marks the snapshot incomplete. Ollama library models install into Ollama's store without the Ollama app (blobs plus the manifest, byte for byte), or are saved to a folder as the GGUF weights (and projector) under readable names plus a `Modelfile` with Ollama's template, system prompt, parameters and licence (and the template on its own as `<model>-<tag>.template`). The same works for Ollama models downloaded from peers.
+
+**Unusable GGUFs are refused before downloading.** A split model works only with every part. Listings show split sets with parts missing from the repo as unavailable, with the reason. Before any GGUF download (every source, peers and the upstream fallback) the start of each weights file is read (HTTP range request, the first torrent pieces, or a local copy) and its `split.no` / `split.count` and `general.type` checked against the files being downloaded: a lone part, parts out of order, or an adapter or projector chosen as the model is refused with a plain reason. The read grows 512 KB → 4 MB → 16 MB → 48 MB only until the metadata is complete (a large-vocabulary first part keeps its split keys after the vocabulary, about 11 MB in); errors, timeouts and servers that ignore Range make the check step aside, and the finished files are still checked (`src/ggufcheck.ts`).
 
 ModelScope's API was checked against the live service: `GET /api/v1/models/<id>/revisions` gives `{Revision, Sha}` per branch and tag, `GET /api/v1/models/<id>/repo/files?Revision=<sha>&Recursive=true` lists `{Path, Size, Sha256, IsLFS, Type}`, and `GET /models/<id>/resolve/<sha>/<path>` serves the bytes.
 
