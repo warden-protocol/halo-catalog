@@ -9,6 +9,8 @@ import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from ".
 import { isPrivateAddress } from "../reach.js";
 import { latestBlock, measureBlockSeconds, readRegistryEvents, syncTarget, type Finality, type RegistryEvent } from "../registry.js";
 import { readTorrent, type TorrentInfo } from "../torrent.js";
+import { deployBlockFor } from "../deployments.js";
+import { buildSnapshot, checkSnapshotReceipts, loadSnapshot, parseSnapshot, toRegistryEvents, type ReceiptCheck, type Snapshot } from "../snapshot.js";
 import { IndexerDb, type SeedClaimRow } from "./db.js";
 export { HttpError } from "./errors.js";
 import { HttpError } from "./errors.js";
@@ -20,7 +22,8 @@ import { witnessUpstream, type FetchImpl, type WitnessResult } from "./witness.j
 export interface IndexerConfig {
   rpcUrl: string;
   registry: string;
-  fromBlock: number;
+  /** First block to index. Default: the registry's deploy block when this build knows it (src/deployments.ts), else 0. */
+  fromBlock?: number;
   dbPath: string; // ":memory:" ok
   port: number; // 0 = random
   host: string;
@@ -57,6 +60,12 @@ export interface IndexerConfig {
    * at GET /points. When off, nothing is tallied and /points answers 404.
    */
   points?: boolean;
+  /**
+   * Start an empty database from a catalog snapshot (a file path or an https URL) before syncing
+   * from the chain. `peers` are other indexers whose fingerprint at the snapshot's last block
+   * must equal the snapshot's. Ignored when the database is already synced.
+   */
+  snapshot?: { source: string; peers?: string[]; skipReceipts?: boolean };
   fetchImpl?: FetchImpl;
   /** Clock in unix seconds (tests). */
   now?: () => number;
@@ -158,6 +167,9 @@ export class Indexer {
     req.setThrottleParams({ maxAttempts: 2 });
     req.timeout = 60_000;
     this.provider = new JsonRpcProvider(req, Network.from(this.chainId), { staticNetwork: true });
+    // Recorded so the database can be exported as a snapshot without a running indexer.
+    this.db.setMeta("chainId", String(this.chainId));
+    this.db.setMeta("fromBlock", String(this.fromBlock));
   }
 
   close(): void {
@@ -165,9 +177,68 @@ export class Indexer {
     this.db.close();
   }
 
+  /** The first block this indexer reads: --from-block, else the registry's known deploy block, else 0. */
+  get fromBlock(): number {
+    return this.config.fromBlock ?? deployBlockFor(this.chainId, this.registry) ?? 0;
+  }
+
   syncedBlock(): number {
     const c = this.db.getMeta("cursor");
-    return c === undefined ? this.config.fromBlock - 1 : Number(c);
+    return c === undefined ? this.fromBlock - 1 : Number(c);
+  }
+
+  // ---- snapshots --------------------------------------------------------------------
+
+  private snapshotCache: { block: number; bytes: Buffer; sha256: string } | null = null;
+
+  /** Everything this indexer holds up to its synced block, as a snapshot (cached until the next block is synced). */
+  snapshot(): { block: number; bytes: Buffer; sha256: string } {
+    const block = this.syncedBlock();
+    if (this.snapshotCache?.block !== block) {
+      const s = buildSnapshot(this.db, { chainId: this.chainId, registry: this.registry, fromBlock: this.fromBlock, toBlock: block, createdAt: this.now() });
+      this.snapshotCache = { block, bytes: s.bytes, sha256: s.sha256 };
+    }
+    return this.snapshotCache;
+  }
+
+  /**
+   * Start an empty database from a snapshot instead of reading the whole history from an RPC.
+   * Every event goes through the same checks as one read from the chain (signatures, hashes,
+   * policy); the result must reproduce the snapshot's fingerprint; vouches and positions are
+   * checked against transaction receipts when the RPC still has them; and `peers` (other
+   * indexers) must report the same fingerprint at the snapshot's last block. The sync then
+   * continues from the chain at the next block. Throws, leaving the database empty, when
+   * anything doesn't hold.
+   */
+  async importSnapshot(snap: Snapshot, opts: { peers?: string[]; fetchImpl?: FetchImpl; skipReceipts?: boolean } = {}): Promise<{ events: number; manifests: number; receipts: ReceiptCheck | null; peersAgreed: number }> {
+    const h = snap.header;
+    if (this.db.getMeta("cursor") !== undefined) throw new Error("this database is already synced; a snapshot only starts an empty one");
+    if (h.chainId !== this.chainId) throw new Error(`the snapshot is for chain ${h.chainId}, this indexer is on ${this.chainId}`);
+    if (getAddress(h.registry) !== this.registry) throw new Error(`the snapshot is for registry ${h.registry}, not ${this.registry}`);
+    const fetchImpl = opts.fetchImpl ?? this.config.fetchImpl ?? fetch;
+    let peersAgreed = 0;
+    for (const peer of opts.peers ?? []) {
+      const res = await fetchImpl(`${peer.replace(/\/+$/, "")}/fingerprint?block=${h.toBlock}`, { signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) throw new Error(`${peer} couldn't give its fingerprint at block ${h.toBlock} (HTTP ${res.status})`);
+      const theirs = ((await res.json()) as { fingerprint?: string }).fingerprint;
+      if (theirs !== h.fingerprint) throw new Error(`${peer} has a different catalog at block ${h.toBlock}: the snapshot is incomplete or altered (or that indexer is)`);
+      peersAgreed++;
+    }
+    let receipts: ReceiptCheck | null = null;
+    if (!opts.skipReceipts && this.provider) receipts = await checkSnapshotReceipts(this.provider, this.registry, snap.events);
+    this.db.transaction(() => {
+      this.applyEvents(toRegistryEvents(snap.events), h.toBlock, true);
+      const got = this.db.fingerprint(h.toBlock);
+      if (got !== h.fingerprint) throw new Error("the snapshot's events don't add up to the fingerprint it states (some are invalid or missing)");
+      this.db.setMeta("snapshot", JSON.stringify({ sha256: snap.sha256, toBlock: h.toBlock, signer: snap.signer, importedAt: this.now(), peersAgreed, receiptsConfirmed: receipts?.confirmed ?? 0, receiptsUnchecked: receipts?.unchecked ?? snap.events.length }));
+    });
+    return { events: snap.events.length, manifests: this.db.allFilesIds().length, receipts, peersAgreed };
+  }
+
+  /** What this database was started from, if it was a snapshot. */
+  snapshotOrigin(): { sha256: string; toBlock: number; signer: string | null; importedAt: number; peersAgreed: number; receiptsConfirmed: number; receiptsUnchecked: number } | null {
+    const raw = this.db.getMeta("snapshot");
+    return raw ? (JSON.parse(raw) as ReturnType<Indexer["snapshotOrigin"]>) : null;
   }
 
   // ---- chain sync -------------------------------------------------------------------
@@ -205,13 +276,18 @@ export class Indexer {
     }
     const head = target.block - this.confirmations;
     void this.measureBlockSeconds().catch(() => null);
-    let from = Math.max(this.config.fromBlock, this.syncedBlock() + 1);
+    let from = Math.max(this.fromBlock, this.syncedBlock() + 1);
     // One range at a time: its events and the cursor are stored in one transaction, so a crash
     // or an RPC failure part-way never leaves half a range behind, and a long catch-up keeps
     // what it has read so far.
     while (from <= head) {
       const to = Math.min(head, from + SYNC_CHUNK - 1);
-      const events = await readRegistryEvents(this.provider, this.registry, from, to, SYNC_CHUNK);
+      let events: RegistryEvent[];
+      try {
+        events = await readRegistryEvents(this.provider, this.registry, from, to, SYNC_CHUNK);
+      } catch (err) {
+        throw historyError(err, from, target.block);
+      }
       const fresh = this.applyEvents(events, to);
       // The witness talks to the network, so it runs after the range is stored and can never
       // hold it back; anything it couldn't do is picked up again by rewitness().
@@ -227,9 +303,10 @@ export class Indexer {
    * One event can never stop the ones after it or hold the cursor back. Returns the manifests
    * stored for the first time.
    */
-  applyEvents(events: RegistryEvent[], upTo: number): SignedManifest[] {
+  applyEvents(events: RegistryEvent[], upTo: number, inTransaction = false): SignedManifest[] {
     const fresh: SignedManifest[] = [];
-    this.db.transaction(() => {
+    const run = inTransaction ? (fn: () => void) => fn() : (fn: () => void) => this.db.transaction(fn);
+    run(() => {
       for (const ev of events) {
         try {
           this.db.savepoint(() => {
@@ -610,6 +687,19 @@ export class Indexer {
   }
 }
 
+/**
+ * Most public RPCs keep only recent history. When reading logs fails for a range well behind the
+ * head, say what that means instead of passing on a bare RPC error.
+ */
+export function historyError(err: unknown, from: number, head: number): Error {
+  const msg = describeError(err);
+  const behind = head - from;
+  const rateLimited = /429|rate.?limit|too many requests|request limit|exceeded.*(quota|capacity)/i.test(msg);
+  const saysHistory = /archive|prun|histor|too old|not available|unavailable|missing trie|state .*not|beyond|out of range|block range/i.test(msg);
+  if (rateLimited || behind < 10_000 || (!saysHistory && behind < 1_000_000)) return err instanceof Error ? err : new Error(msg);
+  return new Error(`this RPC doesn't serve logs that old (from block ${from}, ${behind.toLocaleString("en-US")} blocks behind); use an archive-capable RPC or start from a snapshot (--snapshot <file|url>). The RPC said: ${msg.slice(0, 200)}`);
+}
+
 /** ethers errors often hide the RPC's own message (e.g. "request limit reached") in info/error. */
 export function describeError(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
@@ -627,6 +717,24 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
   } catch (err) {
     ix.close();
     throw err;
+  }
+
+  if (config.snapshot) {
+    try {
+      if (ix.db.getMeta("cursor") !== undefined) ix.log("the database is already synced; the snapshot is not used");
+      else {
+        const snap = parseSnapshot(await loadSnapshot(config.snapshot.source, config.fetchImpl ?? fetch));
+        const r = await ix.importSnapshot(snap, { peers: config.snapshot.peers, skipReceipts: config.snapshot.skipReceipts });
+        ix.log(
+          `started from snapshot ${snap.sha256} (${r.events} events up to block ${snap.header.toBlock}${snap.signer ? `, signed by ${snap.signer}` : ", unsigned"}): ` +
+            `${r.receipts ? `${r.receipts.confirmed} events confirmed against their transactions, ${r.receipts.unchecked} couldn't be checked` : "transactions not checked"}; ` +
+            (r.peersAgreed ? `${r.peersAgreed} other indexer${r.peersAgreed === 1 ? "" : "s"} report the same fingerprint` : "completeness NOT checked against another indexer (use --snapshot-peer <url>)"),
+        );
+      }
+    } catch (err) {
+      ix.close();
+      throw new Error(`snapshot: ${describeError(err)}`);
+    }
   }
 
   let stopped = false;

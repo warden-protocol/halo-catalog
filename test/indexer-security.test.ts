@@ -45,7 +45,7 @@ test("observedIp: a trusted gateway's client IP only with the right secret; CF h
 
 test("rate limiter: per IP and class, refills over time, bounded memory", () => {
   let now = 0;
-  const rl = new RateLimiter({ write: { burst: 2, perSecond: 0.5 }, probe: { burst: 1, perSecond: 0.1 }, read: { burst: 5, perSecond: 5 } }, () => now);
+  const rl = new RateLimiter({ write: { burst: 2, perSecond: 0.5 }, probe: { burst: 1, perSecond: 0.1 }, read: { burst: 5, perSecond: 5 }, snapshot: { burst: 1, perSecond: 0.01 } }, () => now);
   assert.equal(rl.take("1.1.1.1", "write"), 0);
   assert.equal(rl.take("1.1.1.1", "write"), 0);
   assert.equal(rl.take("1.1.1.1", "write"), 2); // next token in 2 s

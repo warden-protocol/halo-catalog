@@ -37,12 +37,15 @@ export interface RateLimits {
   probe: Bucket;
   /** Everything else. */
   read: Bucket;
+  /** GET /snapshot: the whole catalog in one answer. */
+  snapshot: Bucket;
 }
 
 export const DEFAULT_RATE_LIMITS: RateLimits = {
   write: { burst: 20, perSecond: 1 / 3 },
   probe: { burst: 4, perSecond: 1 / 15 },
   read: { burst: 240, perSecond: 20 },
+  snapshot: { burst: 3, perSecond: 1 / 60 },
 };
 
 const MAX_TRACKED_IPS = 50_000;
@@ -156,7 +159,50 @@ function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boo
   });
 }
 
-const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/challenges?limit="];
+const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/challenges?limit=", "/snapshot"];
+
+/**
+ * The catalog snapshot (src/snapshot.ts): JSON lines, built once per synced block and streamed
+ * from that copy with backpressure. Its SHA-256 is the ETag and the x-halo-snapshot-sha256 header.
+ */
+function sendSnapshot(ix: Indexer, req: IncomingMessage, res: ServerResponse, head: boolean): void {
+  const snap = ix.snapshot();
+  const etag = `"${snap.sha256}"`;
+  const headers = {
+    "content-type": "application/x-ndjson; charset=utf-8",
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": "x-halo-snapshot-sha256, x-halo-snapshot-block",
+    "cache-control": "public, max-age=60",
+    etag,
+    "x-halo-snapshot-sha256": snap.sha256,
+    "x-halo-snapshot-block": String(snap.block),
+    "content-disposition": `attachment; filename="halo-catalog-${ix.chainId}-${snap.block}.jsonl"`,
+  };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, "content-length": snap.bytes.length });
+  if (head) {
+    res.end();
+    return;
+  }
+  const CHUNK = 256 * 1024;
+  let off = 0;
+  const pump = () => {
+    while (off < snap.bytes.length) {
+      const ok = res.write(snap.bytes.subarray(off, off + CHUNK));
+      off += CHUNK;
+      if (!ok) {
+        res.once("drain", pump);
+        return;
+      }
+    }
+    res.end();
+  };
+  pump();
+}
 
 /** Distinct wallets with a proven endpoint whose latest challenge in the seeder window passed. */
 function seedersOnline(ix: Indexer): number {
@@ -188,7 +234,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   const parts = url.pathname.split("/").filter(Boolean);
   const method = req.method ?? "GET";
   const callerIp = observedIp(req, ctx.proxySecret);
-  const cls: keyof RateLimits = method === "POST" ? "write" : url.pathname === "/reach" ? "probe" : "read";
+  const cls: keyof RateLimits = method === "POST" ? "write" : url.pathname === "/reach" ? "probe" : url.pathname === "/snapshot" ? "snapshot" : "read";
   if (method !== "OPTIONS") {
     const wait = ctx.limiter.take(callerIp, cls);
     if (wait > 0) {
@@ -216,6 +262,9 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
     }
     return sendPage(req, res, method === "HEAD");
   }
+  if ((method === "GET" || method === "HEAD") && url.pathname === "/snapshot") {
+    return sendSnapshot(ix, req, res, method === "HEAD");
+  }
   if (method === "GET" && url.pathname === "/whoami") {
     return send(res, 200, { ip: callerIp });
   }
@@ -239,6 +288,8 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
       fingerprintBlock: fp.block,
       seedersOnline: seedersOnline(ix),
       skippedEvents: ix.db.skippedEvents(),
+      fromBlock: ix.fromBlock,
+      ...(ix.snapshotOrigin() ? { snapshot: ix.snapshotOrigin() } : {}),
     });
   }
   if (method === "GET" && url.pathname === "/fingerprint") {

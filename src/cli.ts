@@ -16,6 +16,7 @@ import { downloadHfModel, hfToken, listHfGguf, parseHfRef } from "./hf.js";
 import { buildFilesManifest } from "./manifest.js";
 import { listLocalModels, modelsRoot } from "./ollama.js";
 import { cmdIndexer } from "./commands/indexer.js";
+import { cmdSnapshot, SNAPSHOT_USAGE } from "./commands/snapshot.js";
 import { cmdPublish, parseUpstream, PUBLISH_USAGE } from "./commands/publish.js";
 import { cmdPull, PULL_USAGE } from "./commands/pull.js";
 import { cmdSeed, SEED_USAGE } from "./commands/seed.js";
@@ -60,6 +61,7 @@ Sharing:
   ${PUBLISH_USAGE.trim()}
   ${SEED_USAGE.trim()}
   ${PULL_USAGE.trim()}
+  ${SNAPSHOT_USAGE.trim()}
 
 Environment:
   OLLAMA_MODELS            Ollama models root (default ~/.ollama/models)
@@ -77,6 +79,7 @@ async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   // Long-running services parse their own flags.
   if (cmd === "indexer") return cmdIndexer(rest);
+  if (cmd === "snapshot") return cmdSnapshot(rest);
   if (cmd === "publish") return cmdPublish(rest);
   if (cmd === "seed") return cmdSeed(rest);
   if (cmd === "pull") return cmdPull(rest);

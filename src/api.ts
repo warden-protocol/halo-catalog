@@ -23,6 +23,8 @@ import type { TorrentInfo } from "./torrent.js";
  *                                      claiming wallet (BEP 10 "halo_proof") before it is listed.
  * Writes and probes are rate limited per caller IP (HTTP 429 with retry-after).
  *   GET  /challenges?limit=<n>       → PublicChallenge[] (most recent first)
+ *   GET  /snapshot                   → every registry event this indexer holds up to its synced block, as JSON
+ *                                      lines (src/snapshot.ts), to start another indexer from; strictly rate limited
  *   GET  /points                     → PointsRow[]; 404 unless the indexer runs with the
  *                                      developer option --points (off by default)
  *
@@ -178,6 +180,10 @@ export interface Health {
   fingerprintBlock?: number;
   /** Distinct seeder wallets whose latest challenge in the last 30 minutes passed. Absent from older indexers. */
   seedersOnline?: number;
+  /** The first block this indexer read from the chain (the registry's deploy block by default). Absent from older indexers. */
+  fromBlock?: number;
+  /** Set when this indexer's database was started from a catalog snapshot: which one, who signed it, and how much of it was confirmed. */
+  snapshot?: { sha256: string; toBlock: number; signer: string | null; importedAt: number; peersAgreed: number; receiptsConfirmed: number; receiptsUnchecked: number };
   /** Registry events this indexer couldn't handle and skipped (0 on a healthy one). Absent from older indexers. */
   skippedEvents?: number;
 }

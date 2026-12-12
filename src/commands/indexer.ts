@@ -13,7 +13,16 @@ off-chain messages, so anyone can run one.
 Options:
   --rpc <url>                 JSON-RPC endpoint (or HALO_MODELS_RPC)
   --registry <address>        ModelRegistry address (or HALO_MODELS_REGISTRY)
-  --from-block <n>            First block to index (default 0)
+  --from-block <n>            First block to index. Default: the registry's deploy block when this build
+                              knows the registry (Base mainnet: 69409160), else 0. Reading from there
+                              needs an RPC that serves logs that far back; most free ones don't.
+  --snapshot <file|url>       Start an empty database from a catalog snapshot (halo-share snapshot export,
+                              or another indexer's /snapshot), then continue from the chain. Signed
+                              manifests and revocations are verified as usual; vouches and positions
+                              are checked against transaction receipts when the RPC has them.
+  --snapshot-peer <url>       Another indexer that must report the snapshot's fingerprint at its last
+                              block (repeatable). Without one, nothing checks the snapshot is complete.
+  --snapshot-skip-receipts    Don't check snapshot events against transaction receipts.
   --db <path>                 SQLite file (default halo-indexer.db; ":memory:" for ephemeral)
   --port <n>                  HTTP port (default 8790)
   --host <host>               Bind address (default 127.0.0.1)
@@ -48,6 +57,9 @@ export async function cmdIndexer(args: string[]): Promise<number> {
       rpc: { type: "string" },
       registry: { type: "string" },
       "from-block": { type: "string" },
+      snapshot: { type: "string" },
+      "snapshot-peer": { type: "string", multiple: true },
+      "snapshot-skip-receipts": { type: "boolean", default: false },
       db: { type: "string" },
       port: { type: "string" },
       host: { type: "string" },
@@ -80,7 +92,8 @@ export async function cmdIndexer(args: string[]): Promise<number> {
   const ix = await startIndexer({
     rpcUrl,
     registry,
-    fromBlock: int(values["from-block"], "from-block", 0),
+    ...(values["from-block"] !== undefined ? { fromBlock: int(values["from-block"], "from-block", 0) } : {}),
+    ...(values.snapshot ? { snapshot: { source: values.snapshot, peers: values["snapshot-peer"] ?? [], skipReceipts: values["snapshot-skip-receipts"] } } : {}),
     dbPath: values.db ?? "halo-indexer.db",
     port: int(values.port, "port", 8790),
     host: values.host ?? "127.0.0.1",
