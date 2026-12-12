@@ -233,6 +233,8 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
       chainId: ix.chainId,
       syncedBlock: ix.syncedBlock(),
       confirmations: ix.confirmations,
+      finality: ix.finalityVia ?? ix.finality,
+      blockSeconds: ix.blockSeconds,
       fingerprint: fp.fingerprint,
       fingerprintBlock: fp.block,
       seedersOnline: seedersOnline(ix),

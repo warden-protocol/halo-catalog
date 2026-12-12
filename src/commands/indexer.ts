@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { challengePiece } from "../challenge.js";
 import { proveEndpoint } from "../proof.js";
 import { startIndexer } from "../indexer/index.js";
+import type { Finality } from "../registry.js";
 
 const USAGE = `halo-share indexer --rpc <url> --registry <address> [options]
 
@@ -19,7 +20,10 @@ Options:
   --poll <ms>                 Chain poll interval (default 4000)
   --hf-witness                Check declared Hugging Face upstreams
   --challenge-interval <ms>   Piece challenge interval, 0 disables (default 300000)
-  --confirmations <n>         Stay this many blocks behind the head (default 10)
+  --finality <tag>            Read up to the chain's "safe" block (default), its "finalized" block, or
+                              "latest" (the head; local chains only). If the RPC doesn't serve the tag,
+                              the indexer stays about a minute of blocks behind the head instead.
+  --confirmations <n>         Stay this many more blocks behind that (default 10)
   --points                    Developer option, off by default: tally passed challenges per wallet
                               and serve the tally at GET /points (or HALO_INDEXER_POINTS=1).
                               Without it /points answers 404.
@@ -51,6 +55,7 @@ export async function cmdIndexer(args: string[]): Promise<number> {
       "hf-witness": { type: "boolean", default: false },
       "challenge-interval": { type: "string" },
       confirmations: { type: "string" },
+      finality: { type: "string" },
       "allow-private-endpoints": { type: "boolean", default: false },
       points: { type: "boolean", default: false },
       "proxy-secret-file": { type: "string" },
@@ -67,6 +72,8 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     console.error(USAGE);
     return 2;
   }
+  const finality = (values.finality ?? process.env.HALO_INDEXER_FINALITY ?? "safe") as Finality;
+  if (!["safe", "finalized", "latest"].includes(finality)) throw new Error("--finality must be safe, finalized or latest");
   const challengeIntervalMs = int(values["challenge-interval"], "challenge-interval", 300_000);
   const proxySecret = (values["proxy-secret-file"] ? readFileSync(values["proxy-secret-file"], "utf8") : (process.env.HALO_INDEXER_PROXY_SECRET ?? "")).trim();
   if (values["proxy-secret-file"] && proxySecret.length < 16) throw new Error("--proxy-secret-file must hold a secret of at least 16 characters");
@@ -83,6 +90,7 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     challengeIntervalMs,
     prove: proveEndpoint,
     confirmations: int(values.confirmations, "confirmations", 10),
+    finality,
     allowPrivateEndpoints: values["allow-private-endpoints"],
     points: values.points || process.env.HALO_INDEXER_POINTS === "1",
     ...(proxySecret ? { proxySecret } : {}),

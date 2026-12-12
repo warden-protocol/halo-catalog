@@ -164,6 +164,7 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       points: true, // the developer tally, off by default (see indexer-security.test.ts)
       fetchImpl: fetchStub,
       now: () => nowS,
+      finality: "latest",
       log: (m) => logs.push(m),
     };
     ix = await startIndexer(config);

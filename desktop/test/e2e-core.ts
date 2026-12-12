@@ -175,7 +175,7 @@ async function main() {
     const registry = (await cli(["deploy-registry", "--rpc", rpc], { HALO_SHARE_PRIVATE_KEY: ANVIL_KEYS[0]! })).trim().split("\n").pop()!;
     console.log(`registry ${registry}`);
     await cli(
-      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", String(base + 1), "--poll", "500", "--challenge-interval", "3000", "--confirmations", "0", "--allow-private-endpoints"],
+      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", String(base + 1), "--poll", "500", "--challenge-interval", "3000", "--confirmations", "0", "--finality", "latest", "--allow-private-endpoints"],
       {},
       true,
     );

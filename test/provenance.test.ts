@@ -276,7 +276,7 @@ test("vouching and adding the official source, end to end on a local chain", { s
     const first = await signManifest(await buildFilesManifest([input], stranger.address, { name: "hf.co/org/tiny-gguf:Q4_K_M", license: "Apache-2.0", now: 1 }), stranger);
     await publishManifest(registry, anvil.signer(2), first);
 
-    ix = await startIndexer({ rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 0, hfWitness: true, fetchImpl: hf, log: () => {} });
+    ix = await startIndexer({ finality: "latest", rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 0, hfWitness: true, fetchImpl: hf, log: () => {} });
     const detail = async () => (await (await fetch(`${ix!.url}/models/${first.body.filesId}`)).json()) as ModelDetail;
     await ix.syncOnce();
     let d = await detail();
@@ -361,7 +361,7 @@ test("indexer re-runs the witness for manifests it couldn't decide", { skip: !HA
     let gone = false;
     const hf = fakeHf("org/Tiny-GGUF", { "Tiny-Q4_K_M.gguf": weights });
     let now = 1_900_000_000;
-    ix = await startIndexer({
+    ix = await startIndexer({ finality: "latest",
       rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 0, hfWitness: true,
       fetchImpl: router((url, init) => (gone ? new Response("Repository not found", { status: 401 }) : up ? hf(url, init) : new Response("down", { status: 503 }))),
       now: () => now,

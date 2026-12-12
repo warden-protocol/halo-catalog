@@ -119,7 +119,7 @@ async function main() {
   step("Start two independent indexers");
   ix.forEach((url, i) =>
     cli(
-      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", url.split(":").pop()!, "--poll", "500", "--challenge-interval", "3000", "--confirmations", "0", "--allow-private-endpoints"],
+      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", url.split(":").pop()!, "--poll", "500", "--challenge-interval", "3000", "--confirmations", "0", "--finality", "latest", "--allow-private-endpoints"],
       {},
       { background: true, tag: `indexer-${i + 1}` },
     ),

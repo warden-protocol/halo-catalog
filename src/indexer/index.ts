@@ -7,7 +7,7 @@ import { parseEndpoint } from "../challenge.js";
 import { PROOF_TOKEN, type ProveFn } from "../proof.js";
 import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from "../protocol.js";
 import { isPrivateAddress } from "../reach.js";
-import { latestBlock, readRegistryEvents, type RegistryEvent } from "../registry.js";
+import { latestBlock, measureBlockSeconds, readRegistryEvents, syncTarget, type Finality, type RegistryEvent } from "../registry.js";
 import { readTorrent, type TorrentInfo } from "../torrent.js";
 import { IndexerDb, type SeedClaimRow } from "./db.js";
 export { HttpError } from "./errors.js";
@@ -25,7 +25,13 @@ export interface IndexerConfig {
   port: number; // 0 = random
   host: string;
   pollMs: number;
-  /** Stay this many blocks behind the chain head, so a short reorg can't leave stale events behind. Default 10. */
+  /**
+   * How far to read: up to the chain's "safe" block (the default), its "finalized" block, or the
+   * head ("latest", for local chains). When the RPC doesn't serve the tag, the head minus about a
+   * minute of blocks, from measured block times.
+   */
+  finality?: Finality;
+  /** Stay this many more blocks behind that. Default 10. */
   confirmations?: number;
   /** Piece challenge function; null/undefined disables challenges. */
   challenge?: ChallengeFn | null;
@@ -126,6 +132,11 @@ export class Indexer {
   private proofKeys = new Set<string>();
   private proofIdle: Array<() => void> = [];
   private lastEnrichError: string | null = null;
+  /** How the last sync picked its newest block ("safe", "finalized", "latest", or "time-margin" when the RPC has no such tag). */
+  finalityVia: Finality | "time-margin" | null = null;
+  /** Seconds per block, measured from recent block timestamps (null until measured). */
+  blockSeconds: number | null = null;
+  private blockSecondsAt = 0;
   readonly now: () => number;
   readonly log: (msg: string) => void;
 
@@ -161,15 +172,39 @@ export class Indexer {
 
   // ---- chain sync -------------------------------------------------------------------
 
+  get finality(): Finality {
+    return this.config.finality ?? "safe";
+  }
+
+  /** Seconds per block from the chain's own timestamps, re-measured every ten minutes. */
+  async measureBlockSeconds(): Promise<number | null> {
+    if (!this.provider) return this.blockSeconds;
+    const now = Date.now();
+    if (this.blockSecondsAt && now - this.blockSecondsAt < 10 * 60_000) return this.blockSeconds;
+    this.blockSecondsAt = now;
+    const head = await latestBlock(this.provider).catch(() => null);
+    const measured = head === null ? null : await measureBlockSeconds(this.provider, head).catch(() => null);
+    if (measured !== null) this.blockSeconds = measured;
+    return this.blockSeconds;
+  }
+
   get confirmations(): number {
     return this.config.confirmations ?? DEFAULT_CONFIRMATIONS;
   }
 
   async sync(): Promise<void> {
     if (!this.provider) throw new Error("not connected");
-    // Trail the head by some confirmations: an event in a block that gets reorged away is
-    // never stored, and the cursor never moves past a block that could still change.
-    const head = (await latestBlock(this.provider)) - this.confirmations;
+    // Read only what can't be reorganised away: up to the chain's safe (or finalized) block,
+    // minus the extra confirmations. An event in a block that later disappears is never stored,
+    // and the cursor never moves past a block that could still change.
+    const provider = this.provider;
+    const target = await syncTarget(provider, this.finality, () => this.measureBlockSeconds());
+    if (target.via !== this.finalityVia) {
+      if (target.via === "time-margin") this.log(`this RPC doesn't serve the "${this.finality}" block; staying about a minute of blocks behind the head instead`);
+      this.finalityVia = target.via;
+    }
+    const head = target.block - this.confirmations;
+    void this.measureBlockSeconds().catch(() => null);
     let from = Math.max(this.config.fromBlock, this.syncedBlock() + 1);
     // One range at a time: its events and the cursor are stored in one transaction, so a crash
     // or an RPC failure part-way never leaves half a range behind, and a long catch-up keeps

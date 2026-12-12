@@ -145,7 +145,7 @@ test("indexer: the first manifest names the model, revocations only work for the
     const foreign = await signRevocation(buildRevocation(first.body.filesId, [first.manifestHash], copycat.address, "not yours"), copycat);
     await publishManifest(registry, relayer, foreign);
 
-    ix = await startIndexer({ rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 2, log: () => {} });
+    ix = await startIndexer({ finality: "latest", rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 2, log: () => {} });
     const get = async <T>(path: string) => (await (await fetch(`${ix!.url}${path}`)).json()) as T;
     await ix.syncOnce();
     // With 2 confirmations the last two blocks (the second manifest and the revocation) aren't in yet.
@@ -180,7 +180,7 @@ test("indexer: the first manifest names the model, revocations only work for the
 
     // The fingerprint moved with the revocation, and two indexers over the same chain agree.
     const h = await get<{ fingerprint: string; syncedBlock: number }>("/health");
-    const ix2 = await startIndexer({ rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 0, log: () => {} });
+    const ix2 = await startIndexer({ finality: "latest", rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 0, log: () => {} });
     try {
       await ix2.syncOnce();
       const at = (await (await fetch(`${ix2.url}/fingerprint?block=${h.syncedBlock}`)).json()) as { fingerprint: string };
@@ -199,7 +199,7 @@ test("indexer http: writes are rate limited per caller", { skip: !HAS_ANVIL && "
   let ix: Awaited<ReturnType<typeof startIndexer>> | undefined;
   try {
     const registry = await deployRegistry(anvil.signer(0));
-    ix = await startIndexer({
+    ix = await startIndexer({ finality: "latest",
       rpcUrl: anvil.rpcUrl,
       registry,
       fromBlock: 0,

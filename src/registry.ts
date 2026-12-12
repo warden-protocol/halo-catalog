@@ -161,3 +161,60 @@ export async function latestBlock(provider: Provider & { send?: (m: string, p: u
   if (provider.send) return Number(await provider.send("eth_blockNumber", []));
   return provider.getBlockNumber();
 }
+
+// ── How far to trust the chain head ─────────────────────────────────────────
+
+/**
+ * Which block an indexer reads up to. "safe" and "finalized" are the chain's own tags (on Base:
+ * derived from L1 data, minutes behind the head); "latest" is the head itself, for local chains.
+ * Counting blocks is not a margin on its own: Base makes a block every 200 ms, so "10 blocks
+ * behind" is two seconds.
+ */
+export type Finality = "safe" | "finalized" | "latest";
+
+type RawProvider = Provider & { send?: (m: string, p: unknown[]) => Promise<unknown> };
+
+/** A block's number and timestamp by tag ("safe", "finalized", "latest") or number; null when the RPC doesn't have it. */
+export async function blockHeader(provider: RawProvider, tag: Finality | number): Promise<{ number: number; timestamp: number } | null> {
+  if (typeof tag === "number" || !provider.send) {
+    const b = await provider.getBlock(tag).catch(() => null);
+    return b ? { number: Number(b.number ?? tag), timestamp: Number(b.timestamp) } : null;
+  }
+  const raw = (await provider.send("eth_getBlockByNumber", [tag, false]).catch(() => null)) as { number?: string; timestamp?: string } | null;
+  if (!raw || typeof raw.number !== "string" || typeof raw.timestamp !== "string") return null;
+  const number = Number(raw.number);
+  return Number.isSafeInteger(number) ? { number, timestamp: Number(raw.timestamp) } : null;
+}
+
+/** Seconds per block, measured over the last `span` blocks before `head` (from their timestamps). Null when it can't be read. */
+export async function measureBlockSeconds(provider: RawProvider, head: number, span = 2000): Promise<number | null> {
+  const from = Math.max(0, head - span);
+  if (from >= head) return null;
+  const [a, b] = await Promise.all([blockHeader(provider, from), blockHeader(provider, head)]);
+  if (!a || !b || b.timestamp < a.timestamp) return null;
+  return (b.timestamp - a.timestamp) / (head - from);
+}
+
+/** Blocks to stay behind the head when the RPC has no "safe"/"finalized" tag: about `seconds` worth, from measured block times. */
+export const FALLBACK_MARGIN_SECONDS = 60;
+/** The margin when even block times can't be measured, and its upper bound. */
+export const FALLBACK_MARGIN_BLOCKS = 300;
+export const MAX_MARGIN_BLOCKS = 5000;
+
+export function marginBlocks(blockSeconds: number | null, seconds = FALLBACK_MARGIN_SECONDS): number {
+  if (blockSeconds === null || !(blockSeconds > 0)) return FALLBACK_MARGIN_BLOCKS;
+  return Math.min(MAX_MARGIN_BLOCKS, Math.max(1, Math.ceil(seconds / blockSeconds)));
+}
+
+/**
+ * The newest block to index. With "safe" or "finalized" it is that tag's block; when the RPC
+ * doesn't serve the tag, the head minus a margin of about a minute of blocks (measured, not
+ * assumed). `via` says which it was.
+ */
+export async function syncTarget(provider: RawProvider, finality: Finality, blockSeconds: () => Promise<number | null>): Promise<{ block: number; via: Finality | "time-margin" }> {
+  if (finality === "latest") return { block: await latestBlock(provider as never), via: "latest" };
+  const tagged = await blockHeader(provider, finality);
+  if (tagged) return { block: tagged.number, via: finality };
+  const head = await latestBlock(provider as never);
+  return { block: Math.max(0, head - marginBlocks(await blockSeconds())), via: "time-margin" };
+}

@@ -92,7 +92,7 @@ function fakeProvider(logs: ReturnType<typeof fakeLogs>, opts: { failBlocks?: Se
 }
 
 function indexerOn(path: string, provider: unknown, log: string[] = []): Indexer {
-  const ix = new Indexer({ rpcUrl: "http://127.0.0.1:1", registry: REGISTRY, fromBlock: 0, dbPath: path, port: 0, host: "127.0.0.1", pollMs: 1000, challengeIntervalMs: 0, log: (m) => log.push(m) });
+  const ix = new Indexer({ finality: "latest", rpcUrl: "http://127.0.0.1:1", registry: REGISTRY, fromBlock: 0, dbPath: path, port: 0, host: "127.0.0.1", pollMs: 1000, challengeIntervalMs: 0, log: (m) => log.push(m) });
   ix.chainId = 8453;
   (ix as unknown as { provider: unknown }).provider = provider;
   return ix;

@@ -8,7 +8,7 @@ import type { TorrentInfo } from "./torrent.js";
  *
  *   GET  /                           → the catalog page (HTML) for browsers; "/m/<filesId>" is a model's page.
  *                                      Only "Accept: application/json" (without text/html) gets a JSON index here.
- *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, confirmations, fingerprint, fingerprintBlock, seedersOnline }
+ *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, finality, confirmations, blockSeconds, fingerprint, fingerprintBlock, seedersOnline, skippedEvents }
  *   GET  /fingerprint?block=<n>      → { block, fingerprint }  (n <= syncedBlock), to compare indexers at one block
  *   GET  /catalog?q=<text>           → CatalogEntry[]
  *   GET  /models/:filesId            → ModelDetail            (404 if unknown; a request that asks for
@@ -167,8 +167,12 @@ export interface Health {
   registry: string;
   chainId: number;
   syncedBlock: number;
-  /** Blocks this indexer stays behind the chain head. Absent from older indexers. */
+  /** Extra blocks this indexer stays behind its finality point. Absent from older indexers. */
   confirmations?: number;
+  /** What it reads up to: the chain's "safe" or "finalized" block, "latest", or "time-margin" (about a minute behind the head, when the RPC has no safe tag). Absent from older indexers. */
+  finality?: "safe" | "finalized" | "latest" | "time-margin";
+  /** Seconds per block, measured by this indexer from recent block timestamps (null until measured). Absent from older indexers. */
+  blockSeconds?: number | null;
   /** Digest of manifests, revocations and attestations up to fingerprintBlock. Absent from older indexers. */
   fingerprint?: string;
   fingerprintBlock?: number;

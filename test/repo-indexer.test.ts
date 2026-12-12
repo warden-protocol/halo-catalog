@@ -82,7 +82,7 @@ test("indexer: accepts, verifies and serves kind repo manifests and their torren
     // A forged repo manifest (body changed after signing) is ignored.
     const forged = { ...prepared.signed, body: { ...prepared.signed.body, license: "MIT" } };
     await publishManifest(registry, relayer, forged);
-    ix = await startIndexer({
+    ix = await startIndexer({ finality: "latest",
       rpcUrl: anvil.rpcUrl,
       registry,
       fromBlock: 0,

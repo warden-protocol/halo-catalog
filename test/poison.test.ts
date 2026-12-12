@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { toUtf8Bytes, Wallet } from "ethers";
+import { Wallet } from "ethers";
 import { canonicalHash } from "../src/hash.js";
-import { Indexer } from "../src/indexer/index.js";
-import { buildRevocation, computeFilesId, signManifest, signRevocation, verifyManifest, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "../src/manifest.js";
+import { FakeChain, filesManifest, makeIndexer, REGISTRY, sha } from "./fake-chain.js";
+import { buildRevocation, signRevocation, verifyManifest, verifyRevocation, type SignedManifest, type SignedRevocation } from "../src/manifest.js";
 import { signSeedClaim } from "../src/protocol.js";
 import { registryInterface } from "../src/registry.js";
 
@@ -14,69 +13,7 @@ import { registryInterface } from "../src/registry.js";
  * still slips through must never stop an indexer's sync.
  */
 
-const REGISTRY = "0x00000000000000000000000000000000000000AA";
-const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-const MODEL = "application/vnd.ollama.image.model";
-
 type Loose = Record<string, unknown>;
-
-type AnyWallet = ReturnType<typeof Wallet.createRandom> | Wallet;
-
-async function filesManifest(w: AnyWallet, o: { name: string; license?: unknown; files?: Loose[]; upstream?: unknown; extra?: Loose; omit?: string[] }): Promise<SignedManifest> {
-  const files = (o.files ?? [{ path: "model.gguf", size: 1000, sha256: sha(o.name) }]).map((f) => ({ mediaType: MODEL, ...f }));
-  let filesId: string;
-  try {
-    filesId = computeFilesId(files as never);
-  } catch {
-    filesId = `0x${sha("x")}`;
-  }
-  const body: Loose = {
-    version: 1,
-    kind: "files",
-    name: o.name,
-    format: "gguf",
-    license: o.license ?? "MIT",
-    ...(o.upstream ? { upstream: o.upstream } : {}),
-    files,
-    filesId,
-    createdAt: 1765500000,
-    publisher: w.address,
-    ...(o.extra ?? {}),
-  };
-  for (const k of o.omit ?? []) delete body[k];
-  try {
-    return await signManifest(body as unknown as ModelManifestBody, w);
-  } catch {
-    // A shape that can't even be signed: it must be refused before the signature is looked at.
-    return { body: body as unknown as ModelManifestBody, manifestHash: canonicalHash(body), signature: `0x${"1b".repeat(65)}` };
-  }
-}
-
-/** A fake chain: logs the registry "emitted", served through the same getLogs path sync() uses. */
-class FakeChain {
-  head = 100;
-  logs: Array<Record<string, unknown> & { blockNumber: number }> = [];
-  publish(m: { manifestHash: string; body: { filesId: string } }, block: number, raw?: string) {
-    const enc = registryInterface.encodeEventLog("Published", [m.body.filesId, m.manifestHash, "0x00000000000000000000000000000000000000b0", toUtf8Bytes(raw ?? JSON.stringify(m))]);
-    this.logs.push({ address: REGISTRY, topics: enc.topics, data: enc.data, blockNumber: block, transactionHash: "0x" + sha("tx" + this.logs.length), index: this.logs.length, blockHash: "0x" + "0".repeat(64), transactionIndex: 0, removed: false });
-  }
-  provider() {
-    return {
-      send: async (m: string) => (m === "eth_blockNumber" ? "0x" + this.head.toString(16) : null),
-      getLogs: async (f: { fromBlock: number; toBlock: number }) => this.logs.filter((l) => l.blockNumber >= f.fromBlock && l.blockNumber <= f.toBlock),
-      getBlock: async (b: number) => ({ timestamp: 1765500000 + b }),
-      destroy() {},
-    };
-  }
-}
-
-function makeIndexer(chain: FakeChain): Indexer & { logs: string[] } {
-  const logs: string[] = [];
-  const ix = new Indexer({ rpcUrl: "http://unused", registry: REGISTRY, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 1000, challengeIntervalMs: 0, confirmations: 0, log: (m: string) => logs.push(m) }) as Indexer & { logs: string[] };
-  (ix as unknown as { provider: unknown }).provider = chain.provider();
-  ix.logs = logs;
-  return ix;
-}
 
 const attacker = Wallet.createRandom();
 const honest = Wallet.createRandom();

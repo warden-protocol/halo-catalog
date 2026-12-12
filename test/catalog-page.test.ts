@@ -40,7 +40,7 @@ const manifest = hostileManifest();
 const filesId = manifest.body.filesId.toLowerCase();
 
 before(async () => {
-  ix = new Indexer({ rpcUrl: "http://127.0.0.1:1", registry: "0x" + "22".repeat(20), fromBlock: 100, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 1000, challengeIntervalMs: 60_000, log: () => {} });
+  ix = new Indexer({ finality: "latest", rpcUrl: "http://127.0.0.1:1", registry: "0x" + "22".repeat(20), fromBlock: 100, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 1000, challengeIntervalMs: 60_000, log: () => {} });
   ix.chainId = 8453;
   ix.db.setMeta("cursor", "200");
   // A hostile "transaction hash" can't come from a real RPC, but the page must not trust it either.
