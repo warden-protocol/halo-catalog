@@ -23,6 +23,8 @@ const api: HaloModelsApi = {
   catalog: (q) => invoke(IPC.catalog, String(q)),
   download: (filesId, toFolder, allowUnverified) => invoke(IPC.download, String(filesId), Boolean(toFolder), Boolean(allowUnverified)),
   modelDetail: (filesId) => invoke(IPC.modelDetail, String(filesId)),
+  modelReadme: (filesId) => invoke(IPC.modelReadme, String(filesId)),
+  openHubLink: (url) => invoke(IPC.openHubLink, String(url)),
   findSource: (modelId) => invoke(IPC.findSource, String(modelId)),
   hfList: (input) => invoke(IPC.hfList, String(input)),
   hfDownload: (req) => invoke(IPC.hfDownload, { repo: String(req.repo), commit: String(req.commit), modelId: String(req.modelId), target: req.target === "folder" ? "folder" : "ollama" }),

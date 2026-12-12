@@ -132,7 +132,21 @@ export interface CatalogItem {
   lookalike: string | null;
   installed: boolean;
   indexer: string;
+  /** How its size compares with this Mac's memory (same rule as Get a model). */
+  fit: MemoryFit;
+  /** Block of the manifest the name comes from, when the indexer says. */
+  publishedBlock: number | null;
+  /** When it was published (unix seconds): estimated from the block on Base, else the signed manifest's date if known. */
+  publishedAt: number | null;
+  /** Address of the manifest the name comes from (null when the indexer doesn't list manifests). */
+  publisher: string | null;
+  /** That publisher's label when you trust them ("" when trusted without a label), else null. */
+  publisherLabel: string | null;
+  /** Number of signed manifests (publishers) for these files. */
+  manifestCount: number;
 }
+
+export type MemoryFit = "fits" | "tight" | "too-big" | "unknown";
 
 export interface IndexerConsistency {
   /** False when two indexers report different contents at the same block. */
@@ -147,6 +161,8 @@ export interface CatalogResult {
   unreachable: string[];
   /** Null with fewer than two indexers that report fingerprints. */
   consistency: IndexerConsistency | null;
+  /** This Mac's memory in bytes, for the size hints. */
+  memory: number;
 }
 
 export interface ManifestView {
@@ -161,6 +177,43 @@ export interface ManifestView {
   attesters: number;
   trustedAttesters: string[];
   upstream: string | null;
+  /** Chain position, when the indexer lists it. */
+  blockNumber: number | null;
+  /** The date the publisher signed (unix seconds; their claim, not the chain's). */
+  createdAt: number;
+  /** The manifest the name, licence and install come from. */
+  canonical: boolean;
+}
+
+export interface ModelFileView {
+  path: string;
+  size: number;
+  sha256: string;
+  mediaType: string;
+  /** Plain description: "Weights (GGUF)", "Vision projector", "Tokenizer", … */
+  role: string;
+  /** BitTorrent v1 infohash, when the file has a torrent. */
+  infohash: string | null;
+  /** Proven people sharing this file right now (per the indexers). */
+  peers: number;
+}
+
+export interface UpstreamRefView {
+  source: "huggingface" | "modelscope";
+  repo: string;
+  revision: string;
+  /** The repository page at that revision (huggingface.co / modelscope.cn). */
+  url: string;
+}
+
+export interface ReadmeView {
+  upstream: UpstreamRefView | null;
+  /** README.md at the signed revision, front matter removed. Null when there is none or it couldn't be read. */
+  markdown: string | null;
+  /** A few fields from the README's front matter, for tags. */
+  meta: { tags: string[]; pipeline: string | null; library: string | null; baseModel: string[]; languages: string[]; license: string | null } | null;
+  /** Why there's no README, in plain words. */
+  error: string | null;
 }
 
 export interface ModelDetailView {
@@ -184,6 +237,17 @@ export interface ModelDetailView {
   /** Plain explanation shown before installing it, when unverified. */
   explanation: string | null;
   seeders: number;
+  claimedSeeders: number;
+  format: "gguf" | "ollama" | "safetensors";
+  size: number;
+  fit: MemoryFit;
+  memory: number;
+  files: ModelFileView[];
+  upstreamRef: UpstreamRefView | null;
+  /** Publisher of the canonical manifest, and its trusted label (null if not trusted). */
+  publisher: string;
+  publisherTrusted: string | null;
+  createdAt: number;
 }
 
 /** "Where did this come from?" for a local model. */
@@ -299,7 +363,7 @@ export interface HfSearchItem {
   sizeBytes: number | null;
   sizeBasis: "q4" | "weights" | null;
   /** How that size compares with this Mac's memory. */
-  fit: "fits" | "tight" | "too-big" | "unknown";
+  fit: MemoryFit;
 }
 
 export interface HfSearchView {
@@ -445,6 +509,10 @@ export interface HaloModelsApi {
   download(filesId: string, toFolder?: boolean, allowUnverified?: boolean): Promise<void>;
   /** Everything known about a catalog model: publishers, trust, upstream check, chat template. */
   modelDetail(filesId: string): Promise<ModelDetailView>;
+  /** The model card: README.md of the signed upstream release (Hugging Face or ModelScope), fetched by the main process. */
+  modelReadme(filesId: string): Promise<ReadmeView>;
+  /** Open a Hugging Face or ModelScope page in the browser (other addresses are refused). */
+  openHubLink(url: string): Promise<void>;
   /** Check where a local model's files come from. */
   findSource(modelId: string): Promise<SourceView>;
   hfList(input: string): Promise<HfListingView>;
@@ -490,6 +558,8 @@ export const IPC = {
   catalog: "hm:catalog",
   download: "hm:download",
   modelDetail: "hm:model-detail",
+  modelReadme: "hm:model-readme",
+  openHubLink: "hm:open-hub-link",
   findSource: "hm:find-source",
   hfList: "hm:hf-list",
   hfDownload: "hm:hf-download",

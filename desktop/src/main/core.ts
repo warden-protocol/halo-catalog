@@ -28,7 +28,9 @@ import {
 import { createEngine, type DownloadOptions, type TorrentEngine } from "../../../src/engine/index.js";
 import { httpDownloadLimiter } from "../../../src/throttle.js";
 import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFolder, type LocalGgufModel } from "../../../src/folders.js";
-import { downloadHfModel, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
+import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
+import { fetchFollow } from "../../../src/download.js";
+import { MODELSCOPE_ORIGIN, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
 import { hfHubCache } from "../../../src/hfcache.js";
 import type { InstallTarget } from "../../../src/install.js";
 import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, upstreamOf, type GgufFileInput, type ModelManifestBody, type RepoUpstream, type SignedManifest, type Upstream } from "../../../src/manifest.js";
@@ -73,7 +75,11 @@ import type {
   CatalogItem,
   CatalogResult,
   IndexerConsistency,
+  MemoryFit,
   ModelDetailView,
+  ModelFileView,
+  ReadmeView,
+  UpstreamRefView,
   SourceView,
   UpstreamCheckState,
   DetectedFolder,
@@ -148,7 +154,8 @@ export class Core {
   private reachTimer: NodeJS.Timeout | null = null;
   private shares = new Map<string, ShareEntry>();
   private filesIdCache = new Map<string, { size: number; filesId: string | null; ggufFilesId: string | null; notShareable: string | null }>();
-  private catalogCache: { at: number; key: string; entries: CatalogEntry[]; unreachable: string[]; consistency: IndexerConsistency | null } | null = null;
+  private catalogCache: { at: number; key: string; entries: CatalogEntry[]; unreachable: string[]; consistency: IndexerConsistency | null; head: ChainHead | null } | null = null;
+  private readmeCache = new Map<string, { at: number; view: ReadmeView }>();
   /** The app's own upstream checks, by manifestHash (commit-pinned results are kept; "couldn't tell" expires). */
   private upstreamChecks = new Map<string, { check: UpstreamCheck | null; at: number }>();
   private upstreamRunning = new Map<string, Promise<UpstreamCheck | null>>();
@@ -387,9 +394,9 @@ export class Core {
 
   // ── Catalog ─────────────────────────────────────────────────────────────
 
-  private async fetchCatalog(q: string, maxAgeMs = 15_000): Promise<{ entries: CatalogEntry[]; unreachable: string[]; consistency: IndexerConsistency | null }> {
+  private async fetchCatalog(q: string, maxAgeMs = 15_000): Promise<{ entries: CatalogEntry[]; unreachable: string[]; consistency: IndexerConsistency | null; head: ChainHead | null }> {
     const indexer = this.indexer();
-    if (!indexer) return { entries: [], unreachable: [], consistency: null };
+    if (!indexer) return { entries: [], unreachable: [], consistency: null, head: null };
     const key = `${indexer.urls.join(",")}|${q}`;
     if (this.catalogCache && this.catalogCache.key === key && Date.now() - this.catalogCache.at < maxAgeMs) {
       return this.catalogCache;
@@ -401,8 +408,10 @@ export class Core {
     const client = up.length ? new IndexerClient(up, 10_000) : null;
     const entries = client ? await client.catalog(q || undefined).catch(() => []) : [];
     const consistency = client ? await this.consistency(client, health).catch(() => null) : null;
-    this.catalogCache = { at: Date.now(), key, entries, unreachable, consistency };
-    return { entries, unreachable, consistency };
+    const best = health.filter((h) => h.ok && h.value).sort((a, b) => b.value!.syncedBlock - a.value!.syncedBlock)[0]?.value;
+    const head = best ? { chainId: best.chainId, block: best.syncedBlock, at: Math.floor(Date.now() / 1000) } : null;
+    this.catalogCache = { at: Date.now(), key, entries, unreachable, consistency, head };
+    return { entries, unreachable, consistency, head };
   }
 
   /**
@@ -495,7 +504,7 @@ export class Core {
 
   async catalog(query: string): Promise<CatalogResult> {
     const indexer = this.indexer();
-    const { entries, unreachable, consistency } = await this.fetchCatalog(query.trim(), 5_000);
+    const { entries, unreachable, consistency, head } = await this.fetchCatalog(query.trim(), 5_000);
     await this.upstreamLoaded;
     const trusted = this.trusted();
     // Upstream checks for entries no trusted address vouches for: run in the background, waiting
@@ -547,6 +556,9 @@ export class Core {
             ? { kind: "verified-upstream", source: check!.source }
             : { kind: "unverified" };
       const name = named?.name ?? e.name;
+      const source = named ?? e.manifests?.find((m) => m.manifestHash.toLowerCase() === e.manifestHash.toLowerCase()) ?? null;
+      const publishedBlock = source?.blockNumber ?? null;
+      const signedAt = this.detailCache.get(e.filesId.toLowerCase())?.detail.manifests.find((m) => m.manifestHash.toLowerCase() === (source?.manifestHash ?? e.manifestHash).toLowerCase())?.body.createdAt ?? null;
       return {
         filesId: e.filesId,
         name,
@@ -565,12 +577,18 @@ export class Core {
         lookalike: lookalikeWarning(name, e.upstream?.replace(/^(huggingface|modelscope):/, "") ?? null),
         installed: installed.has(e.filesId.toLowerCase()),
         indexer: indexer?.urls[0] ?? "",
+        fit: memoryFit(e.totalSize),
+        publishedBlock,
+        publishedAt: blockTime(head, publishedBlock) ?? signedAt,
+        publisher: source?.publisher ?? null,
+        publisherLabel: source && trusted.has(source.publisher) ? trusted.get(source.publisher)! : null,
+        manifestCount: e.manifests?.length ?? e.publishers.length,
       };
     });
     // Trusted first, then confirmed official releases, then the rest; within each, people sharing, then name.
     const tier = (i: CatalogItem) => (i.trust.kind === "trusted" ? 0 : i.trust.kind === "verified-upstream" ? 1 : i.trust.kind === "unverified" ? 2 : 3);
     items.sort((a, b) => tier(a) - tier(b) || b.seeders - a.seeders || a.name.localeCompare(b.name));
-    return { items, unreachable, consistency };
+    return { items, unreachable, consistency, memory: totalmem() };
   }
 
   /** Everything known about one catalog model, re-verified here: manifests, revocations, trust, upstream, chat template. */
@@ -585,6 +603,8 @@ export class Core {
     a = assess(detail, filesId, trusted, upstream);
     const b = a.manifest!.body;
     const attesters = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.attesters]));
+    const blocks = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.blockNumber]));
+    const canonicalHash = a.manifest!.manifestHash.toLowerCase();
     const manifests = set.manifests.map((m) => {
       const att = attesters.get(m.manifestHash.toLowerCase()) ?? [];
       const rev = set.revocations.find((r) => r.body.publisher === m.body.publisher && r.body.revokes.includes(m.manifestHash.toLowerCase() as `0x${string}`));
@@ -600,8 +620,25 @@ export class Core {
         attesters: att.length,
         trustedAttesters: att.filter((x) => trusted.has(x)).map((x) => trustLabel(trusted, x)),
         upstream: up ? `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}` : null,
+        blockNumber: blocks.get(m.manifestHash.toLowerCase()) ?? null,
+        createdAt: m.body.createdAt,
+        canonical: m.manifestHash.toLowerCase() === canonicalHash,
       };
     });
+    // Files as signed, with who is sharing each one (proven endpoints only).
+    const files: ModelFileView[] = b.files.map((f) => {
+      const infohash = f.torrent?.infohash ?? null;
+      return {
+        path: f.path,
+        size: f.size,
+        sha256: f.sha256,
+        mediaType: f.mediaType,
+        role: fileRole(f.mediaType, "role" in f ? String((f as { role?: string }).role ?? "") : "", f.path),
+        infohash,
+        peers: infohash ? detail.seeders.filter((x) => x.infohashes.includes(infohash)).length : 0,
+      };
+    });
+    const size = b.files.reduce((n, f) => n + f.size, 0);
 
     // The chat template: GGUF models only, read from this Mac's copy, else from people sharing it.
     let template: ModelDetailView["template"] = null;
@@ -647,7 +684,59 @@ export class Core {
       templateDiffers: template && upstreamTemplate ? (template.text ?? "") !== (upstreamTemplate.text ?? "") : null,
       explanation: a.verified ? null : unverifiedExplanation(a),
       seeders: detail.entry.seeders,
+      claimedSeeders: detail.entry.claimedSeeders ?? 0,
+      format: b.kind === "files" ? "gguf" : b.kind === "repo" ? "safetensors" : "ollama",
+      size,
+      fit: memoryFit(size),
+      memory: totalmem(),
+      files,
+      upstreamRef: upstreamRef(b),
+      publisher: b.publisher,
+      publisherTrusted: trusted.has(b.publisher) ? trusted.get(b.publisher)! : null,
+      createdAt: b.createdAt,
     };
+  }
+
+  /**
+   * The model card: README.md of the release the signed manifest names, at its pinned commit.
+   * The Hugging Face token goes to huggingface.co only (fetchFollow drops it on redirects to
+   * other hosts). The text is capped and returned as plain Markdown; the page renders it
+   * sanitized, without loading anything remote.
+   */
+  async modelReadme(filesId: string): Promise<ReadmeView> {
+    const detail = await this.detail(filesId, 60_000);
+    if (!detail) throw new Error("The indexers don't know this model any more.");
+    const a = assess(detail, filesId, this.trusted());
+    if (!a.manifest) throw new Error("None of this model's signed manifests check out.");
+    const ref = upstreamRef(a.manifest.body);
+    if (!ref) return { upstream: null, markdown: null, meta: null, error: null };
+    const key = `${ref.source}:${ref.repo}@${ref.revision}`;
+    const hit = this.readmeCache.get(key);
+    if (hit && (hit.view.markdown !== null || Date.now() - hit.at < 10 * 60_000)) return hit.view;
+    const hf = ref.source === "huggingface";
+    const url = hf ? hfResolveUrl(ref.repo, ref.revision, "README.md") : modelScopeResolveUrl(ref.repo, ref.revision, "README.md");
+    const token = hf ? this.opts.hfToken?.() : undefined;
+    let view: ReadmeView;
+    try {
+      const res = await fetchFollow(url, { headers: hfAuthHeaders(token), authOrigin: hf ? HF_ORIGIN : MODELSCOPE_ORIGIN, signal: AbortSignal.timeout(20_000) }, fetch);
+      if (res.status === 404) {
+        await res.body?.cancel().catch(() => undefined);
+        view = { upstream: ref, markdown: null, meta: null, error: "This release has no README." };
+      } else if (res.status === 401 || res.status === 403) {
+        await res.body?.cancel().catch(() => undefined);
+        view = { upstream: ref, markdown: null, meta: null, error: hf && !token ? "This model is gated: add a Hugging Face token in Settings to read its card." : "The model's page refused to share its README." };
+      } else if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        view = { upstream: ref, markdown: null, meta: null, error: `Couldn't read the README (HTTP ${res.status}).` };
+      } else {
+        const { front, body } = splitFrontMatter(await readCapped(res, README_MAX_BYTES));
+        view = { upstream: ref, markdown: body, meta: front ? readmeMeta(front) : null, error: null };
+      }
+    } catch (err) {
+      view = { upstream: ref, markdown: null, meta: null, error: `Couldn't reach ${hf ? "Hugging Face" : "ModelScope"}: ${shortError(err)}` };
+    }
+    this.readmeCache.set(key, { at: Date.now(), view });
+    return view;
   }
 
   /** A GGUF's chat template: from a local copy (Ollama blob or a folder file), else from peers' pieces. */
@@ -1384,12 +1473,7 @@ export class Core {
     // A pasted link opens straight away; a bare "org/name" may still be half-typed, so it's offered next to the results.
     if (spec && /^(https?:\/\/|hf:|(www\.)?(huggingface\.co|hf\.co)\/)/i.test(query)) return { ref: spec, suggest: null, popular: false, results: [] };
     const found = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: 24 }, { token: this.opts.hfToken?.() });
-    // Same rule as the variant advice: a model "fits" under 75% of memory, "tight" in the top fifth of that.
-    const budget = totalmem() * 0.75;
-    const results = found.map(({ pipeline: _pipeline, ...r }) => ({
-      ...r,
-      fit: (r.sizeBytes === null ? "unknown" : r.sizeBytes > budget ? "too-big" : r.sizeBytes > budget * 0.8 ? "tight" : "fits") as HfSearchItem["fit"],
-    }));
+    const results = found.map(({ pipeline: _pipeline, ...r }) => ({ ...r, fit: r.sizeBytes === null ? "unknown" : memoryFit(r.sizeBytes) }) satisfies HfSearchItem);
     return { ref: null, suggest: spec, popular: !query, results };
   }
 
@@ -1603,4 +1687,130 @@ function shortError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (/insufficient funds/i.test(msg)) return "Not enough ETH on Base to pay the network fee.";
   return msg.length > 300 ? `${msg.slice(0, 300)}…` : msg;
+}
+
+// ── Catalog helpers ───────────────────────────────────────────────────────
+
+interface ChainHead {
+  chainId: number;
+  block: number;
+  /** Unix seconds when that block was reported. */
+  at: number;
+}
+
+/** Same rule as Get a model: a model "fits" under 75% of memory, "tight" in the top fifth of that. */
+export function memoryFit(size: number, memory = totalmem()): MemoryFit {
+  if (!size || size <= 0) return "unknown";
+  const budget = memory * 0.75;
+  return size > budget ? "too-big" : size > budget * 0.8 ? "tight" : "fits";
+}
+
+/** Base and Base Sepolia make a block every 2 seconds, so a block's age is known closely enough for "3 d ago". */
+function blockTime(head: ChainHead | null, block: number | null): number | null {
+  if (!head || block === null || block > head.block || (head.chainId !== 8453 && head.chainId !== 84532)) return null;
+  return head.at - Math.max(0, head.block - block) * 2;
+}
+
+function upstreamRef(body: ModelManifestBody): UpstreamRefView | null {
+  const up = upstreamOf(body);
+  if (!up) return null;
+  const url = up.source === "huggingface" ? `${HF_ORIGIN}/${up.repo}/tree/${up.revision}` : `${MODELSCOPE_ORIGIN}/models/${up.repo}/files?revision=${up.revision}`;
+  return { source: up.source, repo: up.repo, revision: up.revision, url };
+}
+
+const MEDIA_ROLE: Record<string, string> = {
+  [MEDIA_MODEL]: "Weights (GGUF)",
+  [MEDIA_PROJECTOR]: "Vision projector (GGUF)",
+  "application/vnd.ollama.image.template": "Chat template",
+  "application/vnd.ollama.image.params": "Parameters",
+  "application/vnd.ollama.image.system": "System prompt",
+  "application/vnd.ollama.image.license": "Licence",
+  "application/vnd.ollama.image.adapter": "Adapter",
+  "application/vnd.ollama.image.messages": "Messages",
+  "application/vnd.docker.container.image.v1+json": "Ollama config",
+  "application/vnd.safetensors": "Weights (safetensors)",
+};
+const REPO_ROLE: Record<string, string> = { weights: "Weights", config: "Config", tokenizer: "Tokenizer", template: "Chat template", docs: "Docs" };
+
+function fileRole(mediaType: string, role: string, path: string): string {
+  if (MEDIA_ROLE[mediaType]) return MEDIA_ROLE[mediaType]!;
+  if (REPO_ROLE[role]) return REPO_ROLE[role]!;
+  return path.endsWith(".gguf") ? "Weights (GGUF)" : mediaType || "File";
+}
+
+/** Hosts the page may ask to open in the browser: the model hubs a manifest can name. */
+const HUB_HOSTS = new Set(["huggingface.co", "hf.co", "www.modelscope.cn", "modelscope.cn"]);
+
+/** A Hugging Face or ModelScope https link, normalised, or null if it's anything else. */
+export function hubLink(raw: string): string | null {
+  if (raw.length > 2048) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port || !HUB_HOSTS.has(u.hostname)) return null;
+  return u.href;
+}
+
+const README_MAX_BYTES = 512 * 1024;
+
+/** Read a response body up to `max` bytes (the rest is dropped), as UTF-8. */
+async function readCapped(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const room = max - n;
+    chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
+    n += Math.min(value.byteLength, room);
+    if (n >= max) {
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
+}
+
+/** Split YAML front matter ("---" … "---") from a README. */
+export function splitFrontMatter(text: string): { front: string | null; body: string } {
+  const t = text.replace(/^\uFEFF/, "");
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(t);
+  return m ? { front: m[1]!, body: t.slice(m[0].length) } : { front: null, body: t };
+}
+
+/** The few front-matter fields shown as tags, read line by line (scalars and simple lists only). */
+export function readmeMeta(front: string): NonNullable<ReadmeView["meta"]> {
+  const fields = new Map<string, string[]>();
+  let current: string | null = null;
+  for (const line of front.split(/\r?\n/)) {
+    const key = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
+    if (key) {
+      current = key[1]!;
+      const v = key[2]!.trim();
+      if (v.startsWith("[") && v.endsWith("]")) fields.set(current, v.slice(1, -1).split(",").map(clean).filter(Boolean));
+      else fields.set(current, v ? [clean(v)] : []);
+      continue;
+    }
+    const item = /^\s+-\s+(.*)$/.exec(line);
+    if (item && current) fields.get(current)?.push(clean(item[1]!));
+    else if (!/^\s/.test(line)) current = null;
+  }
+  const list = (k: string, max = 12) => (fields.get(k) ?? []).filter((x) => x && x.length <= 80).slice(0, max);
+  return {
+    tags: list("tags", 16),
+    pipeline: list("pipeline_tag")[0] ?? null,
+    library: list("library_name")[0] ?? null,
+    baseModel: list("base_model", 4),
+    languages: list("language", 12),
+    license: list("license")[0] ?? null,
+  };
+}
+
+function clean(v: string): string {
+  return v.trim().replace(/^["']|["']$/g, "").trim();
 }

@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safe
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
-import { Core } from "./core.js";
+import { Core, hubLink } from "./core.js";
 import { TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
@@ -274,6 +274,16 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
   handle(IPC.modelDetail, (filesId) => {
     if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
     return core.modelDetail(filesId);
+  });
+  handle(IPC.modelReadme, (filesId) => {
+    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    return core.modelReadme(filesId);
+  });
+  handle(IPC.openHubLink, async (raw) => {
+    // Only https pages on Hugging Face or ModelScope; anything else from a model card is refused.
+    const url = typeof raw === "string" ? hubLink(raw) : null;
+    if (!url) throw new Error("Only Hugging Face and ModelScope links open from here.");
+    await shell.openExternal(url);
   });
   handle(IPC.findSource, (id) => {
     if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
