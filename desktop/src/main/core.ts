@@ -2633,7 +2633,7 @@ function friendlySourceError(source: GetSource, msg: string, hasToken: boolean):
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout|aborted/i.test(msg)) {
     return `Couldn't reach ${source === "huggingface" ? "Hugging Face" : source === "modelscope" ? "ModelScope" : source === "ollama" ? "the Ollama library" : "that website"}. Check your internet connection.`;
   }
-  if (source === "huggingface" && /login|licence|token/i.test(msg) && !hasToken) return "This model is gated: it needs a Hugging Face token. Add one in Settings, and accept the model's licence on huggingface.co.";
+  if (source === "huggingface" && /login|licence approval/i.test(msg) && !hasToken) return "This model is gated: it needs a Hugging Face token. Add one in Settings, and accept the model's licence on huggingface.co.";
   if (/answered 429/.test(msg)) return "Too many requests right now. Wait a minute and try again.";
   return msg;
 }

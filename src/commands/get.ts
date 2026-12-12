@@ -4,7 +4,8 @@ import { hfHubCache } from "../hfcache.js";
 import type { InstallTarget } from "../install.js";
 import { upstreamLabel, upstreamOf } from "../manifest.js";
 import { modelsRoot } from "../ollama.js";
-import { downloadOption, findOption, lookupSource, parseSourceSpec, SOURCE_LABELS, type GetOption, type InstallTargetKind } from "../sources/index.js";
+import type { FetchImpl } from "../download.js";
+import { downloadOption, findOption, lookupSource, parseExpectedSha256, parseSourceSpec, screenGgufOptions, SOURCE_LABELS, type GetOption, type InstallTargetKind } from "../sources/index.js";
 
 /** `pull --from <source>`: download a model straight from Hugging Face, the Ollama library, ModelScope or a link. */
 
@@ -16,6 +17,10 @@ export interface GetFlags {
   name?: string;
   sha256?: string;
   target?: InstallTarget;
+  /** Tests: the network, and where lines are printed. */
+  fetchImpl?: FetchImpl;
+  resolveHost?: (host: string) => Promise<string[]>;
+  out?: (line: string) => void;
 }
 
 function gib(bytes: number | null): string {
@@ -40,7 +45,12 @@ export async function cmdGetFromSource(spec: string, flags: GetFlags): Promise<n
   const parsed = parseSourceSpec(spec) ?? { source: "huggingface" as const, input: spec };
   let want = flags.get;
   if (parsed.source === "huggingface" && !want) want = parseHfRef(parsed.input).file;
-  const listing = await lookupSource(parsed.source, parsed.input, { hfToken: hfToken(), include: flags.include, exclude: flags.exclude, sha256: flags.sha256 });
+  const console = { log: flags.out ?? ((l: string) => globalThis.console.log(l)), error: flags.out ?? ((l: string) => globalThis.console.error(l)) };
+  const sha256 = parseExpectedSha256(flags.sha256) ?? undefined; // a malformed one stops here, before any request
+  const net = { ...(flags.fetchImpl ? { fetchImpl: flags.fetchImpl } : {}), ...(flags.resolveHost ? { resolveHost: flags.resolveHost } : {}) };
+  const listing = await lookupSource(parsed.source, parsed.input, { hfToken: hfToken(), include: flags.include, exclude: flags.exclude, sha256, ...net });
+  // The same look at each GGUF file's header the app takes: files that can't make a model on their own are marked, not offered.
+  await screenGgufOptions(listing, { ...(flags.fetchImpl ? { fetchImpl: flags.fetchImpl } : {}) }).catch(() => undefined);
   const label = SOURCE_LABELS[listing.source];
   console.log(`${label.replace(/^the /, "")}: ${listing.repo}${listing.pinned ? ` @ ${listing.pinned}` : ""}`);
   const usable = listing.options.filter((o) => !(o.kind === "gguf" && o.unavailable));
@@ -68,7 +78,10 @@ export async function cmdGetFromSource(spec: string, flags: GetFlags): Promise<n
   let last = -1;
   const r = await downloadOption(listing, option, target, {
     name: flags.name,
+    ...(sha256 ? { sha256 } : {}),
+    ...net,
     onProgress: (n, total) => {
+      if (flags.out) return;
       const pct = total ? Math.floor((n / total) * 100) : 0;
       if (pct >= last + 5 || n === total) {
         last = pct;
@@ -76,7 +89,7 @@ export async function cmdGetFromSource(spec: string, flags: GetFlags): Promise<n
       }
     },
   });
-  process.stdout.write("\n");
+  if (!flags.out) process.stdout.write("\n");
   const where = r.target === "ollama" ? `installed into Ollama as ${r.where} (run: ${r.runCommand})` : r.target === "hf-cache" ? `saved to the Hugging Face cache: ${r.where}` : `saved to ${r.where}`;
   console.log(`verified against ${label}; ${where}`);
   for (const f of r.files) if (option.kind === "file") console.log(`  sha256 ${f.sha256}  ${f.path}`);

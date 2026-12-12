@@ -98,6 +98,19 @@ export interface GetOptions {
   onGgufCheck?: (r: GgufCheckResult) => void;
   /** A pasted link: how host names are resolved to check they are public (see LookupOptions.resolveHost). */
   resolveHost?: (host: string) => Promise<string[]>;
+  /**
+   * A SHA-256 the person gave (--sha256): one of the downloaded files must have it, whatever the
+   * source. Refused before downloading when the source's own hashes already rule it out, and
+   * after (with the download deleted) when it only shows once the bytes are here.
+   */
+  sha256?: string;
+}
+
+/** The SHA-256 a person typed, normalised; throws when it isn't one. */
+export function parseExpectedSha256(value: string | undefined): string | null {
+  const sha = value?.trim().toLowerCase().replace(/^sha256:/, "") || null;
+  if (sha && !/^[0-9a-f]{64}$/.test(sha)) throw new Error("The expected SHA-256 should be 64 hexadecimal characters.");
+  return sha;
 }
 
 /** The weights files of a GGUF option, in load order (projectors aren't models on their own). */
@@ -182,6 +195,12 @@ export async function downloadOption(listing: SourceListing, option: GetOption, 
   }
   if (option.kind === "snapshot" && option.incomplete) throw new Error(`This model is incomplete upstream (${option.incomplete}).`);
   if (option.kind === "gguf" && option.unavailable) throw new Error(option.unavailable);
+  const expected = parseExpectedSha256(opts.sha256);
+  if (expected && option.files.every((f) => f.sha256) && !option.files.some((f) => f.sha256 === expected)) {
+    throw new Error(
+      `Refusing to download: ${SOURCE_LABELS[listing.source]} gives ${option.files.length === 1 ? `SHA-256 ${option.files[0]!.sha256} for ${option.files[0]!.path}` : `no file here with that SHA-256`}, not the ${expected} you entered. Nothing was downloaded.`,
+    );
+  }
   if (opts.checkGguf !== false) {
     const check = await checkOptionGguf(listing, option, opts);
     opts.onGgufCheck?.(check);
@@ -222,6 +241,10 @@ export async function downloadOption(listing: SourceListing, option: GetOption, 
         await unlink(r.path).catch(() => undefined);
         throw new Error(`Refusing to install ${f.path}: ${(err as Error).message} (deleted the download).`);
       }
+    }
+    if (expected && !got.some((g) => g.sha256 === expected)) {
+      for (const g of got) if (!g.reused) await unlink(g.path).catch(() => undefined);
+      throw new Error(`Refusing to install: ${got.length === 1 ? `${got[0]!.file.path} has SHA-256 ${got[0]!.sha256}` : "none of the downloaded files has the SHA-256"}, not the ${expected} you entered (deleted the download).`);
     }
     const result = await install(listing, option, target, got, opts);
     await cleanStaging(target);
@@ -349,10 +372,14 @@ async function install(
 export function findOption(listing: SourceListing, want: string | undefined): GetOption | undefined {
   if (!want) return undefined;
   const w = want.toLowerCase();
+  const base = (p: string) => p.split("/").at(-1)!.toLowerCase();
   return (
     listing.options.find((o) => o.id.toLowerCase() === w || o.files.some((f) => f.path.toLowerCase() === w)) ??
     listing.options.find((o) => o.kind === "gguf" && o.quant?.toLowerCase() === w) ??
-    listing.options.find((o) => o.label.toLowerCase().includes(w))
+    // A bare file name finds the file in whatever subfolder it sits (as `hf --get` does).
+    listing.options.find((o) => o.kind !== "snapshot" && o.files.some((f) => base(f.path) === w)) ??
+    listing.options.find((o) => o.label.toLowerCase().includes(w)) ??
+    listing.options.find((o) => o.kind !== "snapshot" && base(o.id).includes(w))
   );
 }
 export { adviseGguf, hfRefFromPaste, hfSearchUrl, parseHfSearch, quantGroup, searchHf, type HfSearchResult, type VariantAdvice } from "./hfsearch.js";

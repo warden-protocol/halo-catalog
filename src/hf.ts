@@ -40,6 +40,9 @@ function hfAuthHint(token?: string): string {
     : "This model needs a Hugging Face login or licence approval. Add a Hugging Face token (Settings, or HF_TOKEN) and accept the licence on huggingface.co.";
 }
 
+/** What "RepoNotFound" means: Hugging Face doesn't say whether a repo is missing or private. */
+export const HF_NOT_FOUND = "Hugging Face has no model with that name, or it is private. Check the spelling; a private model needs a token that can read it (HF_TOKEN).";
+
 export interface HfRef {
   repo: string;
   revision: string; // branch, tag or commit; default "main"
@@ -135,7 +138,13 @@ function encodePath(p: string): string {
 
 async function getJson<T>(url: string, fetchImpl: FetchImpl, signal?: AbortSignal, token?: string): Promise<{ body: T; next: string | null }> {
   const res = await fetchImpl(url, { headers: { accept: "application/json", ...hfAuthHeaders(token) }, signal: signal ?? AbortSignal.timeout(20_000) });
-  if (res.status === 401 || res.status === 403) throw new HfError(hfAuthHint(token), res.status);
+  if (res.status === 401 || res.status === 403) {
+    // Hugging Face answers 401 for a repo that doesn't exist as well as for a private one, and says
+    // which case it is in a header: only a gated repo is a matter of logging in and accepting terms.
+    const code = res.headers.get("x-error-code") ?? "";
+    if (code === "RepoNotFound") throw new HfError(HF_NOT_FOUND, res.status);
+    throw new HfError(hfAuthHint(token), res.status);
+  }
   if (res.status === 404) throw new HfError("Hugging Face doesn't have that model or revision.", 404);
   if (!res.ok) throw new HfError(`Hugging Face answered ${res.status}.`, res.status);
   const link = res.headers.get("link");
@@ -207,7 +216,12 @@ export function hfModelsFromFiles(repo: string, files: Array<Omit<HfFile, "media
   // Two files with the same quant label would install under one name: fall back to the stem.
   const counts = new Map<string, number>();
   for (const m of models) counts.set(m.suggestedName, (counts.get(m.suggestedName) ?? 0) + 1);
-  for (const m of models) if ((counts.get(m.suggestedName) ?? 0) > 1) m.suggestedName = ggufModelName(m.stem, repo).replace(/:[^:]+$/, `:${m.stem.replace(/[^A-Za-z0-9_.-]+/g, "-").slice(0, 80)}`);
+  const tagged = (tag: string) => ggufModelName("x", repo).replace(/:[^:]+$/, `:${tag.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9_]+/, "").slice(-80) || "model"}`);
+  for (const m of models) if ((counts.get(m.suggestedName) ?? 0) > 1) m.suggestedName = tagged(m.stem);
+  // Still the same name: the same file name in several subfolders (three "ggml-model-f16.gguf" in one repo). The subfolder tells them apart.
+  const again = new Map<string, number>();
+  for (const m of models) again.set(m.suggestedName, (again.get(m.suggestedName) ?? 0) + 1);
+  for (const m of models) if ((again.get(m.suggestedName) ?? 0) > 1 && m.dir) m.suggestedName = tagged(`${m.dir}-${m.stem}`);
   return { models, incomplete, incompleteModels };
 }
 
