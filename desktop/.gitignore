@@ -2,5 +2,7 @@ node_modules/
 dist/
 dist-test/
 out/
-build/
-out-interim/
+out-*/
+# Build output (the generated icon), but not the entitlements the signed build needs.
+build/*
+!build/entitlements.mac.plist
