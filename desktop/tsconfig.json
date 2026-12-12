@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src/main/**/*.ts", "test/e2e-core.ts", "test/continuity-probe.ts", "src/preload/**/*.ts", "src/shared/**/*.ts", "../src/vendor.d.ts"]
+  "include": ["src/main/**/*.ts", "test/e2e-core.ts", "test/unit.ts", "test/continuity-probe.ts", "src/preload/**/*.ts", "src/shared/**/*.ts", "../src/vendor.d.ts"]
 }

@@ -1,0 +1,272 @@
+/**
+ * Quick checks of the app's main-process pieces that need neither Electron nor a network:
+ * settings recovery, the token store's test override, link-handler registration, vouch state,
+ * chain names, the packaging checks. Run by `npm run test:e2e` before the end-to-end test.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Wallet } from "ethers";
+import type { CatalogEntry } from "../../src/api.js";
+import { Core } from "../src/main/core.js";
+import { confirmText } from "../src/main/confirm.js";
+import { shouldClaimLinks } from "../src/main/identity.js";
+import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
+import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
+import { chainName, onChainText, type Settings } from "../src/shared/api.js";
+
+const desktop = process.cwd();
+const work = mkdtempSync(join(tmpdir(), "hm-unit-"));
+let passed = 0;
+async function check(name: string, fn: () => void | Promise<void>) {
+  await fn();
+  passed++;
+  console.log(`ok   ${name}`);
+}
+
+async function main() {
+  const A = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+  const B = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+
+  await check("settings: one bad field resets only that field", () => {
+    const saved = { ...DEFAULT_SETTINGS, listenPort: 80, shared: ["tiny:latest", "gguf:/models/a.gguf"], modelFolders: ["/models"], trusted: [{ address: A, label: "Lab" }], indexers: ["https://indexer.example"], uploadLimit: 2_000_000 };
+    const { settings, reset } = recoverSettings(saved);
+    assert.deepEqual(reset, ["listening port"]);
+    assert.equal(settings.listenPort, DEFAULT_SETTINGS.listenPort);
+    assert.deepEqual(settings.shared, ["tiny:latest", "gguf:/models/a.gguf"]);
+    assert.deepEqual(settings.modelFolders, ["/models"]);
+    assert.deepEqual(settings.trusted, [{ address: A, label: "Lab" }]);
+    assert.deepEqual(settings.indexers, ["https://indexer.example"]);
+    assert.equal(settings.uploadLimit, 2_000_000);
+  });
+
+  await check("settings: several bad fields, lists lose only their bad entries", () => {
+    const { settings, reset } = recoverSettings({
+      rpcUrl: "ftp://nope",
+      registry: "not-an-address",
+      downloadDir: "relative/path",
+      engine: { kind: "transmission", rpcUrl: "nope" },
+      downloadLimit: -1,
+      indexers: ["https://good.example", "ftp://bad.example"],
+      trusted: [{ address: A, label: "Lab" }, { address: "0xnope", label: "x" }, { address: B, label: "" }],
+      shared: ["m1"],
+      modelFolders: ["/models"],
+      dht: false,
+    });
+    assert.deepEqual(reset.sort(), ["download folder", "download limit", "indexers (1 entry dropped)", "network (RPC) address", "registry address", "torrent engine", "trusted publishers (1 entry dropped)"].sort());
+    assert.equal(settings.rpcUrl, DEFAULT_SETTINGS.rpcUrl);
+    assert.deepEqual(settings.indexers, ["https://good.example"]);
+    assert.deepEqual(settings.trusted.map((t) => t.address), [A, B]);
+    assert.deepEqual(settings.shared, ["m1"]);
+    assert.deepEqual(settings.modelFolders, ["/models"]);
+    assert.equal(settings.dht, false);
+    assert.deepEqual(settings.engine, { kind: "builtin" });
+    // Nothing wrong: nothing reported.
+    assert.deepEqual(recoverSettings({ ...DEFAULT_SETTINGS }).reset, []);
+    assert.deepEqual(recoverSettings("garbage").reset, ["everything (the settings file couldn't be read)"]);
+  });
+
+  await check("settings store: reports what was reset until the next save, and keeps the old file", async () => {
+    const dir = join(work, "settings");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ ...DEFAULT_SETTINGS, listenPort: "abc", shared: ["keep-me"], trusted: [{ address: A, label: "Lab" }] }));
+    const warn = console.warn;
+    console.warn = () => {};
+    const store = new SettingsStore(dir);
+    const loaded = await store.load().finally(() => (console.warn = warn));
+    assert.deepEqual(loaded.resetOnLoad, ["listening port"]);
+    assert.deepEqual(loaded.shared, ["keep-me"]);
+    assert.ok(loaded.trusted.some((t) => t.address === A));
+    assert.ok(existsSync(join(dir, "settings.json.invalid")));
+    const saved = await store.save(loaded);
+    assert.equal(saved.resetOnLoad, undefined);
+    assert.equal(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).resetOnLoad, undefined, "never written to disk");
+    // A file that isn't JSON at all: defaults, and it says so.
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    console.warn = () => {};
+    const broken = await new SettingsStore(dir).load().finally(() => (console.warn = warn));
+    assert.match(broken.resetOnLoad![0]!, /couldn't be read/);
+    // No file: a first run, nothing to report.
+    assert.equal((await new SettingsStore(join(work, "fresh")).load()).resetOnLoad, undefined);
+  });
+
+  await check("token store: the test override never touches the keychain, and a packaged app ignores it", async () => {
+    assert.equal(plainSecretsForTests(false, "1"), true);
+    assert.equal(plainSecretsForTests(true, "1"), false, "a packaged app always uses the keychain");
+    assert.equal(plainSecretsForTests(false, undefined), false);
+    const calls: string[] = [];
+    const keychain = {
+      isEncryptionAvailable: () => (calls.push("available"), true),
+      encryptString: (s: string) => (calls.push("encrypt"), Buffer.from(`sealed:${s}`)),
+      decryptString: (b: Buffer) => (calls.push("decrypt"), b.toString().replace(/^sealed:/, "")),
+    };
+    const dir = join(work, "tokens");
+    const store = new TokenStore(dir, keychain, { plain: true });
+    await store.load();
+    await store.set("hf_abcdefgh12345678");
+    assert.equal(readFileSync(join(dir, "hf-token.bin"), "utf8"), "plain:hf_abcdefgh12345678");
+    const again = new TokenStore(dir, keychain, { plain: true });
+    await again.load();
+    assert.equal(again.get(), "hf_abcdefgh12345678");
+    // A token sealed by the keychain is left alone in a test run, not decrypted.
+    writeFileSync(join(dir, "hf-token.bin"), Buffer.from("sealed:hf_realtoken1234567"));
+    const sealed = new TokenStore(dir, keychain, { plain: true });
+    const env = process.env.HF_TOKEN;
+    delete process.env.HF_TOKEN;
+    await sealed.load();
+    assert.equal(sealed.get(), undefined);
+    if (env !== undefined) process.env.HF_TOKEN = env;
+    assert.deepEqual(calls, [], "the keychain was never asked");
+    // Without the override the keychain is used, as before.
+    const real = new TokenStore(dir, keychain);
+    await real.load();
+    assert.equal(real.get(), "hf_realtoken1234567");
+    assert.deepEqual(calls, ["decrypt"]);
+  });
+
+  await check("link handler: only a packaged app registers halo-catalog://", () => {
+    assert.equal(shouldClaimLinks(false), false);
+    assert.equal(shouldClaimLinks(true), true);
+    const src = readFileSync(join(desktop, "src/main/index.ts"), "utf8");
+    const calls = src.split("\n").filter((l) => l.includes("setAsDefaultProtocolClient("));
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]!, /shouldClaimLinks\(app\.isPackaged\) &&/);
+  });
+
+  await check("page CSP: no directive a meta element ignores", () => {
+    const html = readFileSync(join(desktop, "src/renderer/index.html"), "utf8");
+    const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1] ?? "";
+    assert.match(csp, /default-src 'none'/);
+    for (const ignored of ["frame-ancestors", "report-uri", "sandbox"]) assert.ok(!csp.includes(ignored), `${ignored} does nothing in a meta CSP`);
+  });
+
+  await check("chain names: the chain is named, whichever it is", () => {
+    assert.equal(chainName(8453), "Base");
+    assert.equal(chainName(84532), "Base Sepolia");
+    assert.equal(chainName(31337), "chain 31337");
+    assert.equal(onChainText(8453), "on Base");
+    assert.equal(onChainText(84532), "on Base Sepolia");
+    assert.equal(onChainText(1), "on chain 1");
+    assert.equal(onChainText(null), "on-chain");
+    const t = confirmText({ kind: "publish", title: 'Publish "m" on Base Sepolia?', lines: [], feeWei: null, from: A, registry: B, chainId: 84532 });
+    assert.match(t.detail, /on Base Sepolia/);
+    for (const f of ["Discover.tsx", "Models.tsx", "ModelPage.tsx", "catalogParts.tsx"]) {
+      const src = readFileSync(join(desktop, "src/renderer/screens", f), "utf8");
+      assert.ok(!/[Pp]ublished(?: it)? on Base/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")), `${f} says "published on Base" whatever the chain`);
+    }
+  });
+
+  const settings: Settings = { ...DEFAULT_SETTINGS, indexers: [], registry: "", modelFolders: [], downloadDir: join(work, "downloads") };
+  const wallet = Wallet.createRandom();
+  process.env.OLLAMA_MODELS = join(work, "ollama");
+  const core = new Core({ dataDir: join(work, "data"), settings: () => settings, signer: async () => wallet, onModelsChanged: () => {}, onDownload: () => {}, log: () => {} });
+
+  await check("vouch: pending until an indexer lists it, and never 'not vouched' again from an older answer", () => {
+    type Internals = {
+      myVouches: Map<string, { filesId: string; manifestHash: string; txHash: string; at: number; confirmedAt?: number }>;
+      withMyVouches(e: CatalogEntry, me: string | null): { entry: CatalogEntry; pending: Set<string> };
+    };
+    const c = core as unknown as Internals;
+    const me = wallet.address;
+    const hash = `0x${"ab".repeat(32)}`;
+    const filesId = `0x${"cd".repeat(32)}`;
+    const entry = (attesters: string[]): CatalogEntry => ({
+      filesId, name: "m", license: "mit", licenseRedistributable: true, totalSize: 1, manifestHash: hash, publishers: [B], attesters: [B, ...attesters], upstreamVerified: null, seeders: 0,
+      manifests: [{ manifestHash: hash, publisher: B, name: "m", license: "mit", blockNumber: 1, logIndex: 0, revoked: false, attesters }],
+    }) as CatalogEntry;
+    const mine = (r: { entry: CatalogEntry; pending: Set<string> }) => ({ vouched: r.entry.manifests![0]!.attesters.some((a) => a.toLowerCase() === me.toLowerCase()), pending: r.pending.has(hash) });
+    c.myVouches.set(hash, { filesId, manifestHash: hash, txHash: `0x${"11".repeat(32)}`, at: Date.now() });
+    // The indexer hasn't read the block yet: counted, and marked pending.
+    assert.deepEqual(mine(c.withMyVouches(entry([]), me)), { vouched: true, pending: true });
+    assert.deepEqual(mine(c.withMyVouches(entry([]), me)), { vouched: true, pending: true });
+    // The indexer lists it: confirmed.
+    assert.deepEqual(mine(c.withMyVouches(entry([me]), me)), { vouched: true, pending: false });
+    // An answer cached from before (no vouch in it) must not flip the page back to "not vouched", nor to pending.
+    assert.deepEqual(mine(c.withMyVouches(entry([]), me)), { vouched: true, pending: false });
+    assert.ok(c.withMyVouches(entry([]), me).entry.attesters.some((a) => a.toLowerCase() === me.toLowerCase()));
+    // Long after it was confirmed it is forgotten here (the indexers have it).
+    c.myVouches.get(hash)!.confirmedAt = Date.now() - 2 * 60 * 60 * 1000;
+    c.withMyVouches(entry([me]), me);
+    assert.equal(c.myVouches.has(hash), false);
+  });
+
+  await check("vouch and add-source: an unknown model is 'not listed', an unreachable indexer is 'can't be reached'", async () => {
+    const { createServer } = await import("node:http");
+    const server = createServer((req, res) => {
+      if (req.url === "/health") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, chainId: 8453 }));
+      res.writeHead(404, { "content-type": "application/json" }).end('{"error":"unknown model"}');
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      settings.registry = B;
+      settings.indexers = [`http://127.0.0.1:${port}`];
+      const unknown = await core.vouch(`0x${"ee".repeat(32)}`, `0x${"ff".repeat(32)}`).then(() => "sent", (e: Error) => e.message);
+      assert.match(unknown, /doesn't list this model/);
+      assert.doesNotMatch(unknown, /can't be reached/);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    // Nothing listens there any more: now it really can't be reached.
+    const down = await core.vouch(`0x${"ee".repeat(32)}`, `0x${"ff".repeat(32)}`).then(() => "sent", (e: Error) => e.message);
+    assert.match(down, /can't be reached/);
+    settings.registry = "";
+    settings.indexers = [];
+  });
+
+  await check("add-source: an unknown model id is an error, not a quiet success", async () => {
+    for (const id of ["no-such-model:latest", "gguf:/nowhere/x.gguf", "repo:/nowhere"]) {
+      const r = await core.addSource(id).then(() => "resolved", (e: Error) => e.message);
+      assert.match(r, /no longer in/, `addSource(${id}) should throw, got: ${r}`);
+    }
+    assert.ok((await core.listModels()).every((m) => !m.sourceState), "and it leaves no progress state behind");
+  });
+  await core.stop();
+
+  await check("packaging: the entitlements file is tracked, other build output stays ignored", () => {
+    const git = (args: string[]) => {
+      try {
+        return execFileSync("git", args, { cwd: desktop, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+      } catch {
+        return null;
+      }
+    };
+    if (git(["rev-parse", "--is-inside-work-tree"]) !== "true") return; // an exported copy without git
+    assert.equal(git(["ls-files", "build/entitlements.mac.plist"]), "build/entitlements.mac.plist");
+    assert.equal(git(["check-ignore", "build/entitlements.mac.plist"]), null, "must not be ignored");
+    for (const p of ["build/icon.png", "build/anything-else.bin", "out/x.dmg", "dist/main/index.mjs", "out-fusetest/x"]) assert.equal(git(["check-ignore", p]), p, `${p} should be ignored`);
+    const pkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8"));
+    assert.ok(existsSync(join(desktop, pkg.build.mac.entitlements)));
+  });
+
+  await check("packaging: the fuse check fails an app whose fuses aren't set", async () => {
+    const require = createRequire(join(desktop, "scripts/verify-signed.cjs"));
+    const { checkFuses } = require("./verify-signed.cjs") as { checkFuses: (app: string) => Promise<void> };
+    const stock = join(desktop, "node_modules/electron/dist/Electron.app");
+    if (process.platform !== "darwin" || !existsSync(stock)) return;
+    // The Electron binary as downloaded has none of them set: the check must say so (it once threw on a missing import instead).
+    const r = await checkFuses(stock).then(() => "passed", (e: Error) => e.message);
+    assert.match(r, /RunAsNode should be off/);
+    assert.match(r, /OnlyLoadAppFromAsar should be on/);
+    assert.match(r, /EnableEmbeddedAsarIntegrityValidation should be on/);
+    const hook = readFileSync(join(desktop, "scripts/fuses.cjs"), "utf8");
+    assert.match(hook, /resetAdHocDarwinSignature: unsigned/, "an unsigned build needs its ad-hoc signature redone after the fuses are set");
+  });
+}
+
+main().then(
+  () => {
+    rmSync(work, { recursive: true, force: true });
+    console.log(`UNIT OK (${passed} checks)`);
+    process.exit(0);
+  },
+  (e) => {
+    rmSync(work, { recursive: true, force: true });
+    console.error("UNIT FAILED:", e);
+    process.exit(1);
+  },
+);

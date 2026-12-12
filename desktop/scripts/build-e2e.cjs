@@ -1,10 +1,11 @@
-// Bundles test/e2e-core.ts (Core + halo-models source) for plain Node; deps stay external.
+// Bundles test/unit.ts and test/e2e-core.ts (Core + halo-models source) for plain Node; deps stay external.
 const path = require("node:path");
 const pkg = require("../package.json");
 require("esbuild").buildSync({
   absWorkingDir: path.resolve(__dirname, ".."),
-  entryPoints: ["test/e2e-core.ts"],
-  outfile: "dist-test/e2e-core.mjs",
+  entryPoints: ["test/unit.ts", "test/e2e-core.ts"],
+  outdir: "dist-test",
+  outExtension: { ".js": ".mjs" },
   bundle: true,
   platform: "node",
   format: "esm",

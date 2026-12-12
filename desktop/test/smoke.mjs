@@ -1,9 +1,9 @@
-// Headless smoke test: `electron test/smoke.mjs` (after `npm run build`).
+// Headless smoke test: `npm run smoke` (builds, then test/run-smoke.mjs runs this file in Electron).
 // Launches the real main process against a temp profile, a fixture Ollama models root
 // and a fake indexer, then drives the renderer and the IPC bridge.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,9 @@ const linkBundle = buildSync({ absWorkingDir: join(here, ".."), stdin: { content
 const { makeSmokeManifests } = await import(join(here, "../dist-test/smoke-manifests.mjs"));
 const signed = await makeSmokeManifests(Math.floor(Date.now() / 1000) - 3 * 86400);
 
-const work = mkdtempSync(join(tmpdir(), "halo-models-smoke-"));
+// test/run-smoke.mjs makes the temp folder and removes it after Electron has exited; run directly
+// (`electron test/smoke.mjs`), the folder is made here and removed as well as it can be from inside.
+const work = process.env.SMOKE_WORK || mkdtempSync(join(tmpdir(), "halo-models-smoke-"));
 const modelsRoot = join(work, "ollama");
 const fixture = makeOllamaFixture(modelsRoot);
 
@@ -101,17 +103,39 @@ process.env.HALO_MODELS_PLAIN_PASSPHRASE = "1"; // keep the test out of the logi
 process.env.HALO_MODELS_TEST_CONFIRM = "accept"; // native confirmations (backup, spending) can't be clicked here; honoured only when not packaged
 process.env.HALO_MODELS_HIDDEN = "1";
 
+// A saved settings file with one value that no longer validates (a port below 1024): only that
+// field may be reset, and Settings says which.
+mkdirSync(join(work, "profile"), { recursive: true });
+writeFileSync(join(work, "profile", "settings.json"), JSON.stringify({ listenPort: 80, startAtLogin: false }));
+
+// A dev or test run is the generic Electron binary: it must never register itself for halo-catalog:// links.
+const linkClaims = [];
+app.setAsDefaultProtocolClient = (...args) => {
+  linkClaims.push(args);
+  return true;
+};
+// What the page logs (a browser warning about the CSP would show up here).
+const pageConsole = [];
+
+// The profile lives in the temp folder and Electron still writes to it while quitting, so the
+// wrapper (test/run-smoke.mjs) removes it once more after the process has really ended.
+const removeWork = () => {
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+};
+process.on("exit", removeWork);
+
 const timeout = setTimeout(() => finish(new Error("smoke test timed out")), 90_000);
 function finish(err) {
   clearTimeout(timeout);
   server.close();
-  try { rmSync(work, { recursive: true, force: true }); } catch {}
+  removeWork();
   if (err) console.error("SMOKE FAILED:", err);
   else console.log("SMOKE OK");
   app.exit(err ? 1 : 0);
 }
 
 app.once("browser-window-created", (_e, win) => {
+  win.webContents.on("console-message", (e) => pageConsole.push(String(e.message ?? "")));
   win.webContents.once("did-finish-load", () => {
     run(win).then(() => finish(), finish);
   });
@@ -152,7 +176,8 @@ async function catalogScreens(wc, js) {
   assert.equal(await text(js, `${remote} .name-base`), "remote-model-7b-gguf:Q4_K_M");
   assert.equal(await text(js, `${local} .name-org`), null, "Ollama names shown as they are");
   assert.match(await text(js, `${remote} .model-row-meta`), /GGUF.*7B.*5 sharing.*llama3\.2.*by Test Lab.*published 2 d ago/);
-  assert.match(await text(js, `${remote} [data-row-proof]`), /Published on Base.*tx.*0xabab…abab.*View on Base/);
+  // The chain is named from what the indexer reports (8453 here), so it reads "on Base" once that is known.
+  await waitFor(async () => /Published on Base.*tx.*0xabab…abab.*View on Base/.test(await text(js, `${remote} [data-row-proof]`)), "row proof names the chain");
   assert.ok(await js(`!!document.querySelector(${q(`${remote} .size-chip`)}).className.match(/size-(fits|tight|too-big)/)`), "size chip coloured by fit");
   assert.equal(await count(js, "[data-list=verified] .model-row"), 1);
   assert.equal(await count(js, "[data-section=unverified] .model-row"), 1);
@@ -178,7 +203,7 @@ async function catalogScreens(wc, js) {
   // On-chain proof under the header: the first publish transaction, exact time, and View on Base.
   await waitFor(() => js("!!document.querySelector('.model-head [data-proof]')"), "proof line");
   assert.equal(await js("document.querySelector('.model-head [data-proof]').dataset.proof"), PROOF_TXS[0]);
-  assert.match(await text(js, ".model-head [data-proof]"), /On-chain proof.*Published on Base.*Transaction.*0xabab…abab.*View on Base/);
+  await waitFor(async () => /On-chain proof.*Published on Base.*Transaction.*0xabab…abab.*View on Base/.test(await text(js, ".model-head [data-proof]")), "proof line names the chain");
   assert.match(await text(js, ".model-head [data-proof]"), new RegExp(String(new Date(PROOF_TIME * 1000).getFullYear())));
   assert.equal(await js("document.querySelector('.model-head [data-proof] [data-action=open-explorer]').title"), `https://basescan.org/tx/${PROOF_TXS[0]}`);
   // The publisher's address opens its Basescan page.
@@ -370,6 +395,13 @@ async function run(win) {
   await waitFor(() => js("[...document.querySelectorAll('#activity .tile-label')].some((e) => e.textContent === 'Spot checks passed')"), "Activity shows spot checks");
   assert.ok(!(await js("/\\bpoints?\\b|leaderboard|reward|\\bearn/i.test(document.body.innerText)")), "nothing about a tally on screen");
   const settings = await js("window.haloModels.getSettings()");
+  // One saved value didn't validate (the port): only it was reset, and the app says which.
+  assert.deepEqual(settings.resetOnLoad, ["listening port"]);
+  assert.equal(settings.listenPort, 6881);
+  assert.ok(existsSync(join(work, "profile", "settings.json.invalid")), "the unreadable settings are kept beside the file");
+  await js("document.querySelector('[data-tab=settings]').click()");
+  await waitFor(() => js("!!document.querySelector('[data-settings-reset]')"), "settings reset notice");
+  assert.match(await text(js, "[data-settings-reset]"), /set back to their defaults: listening port\. Everything else was kept/);
   // Settings: the app wallet's address opens its Basescan page.
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("!!document.querySelector('.address [data-action=open-explorer]')"), "wallet address links to Basescan");
@@ -443,6 +475,11 @@ async function run(win) {
   const badPickle = await js("window.haloModels.sourceLookup({ source: 'url', input: 'https://example.org/pytorch_model.bin' }).then(() => 'ok', (e) => e.message)");
   assert.match(badPickle, /Pickle/);
   assert.equal(await js("window.haloModels.hfTokenSet()"), false);
+  // The Hugging Face token never goes near the login keychain in a test run: saved plain, in the temp profile.
+  assert.equal(await js("window.haloModels.setHfToken('hf_smoketesttoken123')"), true);
+  assert.match(readFileSync(join(work, "profile", "hf-token.bin"), "utf8"), /^plain:hf_smoketesttoken123$/, "test runs keep the token out of the keychain");
+  assert.equal(await js("window.haloModels.setHfToken(null)"), false);
+  assert.equal(existsSync(join(work, "profile", "hf-token.bin")), false);
   await js("document.querySelector('[data-tab=settings]').click()");
 
   // Downloads: the screen, the sidebar meter and the live totals answer.
@@ -466,6 +503,12 @@ async function run(win) {
   await js("document.querySelector('[data-tab=settings]').click()");
   app.emit("open-url", { preventDefault() {} }, `halo-catalog://model/${remoteId}`);
   await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${remoteId}"`), "model link opens the model page");
+  // Opening another model from its page starts on that model's card, not on the tab the last one was left on.
+  await click(js, "[data-model-tab=files]");
+  await waitFor(() => js("document.querySelector('[data-model-tab][aria-selected=true]').dataset.modelTab === 'files'"), "files tab selected");
+  app.emit("open-url", { preventDefault() {} }, `halo-catalog://model/${localFilesId}`);
+  await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${localFilesId}"`), "a second link opens the other model");
+  assert.equal(await js("document.querySelector('[data-model-tab][aria-selected=true]').dataset.modelTab"), "card", "a different model opens on its card tab");
   app.emit("open-url", { preventDefault() {} }, "halo-catalog://model/not-an-id");
   await js("document.querySelector('[data-tab=downloads]').click()");
 
@@ -481,7 +524,7 @@ async function run(win) {
   // My models: a model this wallet published shows its publish transaction.
   await waitFor(() => js(`!!document.querySelector('[data-model="${fixture.name}"] [data-proof]')`), "own publish transaction in My models");
   assert.equal(await js(`document.querySelector('[data-model="${fixture.name}"] [data-proof]').dataset.proof`), OWN_TX);
-  assert.match(await text(js, `[data-model="${fixture.name}"] [data-proof]`), /You published it on Base.*0xefef…efef.*View on Base/);
+  await waitFor(async () => /You published it on Base.*0xefef…efef.*View on Base/.test(await text(js, `[data-model="${fixture.name}"] [data-proof]`)), "own proof names the chain");
   await js("document.querySelector('[data-tab=downloads]').click()");
   assert.equal(typeof (await js("window.haloModels.downloadDirSyncsToICloud()")), "boolean");
   const t = await js("window.haloModels.transferStats()");
@@ -503,6 +546,11 @@ async function run(win) {
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);
   assert.equal(backup.mnemonic.split(" ").length, 12);
+
+  // Not packaged: the generic Electron binary never claimed halo-catalog:// links.
+  assert.deepEqual(linkClaims, [], "a dev/test run must not register a protocol handler");
+  // The page's CSP is a meta element; a directive that only works as a header would be reported here.
+  assert.deepEqual(pageConsole.filter((m) => /frame-ancestors|ignored when delivered via a <meta>/i.test(m)), [], "no ignored-directive warning from the page's CSP");
 
   // The built-in engine's dependency tree loads inside Electron (WebRTC stubbed out).
   const { default: WebTorrent } = await import("webtorrent");
