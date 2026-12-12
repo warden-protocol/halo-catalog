@@ -104,8 +104,8 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     const url = String(input);
     hfCalls.push(url);
     const siblings = url.includes(goodCommit)
-      ? [{ rfilename: "model.gguf", lfs: { sha256: goodWeightsSha, size: 1 } }]
-      : [{ rfilename: "model.gguf", lfs: { sha256: "c".repeat(64), size: 1 } }];
+      ? [{ rfilename: "model.gguf", lfs: { sha256: goodWeightsSha } }]
+      : [{ rfilename: "model.gguf", lfs: { sha256: "c".repeat(64) } }];
     return new Response(JSON.stringify({ siblings }), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
 
@@ -223,9 +223,11 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog?q=nomatch`)).length, 0);
     });
 
-    await t.test("upstream witness: true when HF lists the weights hash, false otherwise", async () => {
+    await t.test("upstream witness: an Ollama model naming a weights repo is never verified (its other layers aren't in the repo); wrong weights are a mismatch", async () => {
       const cat = await getJson<CatalogEntry[]>(`${base}/catalog`);
-      assert.equal(cat.find((c) => c.filesId === upGood.signed.body.filesId)!.upstreamVerified, true);
+      const good = cat.find((c) => c.filesId === upGood.signed.body.filesId)!;
+      assert.equal(good.upstreamVerified, null);
+      assert.match(good.manifests![0]!.upstreamReason ?? "", /only the weights/);
       assert.equal(cat.find((c) => c.filesId === upBad.signed.body.filesId)!.upstreamVerified, false);
       assert.equal(hfCalls.length, 2);
       assert.ok(hfCalls.some((u) => u === `https://huggingface.co/api/models/org/good/revision/${goodCommit}?blobs=true`));

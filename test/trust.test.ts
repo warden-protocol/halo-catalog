@@ -9,7 +9,7 @@ import type { CatalogEntry, ModelDetail } from "../src/api.js";
 import { pickManifest, resolveModel } from "../src/commands/pull.js";
 import { offlineIndexer } from "../src/client.js";
 import { confusableSkeleton, editDistance, lookalikeOrg, lookalikeWarning } from "../src/lookalike.js";
-import { buildOllamaManifest, buildRevocation, signManifest, signRevocation, type SignedManifest } from "../src/manifest.js";
+import { buildFilesManifest, buildOllamaManifest, buildRevocation, signManifest, signRevocation, type SignedManifest } from "../src/manifest.js";
 import { blobPath, manifestPath, parseModelName } from "../src/ollama.js";
 import { parseHfSearch } from "../src/sources/hfsearch.js";
 import { assess, checkOllamaLibrary, checkUpstreamMatch, findSource, parseTrustedList, rankEntries, trustMap, unverifiedExplanation } from "../src/trust.js";
@@ -165,28 +165,38 @@ test("upstream checks run here: the Ollama library's digests and Hugging Face li
 
   // Hugging Face: a declared upstream is checked against the listing at the signed commit, with the token sent to huggingface.co only.
   const commit = "a".repeat(40);
+  const upstream = { hub: "huggingface" as const, repo: "org/model", commit };
   const withUp = await signManifest(
-    await buildOllamaManifest(fx.root, "llama3.2:3b", stranger.address, { license: "llama3.2", upstream: { hub: "huggingface", repo: "org/model", commit } }),
+    await buildFilesManifest([{ fileName: "m.gguf", path: blobPath(fx.root, `sha256:${fx.weightsSha}`), size: 2052, mediaType: "application/vnd.ollama.image.model" }], stranger.address, { name: "m:latest", license: "llama3.2", upstream }),
     stranger,
   );
   let auth: string | null = null;
   const hf = (async (url: string | URL | Request, init?: RequestInit) => {
     auth = new Headers(init?.headers).get("authorization");
     assert.equal(String(url), `https://huggingface.co/api/models/org/model/revision/${commit}?blobs=true`);
-    return new Response(JSON.stringify({ siblings: [{ rfilename: "m.gguf", lfs: { sha256: fx.weightsSha, size: 1 } }] }), { status: 200 });
+    return new Response(JSON.stringify({ siblings: [{ rfilename: "m.gguf", lfs: { sha256: fx.weightsSha, size: 2052 } }] }), { status: 200 });
   }) as typeof fetch;
   const r = await checkUpstreamMatch(withUp.body, { fetchImpl: hf, hfToken: "hf_test" });
   assert.equal(r?.match, true);
   assert.match(r!.source, /Hugging Face org\/model @ aaaaaaa/);
+  assert.equal(r!.ref, "huggingface.co/org/model @ aaaaaaa");
+  assert.equal(r!.officialOrg, false, "an unknown org: a match, but no Official org mark");
+  assert.equal(typeof r!.checkedAt, "number");
   assert.equal(auth, "Bearer hf_test");
+  // The same weights as an Ollama model: Ollama's own layers are not in the repo, so it can't be confirmed.
+  const asOllama = await buildOllamaManifest(fx.root, "llama3.2:3b", stranger.address, { license: "llama3.2", upstream });
+  const partial = await checkUpstreamMatch(asOllama, { fetchImpl: hf });
+  assert.equal(partial?.match, null);
+  assert.match(partial!.detail, /only the weights/);
 
   // Find by hash: indexers only point at candidates; the verdict comes from the signature and the upstream.
   const indexer = {
-    files: async () => [{ sha256: fx.weightsSha, filesId: withUp.body.filesId, manifestHash: withUp.manifestHash, name: "x", kind: "ollama" as const, publisher: stranger.address, path: "blobs/x", revoked: false }],
+    files: async () => [{ sha256: fx.weightsSha, filesId: withUp.body.filesId, manifestHash: withUp.manifestHash, name: "x", kind: "files" as const, publisher: stranger.address, path: "m.gguf", revoked: false }],
     model: async (): Promise<ModelDetail> => ({ entry: entryFor([{ m: withUp }]), manifests: [withUp], seeders: [], torrents: [] }),
   };
   const found = await findSource(indexer, fx.weightsSha, { fetchImpl: hf });
-  assert.match(found.verdict, /^Matches official release Hugging Face org\/model/);
+  assert.equal(found.verdict, "Matches huggingface.co/org/model @ aaaaaaa");
+  assert.deepEqual(found.matched, { source: "Hugging Face org/model @ aaaaaaa", ref: "huggingface.co/org/model @ aaaaaaa", officialOrg: false });
   const none = await findSource({ ...indexer, files: async () => [] }, fx.weightsSha, { fetchImpl: hf });
   assert.equal(none.verdict, "No known source");
   // A lying indexer: claims a manifest contains the file when it doesn't.

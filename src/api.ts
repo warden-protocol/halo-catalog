@@ -66,8 +66,22 @@ export interface ManifestSummary {
   attesters: string[];
   /** Its declared upstream ("huggingface:org/repo@commit", "ollama:library/qwen@0.5b"), unchecked. Absent from older indexers. */
   upstream?: string;
-  /** This indexer's witness verdict for that upstream (a hint). */
+  /** This indexer's witness verdict for that upstream (a hint): true only when EVERY file is identical to a file of the source. */
   upstreamVerified?: boolean | null;
+  /**
+   * The same verdict with the "source gone" case told apart: "matched", "mismatch", "unknown"
+   * (not checked, or it couldn't be told), or "source-gone" (it matched on `witnessedAt`, and the
+   * source has since disappeared; upstreamVerified is then null). Absent from older indexers.
+   */
+  upstreamState?: UpstreamState;
+  /** Unix seconds when this indexer's witness last got a verdict from the source. */
+  witnessedAt?: number | null;
+  /** Why it is undecided or a mismatch, in plain words. */
+  upstreamReason?: string;
+  /** The licence the source's model card states, when the witness could read it. Compare with `license` (the publisher's statement). */
+  sourceLicense?: string;
+  /** The source is gated: its terms must be accepted there. Absent when unknown. */
+  sourceGated?: boolean;
   /** The transaction that published it. Absent from older indexers, and until a pre-existing row is backfilled. */
   txHash?: string;
   /** Unix seconds of its block. null until known; absent from older indexers. */
@@ -76,13 +90,32 @@ export interface ManifestSummary {
   sender?: string;
 }
 
+export type UpstreamState = "matched" | "mismatch" | "unknown" | "source-gone";
+
+/** The witness result a catalog entry shows: the one for the manifest whose upstream decides `upstreamVerified`. */
+export interface EntryWitness {
+  manifestHash: string;
+  /** "huggingface:org/repo@commit", "ollama:library/qwen@0.5b". */
+  upstream: string;
+  state: UpstreamState;
+  /** Unix seconds of the last verdict; null when there never was one. */
+  witnessedAt: number | null;
+  reason?: string;
+  sourceLicense?: string;
+  /** The source's licence differs from the publisher's statement. */
+  licenseDiffers?: boolean;
+  sourceGated?: boolean;
+}
+
 export interface CatalogEntry {
   filesId: string;
   /** From the earliest (block, logIndex) manifest that isn't revoked. Clients that trust a publisher pick that publisher's name instead (see manifests). */
   name: string;
   /** "ollama" (an Ollama model), "files" (plain GGUF files) or "repo" (a repository snapshot, e.g. safetensors). Absent from older indexers: assume "ollama". */
   kind?: "ollama" | "files" | "repo";
+  /** The publisher's statement of the licence (free text, signed). Not checked by anyone. */
   license: string;
+  /** Kept for older clients only: whether the statement is on a fixed list. Not shown any more; never a fact about the files. */
   licenseRedistributable: boolean;
   totalSize: number;
   /** The manifest the name and licence come from (see name). */
@@ -94,6 +127,8 @@ export interface CatalogEntry {
   upstreamVerified: boolean | null;
   /** A declared upstream ("huggingface:org/repo", "ollama:library/qwen"): the naming manifest's, else one a later manifest added. Absent from older indexers. */
   upstream?: string;
+  /** The witness result behind `upstreamVerified`, with its source, date, licence and gating. Absent from older indexers and when no manifest names a source. */
+  witness?: EntryWitness;
   /** Seeders covering all of this model's files whose endpoint is proven and whose latest challenge (in the last 30 min) passed. */
   seeders: number;
   /** Proven endpoints covering every file that haven't passed a challenge yet. Absent from older indexers. */

@@ -127,9 +127,18 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["revocations", "tx_hash", "TEXT"],
   ["revocations", "sender", "TEXT"],
   ["revocations", "block_time", "INTEGER"],
+  // The upstream witness (schema 4). Hints only, never part of the fingerprint.
+  ["manifests", "witnessed_at", "INTEGER"], // when the witness last got a verdict (match or mismatch) from the source
+  ["manifests", "witness_retry_at", "INTEGER"], // when to run it again (NULL: not scheduled)
+  ["manifests", "witness_reason", "TEXT"], // why it is undecided or a mismatch, in plain words
+  ["manifests", "source_gone_at", "INTEGER"], // a verified manifest whose source has since disappeared: when that was first seen
+  ["manifests", "upstream_license", "TEXT"], // the licence the source's model card states
+  ["manifests", "upstream_gated", "INTEGER"], // 1 = the source is gated, 0 = it isn't, NULL = unknown
+  // The secret a seeder issued to this indexer with its claim (schema 4): presented in the halo_proof request.
+  ["seed_claims", "proof_token", "TEXT"],
 ];
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** Tables that carry an on-chain position (tx_hash, sender, block_time). */
 export const CHAIN_TABLES = ["manifests", "attestations", "revocations"] as const;
@@ -155,6 +164,22 @@ export interface ManifestRow {
   tx_hash?: string | null;
   sender?: string | null;
   block_time?: number | null;
+  witness_tried_at?: number | null;
+  witnessed_at?: number | null;
+  witness_retry_at?: number | null;
+  witness_reason?: string | null;
+  source_gone_at?: number | null;
+  upstream_license?: string | null;
+  upstream_gated?: number | null;
+}
+
+/** What the witness found (src/indexer/witness.ts WitnessResult), as the database stores it. */
+export interface WitnessUpdate {
+  match: boolean | null;
+  reason?: string;
+  gone?: boolean;
+  gated?: boolean;
+  license?: string;
 }
 
 export interface TorrentRefRow {
@@ -176,6 +201,8 @@ export interface SeedClaimRow {
   proven_ip?: string | null;
   proof_error?: string | null;
   proof_tried_at?: number | null;
+  /** The seeder's secret for this indexer, presented when asking it for an endpoint proof. Never published. */
+  proof_token?: string | null;
 }
 
 export interface RevocationRow {
@@ -255,6 +282,11 @@ export class IndexerDb {
     // backfills them by re-reading those blocks' registry logs (Indexer.backfillChainRefs), from
     // the first block that needs it. Nothing is re-derived, and the cursor doesn't move.
     if (version < 3) this.db.prepare("DELETE FROM meta WHERE key = 'txBackfill'").run();
+    // Version 4: a manifest is upstream-verified only when EVERY file is accounted for by its
+    // source. Verdicts stored under the older rule (first weights layer only) are dropped and the
+    // witness runs again for them on the next passes, which also records when it matched, the
+    // source's licence and whether it is gated.
+    if (version < 4) this.db.exec("UPDATE manifests SET upstream_verified = NULL, witness_tried_at = NULL, witness_retry_at = NULL WHERE upstream_verified = 1 OR upstream_verified IS NULL");
     if (version !== SCHEMA_VERSION) this.setMeta("schema", String(SCHEMA_VERSION));
   }
 
@@ -352,22 +384,47 @@ export class IndexerDb {
   }
 
   /**
-   * Manifests that declare an upstream the witness couldn't decide yet (the upstream was down, or
-   * the indexer was started without the witness), not tried since `triedBefore`.
+   * Manifests that declare an upstream and are due for the witness: never tried, or scheduled
+   * (witness_retry_at) at or before `now`. `verified` picks the periodic re-check of manifests
+   * that matched; otherwise the ones still undecided.
    */
-  pendingWitness(triedBefore: number, limit = 20): ManifestRow[] {
+  dueWitness(now: number, limit = 20, verified = false): ManifestRow[] {
     return this.db
       .prepare(
-        `SELECT * FROM manifests WHERE upstream_verified IS NULL AND json LIKE '%"upstream":%'
-         AND (witness_tried_at IS NULL OR witness_tried_at < ?) ORDER BY block_number, log_index LIMIT ?`,
+        `SELECT * FROM manifests WHERE json LIKE '%"upstream":%' AND upstream_verified ${verified ? "= 1" : "IS NULL"}
+         AND (witness_retry_at <= ? OR (witness_retry_at IS NULL AND ${verified ? "0" : "witness_tried_at IS NULL"}))
+         ORDER BY witness_retry_at, block_number, log_index LIMIT ?`,
       )
-      .all(triedBefore, limit) as unknown as ManifestRow[];
+      .all(now, limit) as unknown as ManifestRow[];
   }
 
-  setWitness(manifestHash: string, verdict: boolean | null, triedAt: number): void {
-    this.db
-      .prepare("UPDATE manifests SET upstream_verified = ?, witness_tried_at = ? WHERE manifest_hash = ?")
-      .run(verdict === null ? null : verdict ? 1 : 0, triedAt, manifestHash.toLowerCase());
+  /**
+   * Record a witness run. A verdict (match / mismatch) sets witnessed_at. "Couldn't tell" keeps
+   * an earlier match: when the source answered that it is gone, source_gone_at marks since when
+   * ("source no longer available, matched on <witnessed_at>"); otherwise nothing but the retry
+   * time changes. `retryAt` is when to run it again (null: never).
+   */
+  setWitness(manifestHash: string, w: WitnessUpdate, now: number, retryAt: number | null): void {
+    const h = manifestHash.toLowerCase();
+    const prev = this.manifestRow(h);
+    if (!prev) return;
+    const card = (set: string[], args: Array<string | number | null>) => {
+      if (w.license !== undefined) (set.push("upstream_license = ?"), args.push(w.license));
+      if (w.gated !== undefined) (set.push("upstream_gated = ?"), args.push(w.gated ? 1 : 0));
+    };
+    const set = ["witness_tried_at = ?", "witness_retry_at = ?"];
+    const args: Array<string | number | null> = [now, retryAt];
+    if (w.match !== null) {
+      set.push("upstream_verified = ?", "witnessed_at = ?", "witness_reason = ?", "source_gone_at = NULL");
+      args.push(w.match ? 1 : 0, now, w.reason ?? null);
+    } else if (prev.upstream_verified === 1) {
+      if (w.gone) (set.push("source_gone_at = COALESCE(source_gone_at, ?)"), args.push(now));
+    } else {
+      set.push("witness_reason = ?");
+      args.push(w.reason ?? null);
+    }
+    card(set, args);
+    this.db.prepare(`UPDATE manifests SET ${set.join(", ")} WHERE manifest_hash = ?`).run(...args, h);
   }
 
   manifestRow(manifestHash: string): ManifestRow | undefined {

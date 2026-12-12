@@ -2,9 +2,9 @@ import { getAddress, isAddress } from "ethers";
 import type { CatalogEntry, ModelDetail } from "./api.js";
 import type { FetchImpl } from "./download.js";
 import { hfAuthHeaders, HF_ORIGIN } from "./hf.js";
-import { checkUpstream } from "./indexer/witness.js";
-import { lookalikeWarning } from "./lookalike.js";
-import { revokes, upstreamLabel, upstreamOf, verifyManifest, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "./manifest.js";
+import { witnessUpstream } from "./indexer/witness.js";
+import { isKnownOrg, lookalikeWarning } from "./lookalike.js";
+import { ollamaUpstreamName, revokes, upstreamLabel, upstreamOf, verifyManifest, type UpstreamInfo, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "./manifest.js";
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, parseModelName, parseOllamaManifest } from "./ollama.js";
 import { ollamaManifestUrl } from "./sources/ollama.js";
 
@@ -12,8 +12,10 @@ import { ollamaManifestUrl } from "./sources/ollama.js";
  * Trust is decided here, on the user's machine, never by an indexer. A model counts as
  * verified when either
  *   - an address the user trusts published or attested it (and hasn't revoked it), or
- *   - this machine itself confirmed its files are byte-identical to the upstream release it
- *     names (Hugging Face / ModelScope at the signed commit, or the Ollama library).
+ *   - this machine itself confirmed EVERY file is byte-identical to the source its listing names
+ *     (Hugging Face / ModelScope at the signed commit, or the Ollama library). That proves
+ *     "identical to the named source", nothing about who runs that source or whether the model
+ *     is safe: the source is shown next to the status, and an "Official org" mark is separate.
  * Everything else stays visible and installable, labelled unverified, behind a confirmation.
  * Attester counts are shown but never trusted: addresses cost nothing.
  */
@@ -153,13 +155,53 @@ export function trustedVouchers(entry: CatalogEntry, trusted: TrustMap, revoked?
 // ── Upstream match, checked here ─────────────────────────────────────────────
 
 export interface UpstreamCheck {
-  /** true: every file matches the upstream; false: the upstream answered and something differs; null: couldn't tell. */
+  /** true: every file is identical to a file of the named source; false: the source answered and something differs; null: couldn't tell. */
   match: boolean | null;
   /** "Hugging Face org/repo @ abc1234", "the Ollama library (llama3.2:3b)". */
   source: string;
+  /** The source as an address to show next to the status: "huggingface.co/org/repo @ abc1234", "ollama.com/library/qwen:0.5b". */
+  ref?: string;
+  /** The source's org is on the well-known list (lookalike.ts KNOWN_ORGS), or it is the Ollama library's own namespace. Says who runs the source, not that it matches. */
+  officialOrg?: boolean;
   /** For the user: what was compared. */
   detail: string;
+  /** Why it couldn't be told, or what differs. */
+  reason?: string;
+  /** The source answered that the repo or revision isn't there any more. */
+  gone?: boolean;
+  /** The source is gated: its terms must be accepted there. Absent when unknown. */
+  gated?: boolean;
+  /** The licence the source's model card states. Absent when unknown. */
+  sourceLicense?: string;
+  /** Unix seconds when this machine ran the check. */
+  checkedAt?: number;
 }
+
+/** Shown wherever something is marked as matching its source or as verified. */
+export const MATCH_NOTE = "Identical to the named source. Not a safety review.";
+
+/** The source as people would type it: "huggingface.co/org/repo @ abc1234", "modelscope.cn/org/repo @ abc1234", "ollama.com/library/qwen:0.5b". */
+export function sourceRef(up: Pick<UpstreamInfo, "source" | "repo" | "revision">): string {
+  if (up.source === "ollama") return `ollama.com/${up.repo.startsWith("library/") ? `library/${ollamaUpstreamName(up)}` : ollamaUpstreamName(up)}`;
+  return `${up.source === "modelscope" ? "modelscope.cn" : "huggingface.co"}/${up.repo} @ ${up.revision.slice(0, 7)}`;
+}
+
+/**
+ * Is the named source run by a well-known org? Hugging Face / ModelScope: the org is on the
+ * known-orgs list. Ollama: the library's own `library/` namespace. This is a separate mark from
+ * "matches source": a match with an unknown org is still only a match with that org's upload.
+ */
+export function isOfficialSource(up: Pick<UpstreamInfo, "source" | "repo">): boolean {
+  if (up.source === "ollama") return up.repo.startsWith("library/");
+  return isKnownOrg(up.repo.split("/")[0] ?? "");
+}
+
+/** "Matches huggingface.co/org/repo @ abc1234" (the status text for a confirmed match). */
+export function matchLabel(check: Pick<UpstreamCheck, "ref" | "source">): string {
+  return `Matches ${check.ref ?? check.source}`;
+}
+
+export { sameLicense } from "./license.js";
 
 export interface UpstreamOptions {
   fetchImpl?: FetchImpl;
@@ -189,8 +231,9 @@ export async function checkOllamaLibrary(body: ModelManifestBody, fetchImpl: Fet
     const text = await res.text();
     if (text.length > 1024 * 1024) return null;
     const m = parseOllamaManifest(text);
-    const theirs = new Set([m.config, ...m.layers].map((l) => l.digest.replace(/^sha256:/, "")));
-    return theirs.size === body.files.length && body.files.every((f) => theirs.has(f.sha256));
+    // Every layer counts: exactly the library's layers (digest and size), nothing added or left out.
+    const theirs = new Map([m.config, ...m.layers].map((l) => [l.digest.replace(/^sha256:/, ""), l.size]));
+    return theirs.size === body.files.length && body.files.every((f) => theirs.get(f.sha256) === f.size);
   } catch {
     return null;
   }
@@ -200,37 +243,52 @@ export async function checkOllamaLibrary(body: ModelManifestBody, fetchImpl: Fet
  * Compare a verified manifest's files against the upstream it declares, from this machine:
  * Hugging Face (LFS SHA-256 from the listing at the signed commit; small files fetched and
  * hashed), ModelScope (its listed SHA-256), or for an Ollama library model with no declared
- * upstream, the library's manifest digests.
+ * upstream, the library's manifest digests. A match means every file of the manifest is
+ * accounted for by the source; anything less is "couldn't tell" with the reason.
  */
-export async function checkUpstreamMatch(body: ModelManifestBody, opts: UpstreamOptions = {}): Promise<UpstreamCheck | null> {
+export async function checkUpstreamMatch(body: ModelManifestBody, opts: UpstreamOptions & { now?: () => number } = {}): Promise<UpstreamCheck | null> {
   const fetchImpl = withHfToken(opts.fetchImpl ?? fetch, opts.hfToken);
+  const checkedAt = opts.now?.() ?? Math.floor(Date.now() / 1000);
   const up = upstreamOf(body);
   if (up) {
-    const match = await checkUpstream(body, fetchImpl, opts.timeoutMs ?? 15_000);
+    const w = await witnessUpstream(body, fetchImpl, opts.timeoutMs ?? 15_000);
     const where = upstreamLabel(up);
     return {
-      match,
+      match: w.match,
       source: where,
+      ref: sourceRef(up),
+      officialOrg: isOfficialSource(up),
       detail:
-        match === true
-          ? `Every ${up.source === "ollama" ? "layer" : "file"} matches ${where}.`
-          : match === false
-            ? `The files are not the ones at ${where}.`
-            : `Couldn't check against ${where} right now.`,
+        w.match === true
+          ? `Every ${up.source === "ollama" ? "layer" : "file"} is identical to ${where}.`
+          : w.match === false
+            ? `The files are not the ones at ${where}${w.reason ? ` (${w.reason})` : ""}.`
+            : w.gone
+              ? `${where} is no longer available, so it can't be compared.`
+              : `Couldn't confirm it against ${where}${w.reason ? `: ${w.reason}` : " right now"}.`,
+      ...(w.reason ? { reason: w.reason } : {}),
+      ...(w.gone ? { gone: true } : {}),
+      ...(w.gated !== undefined ? { gated: w.gated } : {}),
+      ...(w.license ? { sourceLicense: w.license } : {}),
+      checkedAt,
     };
   }
   if (body.kind === "ollama" && parseModelName(body.name).host === DEFAULT_HOST) {
     const match = await checkOllamaLibrary(body, fetchImpl, opts.timeoutMs ?? 15_000);
     const where = `the Ollama library (${body.name})`;
+    const ref = parseModelName(body.name);
     return {
       match,
       source: where,
+      ref: `ollama.com/${ref.namespace === "library" ? "library/" : `${ref.namespace}/`}${ref.model}:${ref.tag}`,
+      officialOrg: ref.namespace === "library",
       detail:
         match === true
-          ? `Every layer matches ${where}.`
+          ? `Every layer is identical to ${where}.`
           : match === false
             ? `It isn't the current ${body.name} in the Ollama library (it may be an older version, or modified).`
             : `Couldn't check against ${where} right now.`,
+      checkedAt,
     };
   }
   return null;
@@ -287,10 +345,10 @@ export function unverifiedExplanation(a: Assessment): string {
   const lines = [
     a.revoked
       ? "Its publisher has revoked it."
-      : "Nobody you trust has published or vouched for these files, and they couldn't be matched to an official release.",
+      : "Nobody you trust has published or vouched for these files, and they couldn't be matched to the source their listing names.",
     "The download is still checked against the publisher's signed fingerprints, so it can't be swapped on the way. But the publisher could have modified the model itself (its weights or chat template), and it would still pass that check.",
   ];
-  if (a.upstream?.match === false) lines.push(a.upstream.detail);
+  if (a.upstream && a.upstream.match !== true) lines.push(a.upstream.detail);
   if (a.lookalike) lines.push(a.lookalike);
   if (a.publishersDisagree) lines.push("Different publishers gave these files different names or licences.");
   return lines.join("\n");
@@ -312,9 +370,10 @@ export interface SourceMatch {
 
 export interface SourceResult {
   matches: SourceMatch[];
-  /** "Matches official release org/repo @ commit", "Published by <trusted>", or "No known source". */
+  /** "Matches huggingface.co/org/repo @ commit", "Published by <trusted>", or "No known source". */
   verdict: string;
-  official: { source: string } | null;
+  /** The source the file was confirmed against, if any. `officialOrg` says whether a well-known org runs it. */
+  matched: { source: string; ref: string; officialOrg: boolean } | null;
 }
 
 /**
@@ -356,12 +415,16 @@ export async function findSource(
       upstream,
     });
   }
-  const official = matches.find((m) => m.upstream?.match === true);
+  const matched = matches.find((m) => m.upstream?.match === true);
   const byTrusted = matches.find((m) => m.trustedLabel !== null && !m.revoked);
-  const verdict = official
-    ? `Matches official release ${official.upstream!.source}`
+  const verdict = matched
+    ? matchLabel(matched.upstream!)
     : byTrusted
       ? `Published by ${byTrusted.trustedLabel || byTrusted.publisher}, whom you trust`
       : "No known source";
-  return { matches, verdict, official: official ? { source: official.upstream!.source } : null };
+  return {
+    matches,
+    verdict,
+    matched: matched ? { source: matched.upstream!.source, ref: matched.upstream!.ref ?? matched.upstream!.source, officialOrg: matched.upstream!.officialOrg === true } : null,
+  };
 }

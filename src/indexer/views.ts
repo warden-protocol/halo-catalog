@@ -1,6 +1,7 @@
-import type { CatalogEntry, CatalogProof, FileMatch, ManifestSummary, ModelDetail, ModelOnChain, SeederView } from "../api.js";
+import type { CatalogEntry, CatalogProof, EntryWitness, FileMatch, ManifestSummary, ModelDetail, ModelOnChain, SeederView, UpstreamState } from "../api.js";
+import { sameLicense } from "../license.js";
 import { licenseIsRedistributable, upstreamOf, type SignedManifest, type SignedRevocation } from "../manifest.js";
-import type { IndexerDb, SeedClaimRow } from "./db.js";
+import type { IndexerDb, ManifestRow, SeedClaimRow } from "./db.js";
 
 /**
  * Read-only views over the indexer database. The indexer is a dumb, verifiable mirror: it
@@ -45,6 +46,12 @@ export function coversAll(claim: SeedClaimRow, blobs: Map<string, Set<string>>):
   return true;
 }
 
+/** A manifest's witness state: "source-gone" when it matched once and the source has since disappeared. */
+export function upstreamState(r: Pick<ManifestRow, "upstream_verified" | "source_gone_at">): UpstreamState {
+  if (r.upstream_verified === 1) return r.source_gone_at != null ? "source-gone" : "matched";
+  return r.upstream_verified === 0 ? "mismatch" : "unknown";
+}
+
 export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): CatalogEntry | undefined {
   const rows = db.manifestsFor(filesId); // oldest first
   if (!rows.length) return undefined;
@@ -57,16 +64,34 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
   const namedManifest = JSON.parse(named.json) as SignedManifest;
   const publishers = [...new Set(rows.map((r) => r.publisher))];
   const attesters = [...new Set([...publishers, ...[...byManifest.values()].flat()])];
-  const flags = rows.map((r) => r.upstream_verified);
-  const upstreamVerified = flags.includes(1) ? true : flags.includes(0) ? false : null;
-  const blobs = requiredBlobs(db, filesId);
   const upstreams = new Map(rows.map((r) => [r.manifest_hash, upstreamOf((JSON.parse(r.json) as SignedManifest).body)]));
+  // The verdict comes from manifests that still stand (a revoked manifest's source says nothing
+  // about the listing): a match first, then a mismatch. A match whose source has since
+  // disappeared is not a match any more: it is shown as "matched on <date>".
+  const judged = (live.length ? live : rows).filter((r) => upstreams.get(r.manifest_hash));
+  const states = judged.map((r) => upstreamState(r));
+  const upstreamVerified = states.includes("matched") ? true : states.includes("mismatch") ? false : null;
+  const shown = (["matched", "source-gone", "mismatch", "unknown"] as const).map((st) => judged[states.indexOf(st)]).find(Boolean);
+  const shownUp = shown ? upstreams.get(shown.manifest_hash)! : null;
+  const witness: EntryWitness | null =
+    shown && shownUp
+      ? {
+          manifestHash: shown.manifest_hash,
+          upstream: `${shownUp.source}:${shownUp.repo}@${shownUp.revision}`,
+          state: upstreamState(shown),
+          witnessedAt: shown.witnessed_at ?? null,
+          ...(shown.witness_reason ? { reason: shown.witness_reason } : {}),
+          ...(shown.upstream_license ? { sourceLicense: shown.upstream_license, licenseDiffers: !sameLicense(shown.upstream_license, named.license) } : {}),
+          ...(shown.upstream_gated != null ? { sourceGated: shown.upstream_gated === 1 } : {}),
+        }
+      : null;
+  const blobs = requiredBlobs(db, filesId);
   // The upstream to fall back to: the naming manifest's, else one a later manifest added (one the
   // witness confirmed first). It only says where the same files can be fetched; the name and
   // licence still come from the naming manifest.
   const up =
     upstreams.get(named.manifest_hash) ??
-    live.filter((r) => r.upstream_verified === 1).map((r) => upstreams.get(r.manifest_hash)).find(Boolean) ??
+    live.filter((r) => upstreamState(r) === "matched").map((r) => upstreams.get(r.manifest_hash)).find(Boolean) ??
     live.map((r) => upstreams.get(r.manifest_hash)).find(Boolean) ??
     null;
   const covering = seeds.proven.filter((c) => coversAll(c, blobs));
@@ -81,7 +106,17 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
       logIndex: r.log_index,
       revoked: revoked.has(r.manifest_hash),
       attesters: (byManifest.get(r.manifest_hash) ?? []).filter((a) => a !== r.publisher),
-      ...(u ? { upstream: `${u.source}:${u.repo}@${u.revision}`, upstreamVerified: r.upstream_verified === null ? null : r.upstream_verified === 1 } : {}),
+      ...(u
+        ? {
+            upstream: `${u.source}:${u.repo}@${u.revision}`,
+            upstreamVerified: upstreamState(r) === "matched" ? true : upstreamState(r) === "mismatch" ? false : null,
+            upstreamState: upstreamState(r),
+            witnessedAt: r.witnessed_at ?? null,
+            ...(r.witness_reason ? { upstreamReason: r.witness_reason } : {}),
+            ...(r.upstream_license ? { sourceLicense: r.upstream_license } : {}),
+            ...(r.upstream_gated != null ? { sourceGated: r.upstream_gated === 1 } : {}),
+          }
+        : {}),
       ...(r.tx_hash ? { txHash: r.tx_hash, sender: r.sender ?? "" } : {}),
       blockTime: r.block_time ?? null,
     };
@@ -111,6 +146,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
     attesters,
     upstreamVerified,
     ...(up ? { upstream: `${up.source}:${up.repo}` } : {}),
+    ...(witness ? { witness } : {}),
     seeders,
     claimedSeeders: covering.length - seeders,
     manifests,

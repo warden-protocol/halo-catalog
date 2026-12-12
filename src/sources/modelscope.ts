@@ -46,6 +46,9 @@ export function modelScopeResolveUrl(repo: string, revision: string, path: strin
   return `${MODELSCOPE_ORIGIN}/models/${repo}/resolve/${revision}/${path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+/** ModelScope answered that the model or revision isn't there (or isn't public any more). */
+export class ModelScopeGone extends Error {}
+
 interface MsEnvelope<T> {
   Code?: number;
   Success?: boolean;
@@ -55,8 +58,8 @@ interface MsEnvelope<T> {
 
 async function msJson<T>(url: string, fetchImpl: FetchImpl, signal?: AbortSignal): Promise<T> {
   const res = await fetchImpl(url, { headers: { accept: "application/json" }, signal: signal ?? AbortSignal.timeout(20_000) });
-  if (res.status === 404) throw new Error("ModelScope doesn't have that model or revision.");
-  if (res.status === 401 || res.status === 403) throw new Error("This ModelScope model needs a login, which isn't supported.");
+  if (res.status === 404) throw new ModelScopeGone("ModelScope doesn't have that model or revision.");
+  if (res.status === 401 || res.status === 403) throw new ModelScopeGone("This ModelScope model needs a login, which isn't supported.");
   if (!res.ok) throw new Error(`ModelScope answered ${res.status}.`);
   const body = (await res.json()) as MsEnvelope<T>;
   if (body.Success === false || (body.Code !== undefined && body.Code !== 200) || body.Data === undefined) throw new Error(body.Message ? `ModelScope: ${body.Message}` : "Unexpected answer from ModelScope.");
@@ -142,4 +145,10 @@ export async function lookupModelScope(input: string | ModelScopeRef, opts: Look
     ggufUpstream: ggufListing.upstream,
     repoUpstream: { source: "modelscope", repo: ref.repo, revision: sha, ...(ref.revision !== sha ? { ref: ref.revision } : {}) },
   };
+}
+
+/** The licence a ModelScope model card states (Data.License, e.g. "apache-2.0"), or null. */
+export async function modelScopeLicense(repo: string, fetchImpl: FetchImpl = fetch, signal?: AbortSignal): Promise<string | null> {
+  const data = await msJson<{ License?: unknown }>(`${MODELSCOPE_ORIGIN}/api/v1/models/${repo}`, fetchImpl, signal);
+  return typeof data.License === "string" && data.License.trim() ? data.License.trim().slice(0, 100) : null;
 }

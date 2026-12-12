@@ -15,7 +15,7 @@ import { HttpError } from "./errors.js";
 import { startHttp, type RateLimits } from "./http.js";
 import { netPrefix } from "./net.js";
 import { SEEDER_WINDOW_SECONDS, type SeedState } from "./views.js";
-import { checkUpstream, type FetchImpl } from "./witness.js";
+import { witnessUpstream, type FetchImpl, type WitnessResult } from "./witness.js";
 
 export interface IndexerConfig {
   rpcUrl: string;
@@ -79,8 +79,12 @@ export const PROOF_VALID_SECONDS = 60 * 60;
 /** A failed proof is retried no sooner than this. */
 const PROOF_RETRY_SECONDS = 2 * 60;
 const MAX_PROOFS_IN_FLIGHT = 8;
-/** An undecided upstream witness is retried no sooner than this. */
+/** An upstream witness that couldn't reach the source is retried no sooner than this. */
 export const REWITNESS_SECONDS = 10 * 60;
+/** A manifest that matched its source is checked again this often (and an undecidable one retried). */
+export const RECHECK_SECONDS = 24 * 3600;
+/** Verified manifests re-checked per sync pass, at most. */
+export const RECHECKS_PER_PASS = 5;
 const MAX_PROOFS_QUEUED = 256;
 /** Blocks per getLogs when backfilling transactions of rows stored before schema 3. */
 const BACKFILL_CHUNK = 2000;
@@ -255,24 +259,41 @@ export class Indexer {
     return filled;
   }
 
+  /** Run the witness for one manifest and store what it found, with when to run it next. */
+  private async witness(m: SignedManifest): Promise<WitnessResult> {
+    let w: WitnessResult;
+    try {
+      w = await witnessUpstream(m.body, this.config.fetchImpl ?? fetch);
+    } catch {
+      w = { match: null, unreachable: true, reason: "the source couldn't be reached" };
+    }
+    const now = this.now();
+    // A mismatch at a pinned commit is final. A match is checked again daily (the source may go
+    // away). "Couldn't tell" is retried soon when the source didn't answer, daily otherwise.
+    const retryAt = w.match === false ? null : now + (w.match === null && w.unreachable ? REWITNESS_SECONDS : RECHECK_SECONDS);
+    this.db.setWitness(m.manifestHash, w, now, retryAt);
+    return w;
+  }
+
   /**
-   * Run the upstream witness again for manifests it couldn't decide (the upstream was unreachable
-   * when they arrived, or this indexer ran without the witness then), at most every 10 minutes
-   * each. Only the hint changes; nothing derived from the chain (or the fingerprint) does.
+   * Run the upstream witness again: for manifests it couldn't decide (the upstream was
+   * unreachable when they arrived, or this indexer ran without the witness then), and, at most
+   * once a day each and a few per pass, for manifests that matched, so a source that has since
+   * disappeared is shown as "source no longer available, matched on <date>". Only hints change;
+   * nothing derived from the chain (or the fingerprint) does. Returns the number of verdicts.
    */
-  async rewitness(limit = 20): Promise<number> {
+  async rewitness(limit = 20, rechecks = RECHECKS_PER_PASS): Promise<number> {
     if (!this.config.hfWitness) return 0;
     let decided = 0;
-    for (const row of this.db.pendingWitness(this.now() - REWITNESS_SECONDS, limit)) {
-      let verdict: boolean | null = null;
+    const due = [...this.db.dueWitness(this.now(), limit), ...this.db.dueWitness(this.now(), rechecks, true)];
+    for (const row of due) {
+      let m: SignedManifest;
       try {
-        const m = JSON.parse(row.json) as SignedManifest;
-        verdict = await checkUpstream(m.body, this.config.fetchImpl ?? fetch);
+        m = JSON.parse(row.json) as SignedManifest;
       } catch {
-        verdict = null;
+        continue;
       }
-      this.db.setWitness(row.manifest_hash, verdict, this.now());
-      if (verdict !== null) decided++;
+      if ((await this.witness(m)).match !== null) decided++;
     }
     return decided;
   }
@@ -309,13 +330,9 @@ export class Indexer {
       return;
     }
     if (this.db.hasManifest(m.manifestHash)) return;
-    let upstreamVerified: boolean | null = null;
-    if (this.config.hfWitness && m.body.upstream) {
-      upstreamVerified = await checkUpstream(m.body, this.config.fetchImpl ?? fetch);
-    }
     const chain = { txHash: ev.txHash, sender: getAddress(ev.sender) };
-    this.db.insertManifest(m, ev.blockNumber, ev.logIndex, upstreamVerified, chain);
-    if (this.config.hfWitness && m.body.upstream) this.db.setWitness(m.manifestHash, upstreamVerified, this.now());
+    this.db.insertManifest(m, ev.blockNumber, ev.logIndex, null, chain);
+    if (this.config.hfWitness && m.body.upstream) await this.witness(m);
     // The signer of a manifest vouches for it: count them as an attester.
     this.db.insertAttestation(m.body.filesId, m.manifestHash, publisher, ev.blockNumber, chain);
   }

@@ -358,11 +358,12 @@ test("indexer re-runs the witness for manifests it couldn't decide", { skip: !HA
     );
     await publishManifest(registry, anvil.signer(1), m);
     let up = false;
+    let gone = false;
     const hf = fakeHf("org/Tiny-GGUF", { "Tiny-Q4_K_M.gguf": weights });
     let now = 1_900_000_000;
     ix = await startIndexer({
       rpcUrl: anvil.rpcUrl, registry, fromBlock: 0, dbPath: ":memory:", port: 0, host: "127.0.0.1", pollMs: 60_000, challengeIntervalMs: 0, confirmations: 0, hfWitness: true,
-      fetchImpl: router((url, init) => (up ? hf(url, init) : new Response("down", { status: 503 }))),
+      fetchImpl: router((url, init) => (gone ? new Response("Repository not found", { status: 401 }) : up ? hf(url, init) : new Response("down", { status: 503 }))),
       now: () => now,
       log: () => {},
     });
@@ -374,7 +375,41 @@ test("indexer re-runs the witness for manifests it couldn't decide", { skip: !HA
     assert.equal((await entry()).upstreamVerified, null, "not retried within 10 minutes");
     now += 11 * 60;
     await ix.syncOnce();
-    assert.equal((await entry()).upstreamVerified, true);
+    const matchedAt = now;
+    let e = await entry();
+    assert.equal(e.upstreamVerified, true);
+    assert.equal(e.witness?.state, "matched");
+    assert.equal(e.witness?.witnessedAt, matchedAt, "when it was checked is stored and served");
+    assert.equal(e.witness?.upstream, `huggingface:org/Tiny-GGUF@${COMMIT}`);
+    assert.equal(e.manifests![0]!.witnessedAt, matchedAt);
+
+    // A verified manifest is checked again, at most daily. The source being unreachable changes nothing.
+    gone = true;
+    now += 3600;
+    await ix.syncOnce();
+    assert.equal((await entry()).witness?.state, "matched", "not re-checked within a day");
+    gone = false;
+    up = false;
+    now += 24 * 3600;
+    await ix.syncOnce();
+    assert.equal((await entry()).witness?.state, "matched", "an unreachable source doesn't undo a match");
+    // The source is gone (the repo was removed or made private): a new state, with the date it matched.
+    gone = true;
+    now += 24 * 3600;
+    await ix.syncOnce();
+    e = await entry();
+    assert.equal(e.witness?.state, "source-gone");
+    assert.equal(e.witness?.witnessedAt, matchedAt, "the date it last matched");
+    assert.equal(e.upstreamVerified, null, "no longer reported as a current match");
+    assert.equal(e.manifests![0]!.upstreamState, "source-gone");
+    // It comes back: matched again, with a new date.
+    gone = false;
+    up = true;
+    now += 24 * 3600 + 1;
+    await ix.syncOnce();
+    e = await entry();
+    assert.equal(e.witness?.state, "matched");
+    assert.equal(e.witness?.witnessedAt, now);
   } finally {
     await ix?.stop();
     anvil.stop();
