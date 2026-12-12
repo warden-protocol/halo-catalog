@@ -8,11 +8,14 @@ import {
   verifyFilesOnDisk,
   verifyManifest,
   type SignedManifest,
-  type Upstream,
 } from "./manifest.js";
+import { basename, dirname, resolve } from "node:path";
+import { detectModelFolders, HashCache, hashModelFiles, scanGgufFolder } from "./folders.js";
+import { downloadHfModel, listHfGguf, parseHfRef } from "./hf.js";
+import { buildFilesManifest } from "./manifest.js";
 import { listLocalModels, modelsRoot } from "./ollama.js";
 import { cmdIndexer } from "./commands/indexer.js";
-import { cmdPublish, PUBLISH_USAGE } from "./commands/publish.js";
+import { cmdPublish, parseUpstream, PUBLISH_USAGE } from "./commands/publish.js";
 import { cmdPull, PULL_USAGE } from "./commands/pull.js";
 import { cmdSeed, SEED_USAGE } from "./commands/seed.js";
 import { attestManifest, deployRegistry } from "./registry.js";
@@ -21,9 +24,15 @@ import { connectSigner, loadSigner } from "./wallet.js";
 const usage = () => `halo-share — share open-weight models peer-to-peer (proof of concept)
 
 Commands:
-  scan                                  List local Ollama models
-  manifest <model> --license <id>       Build and sign a manifest for a local model
+  scan [--folder <dir> ...]             List local Ollama models, and plain .gguf models in LM Studio,
+                                        the Hugging Face cache and any --folder
+  manifest <model> --license <id>       Build and sign a manifest for a local Ollama model
            [--upstream <hf-repo>@<commit>] [--out <file>] [--keystore <path>] [--fast]
+  manifest --gguf <file.gguf> --license <id> [--name <ollama-name>] [...]
+                                        Same for a plain GGUF file (or the first part of a split set)
+  hf <org/repo[@revision]> [--get <file|quant>] [--to <folder>] [--name <ollama-name>]
+                                        List a Hugging Face repo's GGUF models; --get downloads one,
+                                        checks its SHA-256 and installs it into Ollama (or --to a folder)
   verify <manifest.json> [--files]      Verify signature and hashes (--files re-hashes the blobs on disk)
   whoami [--keystore <path>]            Show the publisher address
   deploy-registry --rpc <url>           Deploy a new ownerless ModelRegistry (prints its address)
@@ -46,17 +55,6 @@ function gib(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
 
-function parseUpstream(value: string | undefined): Upstream | undefined {
-  if (!value) return undefined;
-  const at = value.lastIndexOf("@");
-  if (at <= 0) throw new Error("--upstream must look like org/repo@<commit>");
-  const repo = value.slice(0, at);
-  const commit = value.slice(at + 1);
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[0-9a-f]{40}$/.test(commit)) {
-    throw new Error("--upstream must look like org/repo@<40-hex commit>");
-  }
-  return { hub: "huggingface", repo, commit };
-}
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -77,6 +75,11 @@ async function main(argv: string[]): Promise<number> {
       files: { type: "boolean", default: false },
       rpc: { type: "string" },
       registry: { type: "string" },
+      folder: { type: "string", multiple: true },
+      gguf: { type: "string" },
+      name: { type: "string" },
+      get: { type: "string" },
+      to: { type: "string" },
     },
   });
   const root = modelsRoot();
@@ -86,11 +89,41 @@ async function main(argv: string[]): Promise<number> {
       const models = await listLocalModels(root);
       if (models.length === 0) console.log(`No Ollama models found under ${root}`);
       for (const m of models) console.log(`${m.name.padEnd(48)} ${gib(m.size)}`);
+      const folders = [...(await detectModelFolders()).map((f) => f.path), ...(values.folder ?? [])];
+      for (const folder of folders) {
+        const scan = await scanGgufFolder(folder);
+        if (!scan.models.length) continue;
+        console.log(`\n${folder}`);
+        for (const m of scan.models) {
+          const up = m.upstream ? `  (${m.upstream.repo}@${m.upstream.commit.slice(0, 12)})` : "";
+          console.log(`  ${m.stem.padEnd(46)} ${gib(m.size)}${m.split ? `  ${m.files.filter((f) => f.mediaType.endsWith("model")).length} parts` : ""}${up}`);
+        }
+        for (const i of scan.incomplete) console.log(`  ${i.stem.padEnd(46)} incomplete: ${i.have} of ${i.expected} parts`);
+      }
       return 0;
     }
     case "manifest": {
       const name = positionals[0];
-      if (!name || !values.license) throw new Error("usage: manifest <model> --license <id>");
+      if (values.gguf && values.license) {
+        const file = resolve(values.gguf);
+        const scan = await scanGgufFolder(dirname(file));
+        const model = scan.models.find((m) => m.files.some((f) => f.path === file && f.mediaType.endsWith("model")));
+        if (!model) throw new Error(`${values.gguf} is not a complete GGUF model (all parts of a split set must be next to it)`);
+        const signer = await loadSigner(values.keystore);
+        const inputs = await hashModelFiles(model, new HashCache(null));
+        const body = await buildFilesManifest(inputs, await signer.getAddress(), {
+          name: values.name ?? model.suggestedName,
+          license: values.license,
+          upstream: parseUpstream(values.upstream) ?? (model.upstream ? { hub: "huggingface", ...model.upstream } : undefined),
+          trustHashes: true,
+        });
+        const signed = await signManifest(body, signer);
+        const json = JSON.stringify(signed, null, 2);
+        if (values.out) await writeFile(values.out, json + "\n");
+        console.log(values.out ? `wrote ${values.out}\nfilesId      ${body.filesId}\nmanifestHash ${signed.manifestHash}` : json);
+        return 0;
+      }
+      if (!name || !values.license) throw new Error("usage: manifest <model> --license <id>  |  manifest --gguf <file> --license <id>");
       if (!licenseIsRedistributable(values.license)) {
         console.warn(`warning: licence "${values.license}" is not on the redistributable list; interfaces may hide it`);
       }
@@ -127,6 +160,36 @@ async function main(argv: string[]): Promise<number> {
         }
         console.log("all files match");
       }
+      return 0;
+    }
+    case "hf": {
+      if (!positionals[0]) throw new Error("usage: hf <org/repo[@revision]> [--get <file|quant>] [--to <folder>]");
+      const ref = parseHfRef(positionals[0]);
+      const listing = await listHfGguf(ref);
+      console.log(`${listing.repo} @ ${listing.commit}`);
+      for (const m of listing.models) console.log(`  ${m.id.padEnd(60)} ${gib(m.size)}  → ${m.suggestedName}`);
+      for (const i of listing.incomplete) console.log(`  ${i}  (split set with missing parts; skipped)`);
+      const want = values.get ?? ref.file;
+      if (!want) return 0;
+      const w = want.toLowerCase();
+      const model =
+        listing.models.find((m) => m.id.toLowerCase() === w || m.files.some((f) => f.path.toLowerCase() === w)) ??
+        listing.models.find((m) => m.quant?.toLowerCase() === w) ??
+        listing.models.find((m) => basename(m.id).toLowerCase().includes(w));
+      if (!model) throw new Error(`no GGUF model matching "${want}" in ${listing.repo}`);
+      let last = 0;
+      const r = await downloadHfModel(listing, model, values.to ? { kind: "folder", dir: values.to } : { kind: "ollama", root }, {
+        name: values.name,
+        onProgress: (n, total) => {
+          const pct = Math.floor((n / total) * 100);
+          if (pct >= last + 5 || n === total) {
+            last = pct;
+            process.stdout.write(`\r  ${pct}%  ${gib(n)} of ${gib(total)}   `);
+          }
+        },
+      });
+      console.log(`\nverified against Hugging Face; ${r.target === "ollama" ? `installed as ${r.where} (run: ${r.runCommand})` : `saved to ${r.where}`}`);
+      console.log(`share it with: --upstream ${listing.repo}@${listing.commit}`);
       return 0;
     }
     case "whoami": {
