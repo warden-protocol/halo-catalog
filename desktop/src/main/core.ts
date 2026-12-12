@@ -51,7 +51,7 @@ import {
   type UpstreamCheck,
 } from "../../../src/trust.js";
 import { hashRepoFiles, repoHashesKnown, scanRepoFolder, type LocalRepoModel } from "../../../src/repos.js";
-import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, quantGroup, searchHf, type GetOption, type InstallTargetKind, type SourceListing } from "../../../src/sources/index.js";
+import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, screenGgufOptions, quantGroup, searchHf, type GetOption, type InstallTargetKind, type SourceListing } from "../../../src/sources/index.js";
 import {
   blobPath,
   DEFAULT_HOST,
@@ -1513,6 +1513,8 @@ export class Core {
     const listing = await lookupSource(req.source, input, { hfToken: this.opts.hfToken?.(), sha256: req.sha256, signal: AbortSignal.timeout(45_000) }).catch((err: Error) => {
       throw new Error(friendlySourceError(req.source, err.message, !!this.opts.hfToken?.()));
     });
+    // Read the start of each GGUF so lone split parts and adapters show as unavailable up front.
+    await screenGgufOptions(listing).catch(() => undefined);
     const key = `${listing.source}:${listing.repo}@${listing.pinned || "-"}`;
     this.sourceListings.set(key, listing);
     if (req.source === "huggingface" && !wantFile) wantFile = parseHfRef(input).file;

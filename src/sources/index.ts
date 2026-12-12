@@ -2,7 +2,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadVerified, type FetchImpl } from "../download.js";
 import { splitGgufName } from "../gguf.js";
-import { checkGgufWeights, httpPrefix, type GgufCheckResult } from "../ggufcheck.js";
+import { checkGgufWeights, httpPrefix, UnusableGgufError, type GgufCheckResult } from "../ggufcheck.js";
 import { sha256File } from "../hash.js";
 import { installIntoHfCache } from "../hfcache.js";
 import { cleanStaging, installGgufFiles, installOllamaAsFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
@@ -118,6 +118,46 @@ export async function checkOptionGguf(listing: SourceListing, option: GetOption,
       size: f.size,
       prefix: httpPrefix(f.url, { fetchImpl: opts.fetchImpl, headers: listing.auth?.headers, authOrigin: listing.auth?.origin }),
     })),
+  );
+}
+
+/**
+ * Read the start of each GGUF option's weights (a few hundred KB each, in parallel) when a
+ * listing opens, so files that can't make a model on their own (a lone split part, an adapter
+ * or projector) are shown as unavailable before anyone picks them. File names alone can't tell.
+ * Options that can't be checked in time stay available; the download checks them again.
+ */
+export async function screenGgufOptions(listing: SourceListing, opts: { fetchImpl?: FetchImpl; timeoutMs?: number; concurrency?: number } = {}): Promise<void> {
+  const todo = listing.options.filter((o): o is Extract<GetOption, { kind: "gguf" }> => o.kind === "gguf" && !o.unavailable);
+  const deadline = Date.now() + (opts.timeoutMs ?? 4000);
+  let next = 0;
+  const worker = async () => {
+    while (next < todo.length && Date.now() < deadline) {
+      const option = todo[next++]!;
+      const left = Math.max(500, deadline - Date.now());
+      try {
+        await Promise.race([
+          checkGgufWeightsOf(listing, option, opts.fetchImpl, [512 * 1024]),
+          new Promise((resolve) => setTimeout(resolve, left)),
+        ]);
+      } catch (err) {
+        if (err instanceof UnusableGgufError) option.unavailable = err.message.replace(/\s*Nothing was downloaded\.$/, "");
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 10, todo.length) }, worker));
+}
+
+function checkGgufWeightsOf(listing: SourceListing, option: GetOption, fetchImpl: FetchImpl | undefined, steps: number[]): Promise<GgufCheckResult> {
+  const weights = ggufWeightsOf(option);
+  if (!weights.length) return Promise.resolve({ checked: [], skipped: [] });
+  return checkGgufWeights(
+    weights.map((f) => ({
+      name: f.path.split("/").at(-1)!,
+      size: f.size,
+      prefix: httpPrefix(f.url, { fetchImpl, headers: listing.auth?.headers, authOrigin: listing.auth?.origin, timeoutMs: 3500 }),
+    })),
+    { steps },
   );
 }
 

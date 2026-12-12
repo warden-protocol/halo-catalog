@@ -169,3 +169,30 @@ test("gguf check: a direct link to a vision projector is refused as the model", 
   const dir = await mkdtemp(join(tmpdir(), "halo-ggufcheck-link-"));
   await assert.rejects(downloadOption(listing, listing.options[0]!, { kind: "folder", dir }, { fetchImpl }), /vision\.gguf is a vision projector/);
 });
+
+test("listing screen: a lone split part named like a normal file is marked unavailable before anyone picks it", async () => {
+  const { screenGgufOptions } = await import("../src/sources/index.js");
+  const lonePart = ggufBytes({ split: { no: 1, count: 2 }, dataBytes: 64 * 1024 });
+  const whole = ggufBytes({ dataBytes: 64 * 1024 });
+  const bodies: Record<string, Buffer> = { "https://hub.test/a.gguf": lonePart, "https://hub.test/b.gguf": whole };
+  const fetchImpl: FetchImpl = async (url, init) => {
+    const body = bodies[String(url)]!;
+    const m = /bytes=(\d+)-(\d+)/.exec(String((init?.headers as Record<string, string> | undefined)?.range ?? ""));
+    const slice = m ? body.subarray(Number(m[1]), Number(m[2]) + 1) : body;
+    return new Response(new Uint8Array(slice), { status: m ? 206 : 200 });
+  };
+  const option = (id: string, url: string, size: number): { unavailable?: string } & Record<string, unknown> => ({
+    kind: "gguf" as const, id, label: id, quant: "Q8_0", split: false, installName: id,
+    files: [{ path: `${id}.gguf`, size, sha256: "0".repeat(64), url, role: "weights" as const, mediaType: "application/vnd.ollama.image.model" }],
+    size, targets: ["folder" as const],
+  });
+  const listing = {
+    source: "huggingface" as const, repo: "org/repo", revision: "main", pinned: "a".repeat(40),
+    options: [option("a", "https://hub.test/a.gguf", lonePart.length), option("b", "https://hub.test/b.gguf", whole.length)],
+    refused: [], incomplete: [],
+  };
+  await screenGgufOptions(listing as never, { fetchImpl });
+  assert.match(String(listing.options[0]!.unavailable), /part 2 of 2 of a model split into 2 files/);
+  assert.doesNotMatch(String(listing.options[0]!.unavailable), /Nothing was downloaded/);
+  assert.equal(listing.options[1]!.unavailable, undefined);
+});
