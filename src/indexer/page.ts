@@ -484,8 +484,8 @@ async function renderModel(filesId) {
   const pullCmd = "halo-share pull " + e.filesId + " --indexer " + ORIGIN_BASE;
   const getCard = card("Get it", { cls: "c-get", sub: null }, h("div", { class: "body get" },
     h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the upstream repository; every file is checked against the signed SHA-256 before it is installed."),
-    h("div", { class: "step", text: "Halo Models app" }),
-    h("p", null, "Open the Halo Models app, go to Catalog and search for ", h("b", { text: e.name }), ", or paste the model id:"),
+    h("div", { class: "step", text: "Halo Catalog app" }),
+    h("p", null, "Open the Halo Catalog app, go to Catalog and search for ", h("b", { text: e.name }), ", or paste the model id:"),
     h("div", { class: "cmd" }, h("code", { text: e.filesId }), copyButton(e.filesId, "model id")),
     h("div", { class: "step", text: "Command line" }),
     h("div", { class: "cmd" }, h("code", { text: pullCmd.replace(" --indexer ", "\n--indexer ") }), copyButton(pullCmd, "command")),
@@ -558,7 +558,7 @@ const HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="Open-weight models published on Base and shared peer to peer. Listed by a Halo Models indexer.">
+<meta name="description" content="Open-weight models published on Base and shared peer to peer. Listed by a Halo Catalog indexer.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Halo Catalog</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -574,7 +574,7 @@ const HTML = `<!doctype html>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>
 <main><div class="wrap" id="app"><noscript><p class="note">This page needs JavaScript to list the catalog. The same data is plain JSON at <a href="/catalog">/catalog</a>.</p></noscript></div></main>
-<footer><div class="wrap"><span>Halo Models indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span></div></footer>
+<footer><div class="wrap"><span>Halo Catalog indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span></div></footer>
 <script>${SCRIPT}</script>
 </body>
 </html>
