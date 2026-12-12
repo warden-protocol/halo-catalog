@@ -2,6 +2,7 @@ import { getAddress, verifyTypedData, type Signer, type TypedDataDomain } from "
 import { join } from "node:path";
 import { canonicalHash, SHA256_HEX, sha256File } from "./hash.js";
 import { isPartialDownload, splitGgufName } from "./gguf.js";
+import { checkFileOnDisk, checkPathSet, classifyFile, isWeightsMedia, MAX_REPO_FILES, MEDIA_SAFETENSORS, SMALL_FILE_MAX_BYTES, type FileRole } from "./safety.js";
 import {
   blobFileName,
   checkLayerPolicy,
@@ -31,6 +32,10 @@ import {
  *   kind "files"  — plain GGUF files as found in LM Studio, the Hugging Face cache or any
  *                   folder: files are named by their original file name ("model-Q4_K_M.gguf",
  *                   or the parts of a split set). No Ollama manifest; the receiver writes one.
+ *   kind "repo"   — a multi-file model repository snapshot (safetensors weights, config,
+ *                   tokenizer, chat template, licence): files keep their relative paths
+ *                   ("config.json", "text_encoder/model.safetensors") and carry a role. It
+ *                   installs into the Hugging Face cache or a folder.
  * Every file is still identified by its plain SHA-256, and its torrent is still named
  * "sha256-<hex>", so the same weights share one swarm whichever app holds them.
  */
@@ -43,7 +48,10 @@ export interface TorrentRef {
 }
 
 export interface ManifestFile {
-  /** kind "ollama": "blobs/sha256-<hex>" (relative to the Ollama models root). kind "files": a bare file name ending in .gguf. */
+  /**
+   * kind "ollama": "blobs/sha256-<hex>" (relative to the Ollama models root). kind "files": a
+   * bare file name ending in .gguf. kind "repo": a safe relative path ("tokenizer/vocab.json").
+   */
   path: string;
   size: number;
   sha256: string; // lowercase hex, no prefix
@@ -51,23 +59,29 @@ export interface ManifestFile {
   torrent?: TorrentRef;
 }
 
+/** Where kind "ollama" / "files" weights came from (a repo at a commit). */
 export interface Upstream {
-  hub: "huggingface";
+  hub: "huggingface" | "modelscope";
   repo: string;
   commit: string;
 }
 
-export type ManifestKind = "ollama" | "files";
+/** Where a kind "repo" snapshot came from. `revision` is the pinned commit; `ref` the branch or tag it was resolved from. */
+export interface RepoUpstream {
+  source: "huggingface" | "modelscope";
+  repo: string;
+  revision: string;
+  ref?: string;
+}
+
+export type ManifestKind = "ollama" | "files" | "repo";
 
 interface ManifestBodyBase {
   version: typeof MANIFEST_VERSION;
   kind: ManifestKind;
-  /** The Ollama model name it installs as, e.g. "llama3.2:3b" or "hf.co/org/repo:Q4_K_M". */
+  /** The Ollama model name it installs as, e.g. "llama3.2:3b" or "hf.co/org/repo:Q4_K_M". kind "repo": the repo name, e.g. "Qwen/Qwen2.5-0.5B-Instruct". */
   name: string;
-  format: "gguf";
   license: string; // SPDX id or a well-known model licence id
-  upstream?: Upstream;
-  files: ManifestFile[];
   filesId: `0x${string}`;
   createdAt: number; // unix seconds
   publisher: string; // checksummed address
@@ -75,14 +89,40 @@ interface ManifestBodyBase {
 
 export interface OllamaManifestBody extends ManifestBodyBase {
   kind: "ollama";
+  format: "gguf";
+  upstream?: Upstream;
+  files: ManifestFile[];
   ollamaManifest: string; // the raw Ollama manifest JSON, byte for byte
 }
 
 export interface FilesManifestBody extends ManifestBodyBase {
   kind: "files";
+  format: "gguf";
+  upstream?: Upstream;
+  files: ManifestFile[];
 }
 
-export type ModelManifestBody = OllamaManifestBody | FilesManifestBody;
+export interface RepoManifestFile extends ManifestFile {
+  role: FileRole;
+}
+
+export interface RepoManifestBody extends ManifestBodyBase {
+  kind: "repo";
+  /** The weights' format: "safetensors" if any weights are safetensors, else "gguf". */
+  format: "safetensors" | "gguf";
+  upstream?: RepoUpstream;
+  files: RepoManifestFile[];
+}
+
+export type ModelManifestBody = OllamaManifestBody | FilesManifestBody | RepoManifestBody;
+
+/** The upstream of any kind, in one shape (null when none is declared). */
+export function upstreamOf(body: ModelManifestBody): { source: "huggingface" | "modelscope"; repo: string; revision: string } | null {
+  const up = body.upstream;
+  if (!up) return null;
+  if ("source" in up) return { source: up.source, repo: up.repo, revision: up.revision };
+  return { source: up.hub, repo: up.repo, revision: up.commit };
+}
 
 export interface SignedManifest {
   body: ModelManifestBody;
@@ -117,8 +157,19 @@ export const EIP712_TYPES_FILES = {
   ],
 };
 
+/** Typed data for kind "repo" manifests: its own primary type that names the kind, like "files". */
+export const EIP712_TYPES_REPO = {
+  ModelRepoManifest: [
+    { name: "manifestHash", type: "bytes32" },
+    { name: "filesId", type: "bytes32" },
+    { name: "kind", type: "string" },
+    { name: "name", type: "string" },
+    { name: "license", type: "string" },
+  ],
+};
+
 export function eip712TypesFor(kind: ManifestKind) {
-  return kind === "files" ? EIP712_TYPES_FILES : EIP712_TYPES;
+  return kind === "repo" ? EIP712_TYPES_REPO : kind === "files" ? EIP712_TYPES_FILES : EIP712_TYPES;
 }
 
 /** Licences that clearly permit redistribution. Interfaces may hide anything else by default. */
@@ -149,7 +200,7 @@ export function computeManifestHash(body: ModelManifestBody): `0x${string}` {
 }
 
 function typedValue(body: ModelManifestBody, manifestHash: string) {
-  if (body.kind === "files") return { manifestHash, filesId: body.filesId, kind: body.kind, name: body.name, license: body.license };
+  if (body.kind === "files" || body.kind === "repo") return { manifestHash, filesId: body.filesId, kind: body.kind, name: body.name, license: body.license };
   return { manifestHash, filesId: body.filesId, name: body.name, license: body.license };
 }
 
@@ -305,7 +356,9 @@ export function checkFilesPolicy(b: FilesManifestBody): void {
 export function verifyManifest(m: SignedManifest): string {
   const b = m.body;
   if (b.version !== MANIFEST_VERSION) throw new Error(`unsupported manifest version ${String(b.version)}`);
-  if ((b.kind !== "ollama" && b.kind !== "files") || b.format !== "gguf") throw new Error("unsupported manifest kind");
+  if (b.kind === "repo") {
+    if (b.format !== "safetensors" && b.format !== "gguf") throw new Error("unsupported manifest format");
+  } else if ((b.kind !== "ollama" && b.kind !== "files") || b.format !== "gguf") throw new Error("unsupported manifest kind");
   if (!b.license || typeof b.license !== "string") throw new Error("manifest has no license");
   if (!Array.isArray(b.files)) throw new Error("manifest has no files");
   parseModelName(b.name);
@@ -329,9 +382,12 @@ export function verifyManifest(m: SignedManifest): string {
         throw new Error(`file ${f.path} does not match the Ollama manifest`);
       }
     }
-  } else {
+  } else if (b.kind === "files") {
     if ("ollamaManifest" in b) throw new Error("a files manifest must not embed an Ollama manifest");
     checkFilesPolicy(b);
+  } else {
+    if ("ollamaManifest" in b) throw new Error("a repo manifest must not embed an Ollama manifest");
+    checkRepoPolicy(b);
   }
 
   if (computeFilesId(b.files) !== b.filesId) throw new Error("filesId does not match files");
@@ -341,6 +397,108 @@ export function verifyManifest(m: SignedManifest): string {
   return recovered;
 }
 
+// ── kind "repo" ──────────────────────────────────────────────────────────────
+
+/** "org/name" or a single name, with the same characters Hugging Face allows. */
+export const REPO_NAME = /^[A-Za-z0-9][\w.-]{0,95}(\/[A-Za-z0-9][\w.-]{0,95})?$/;
+const COMMIT_HEX = /^[0-9a-f]{40}$/;
+
+export function checkRepoUpstream(up: unknown): void {
+  const u = up as RepoUpstream;
+  if (!u || typeof u !== "object") throw new Error("bad upstream");
+  if (u.source !== "huggingface" && u.source !== "modelscope") throw new Error("unknown upstream source");
+  if (typeof u.repo !== "string" || !REPO_NAME.test(u.repo) || !u.repo.includes("/")) throw new Error("bad upstream repo");
+  if (typeof u.revision !== "string" || !COMMIT_HEX.test(u.revision)) throw new Error("upstream revision must be a 40-hex commit");
+  if (u.ref !== undefined && (typeof u.ref !== "string" || !/^[\w.\-/]{1,100}$/.test(u.ref) || u.ref.includes(".."))) throw new Error("bad upstream ref");
+  const extra = Object.keys(u).filter((k) => !["source", "repo", "revision", "ref"].includes(k));
+  if (extra.length) throw new Error(`unexpected upstream field ${extra[0]}`);
+}
+
+/**
+ * Structural rules for kind "repo": safe relative paths (no "..", no hidden segments, sane
+ * characters, no case-insensitive duplicates), only allowed file types with the media type
+ * and role their names imply, small files capped, at least one weights file, and a format
+ * that matches the weights.
+ */
+export function checkRepoPolicy(b: RepoManifestBody): void {
+  if (!REPO_NAME.test(b.name)) throw new Error(`bad repo name: ${b.name}`);
+  if (b.files.length === 0) throw new Error("manifest has no files");
+  if (b.files.length > MAX_REPO_FILES) throw new Error("manifest has too many files");
+  for (const f of b.files) {
+    const c = classifyFile(f.path);
+    if (!c.ok) throw new Error(`unsafe or unexpected file: ${f.path} (${c.reason})`);
+    if (c.mediaType !== f.mediaType) throw new Error(`file type not allowed: ${f.mediaType} for ${f.path}`);
+    if (c.role !== f.role) throw new Error(`wrong role for ${f.path}: ${String(f.role)}`);
+    if (!Number.isSafeInteger(f.size) || f.size <= 0) throw new Error(`bad size for ${f.path}`);
+    if (!isWeightsMedia(f.mediaType) && f.size > SMALL_FILE_MAX_BYTES) throw new Error(`${f.path} is too large for a ${c.role} file`);
+  }
+  checkPathSet(b.files.map((f) => f.path));
+  const weights = b.files.filter((f) => f.role === "weights");
+  if (weights.length === 0) throw new Error("model has no weights file");
+  const format = weights.some((f) => f.mediaType === MEDIA_SAFETENSORS) ? "safetensors" : "gguf";
+  if (b.format !== format) throw new Error(`format should be ${format}`);
+  if (b.upstream !== undefined) checkRepoUpstream(b.upstream);
+}
+
+/** A file of a kind "repo" manifest, as found on disk. */
+export interface RepoFileInput {
+  /** Relative path recorded in the manifest. */
+  path: string;
+  /** Where it is on disk now. */
+  diskPath: string;
+  size: number;
+  /** Known SHA-256 (e.g. a Hugging Face cache blob name, or a hash cache). Re-hashed unless trustHashes. */
+  sha256?: string;
+}
+
+export interface RepoBuildOptions extends Omit<BuildOptions, "trustBlobNames" | "upstream"> {
+  name: string;
+  upstream?: RepoUpstream;
+  trustHashes?: boolean;
+}
+
+/** Build an unsigned kind "repo" manifest. Files are sorted by path; every file is checked on disk. */
+export async function buildRepoManifest(inputs: RepoFileInput[], publisher: string, opts: RepoBuildOptions): Promise<RepoManifestBody> {
+  const files: RepoManifestFile[] = [];
+  for (const f of [...inputs].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    const c = classifyFile(f.path);
+    if (!c.ok) throw new Error(`${f.path}: ${c.reason}`);
+    const entry = { path: f.path, size: f.size, mediaType: c.mediaType, role: c.role };
+    await checkFileOnDisk(f.diskPath, entry);
+    const actual = opts.trustHashes && f.sha256 ? f.sha256 : await sha256File(f.diskPath);
+    if (f.sha256 && actual !== f.sha256) throw new Error(`${f.path} does not match its expected sha256 (got ${actual})`);
+    const torrent = opts.torrents?.get(actual);
+    files.push({
+      path: f.path,
+      size: f.size,
+      sha256: actual,
+      mediaType: c.mediaType,
+      role: c.role,
+      ...(torrent ? { torrent: { infohash: torrent.infohash, pieceLength: torrent.pieceLength } } : {}),
+    });
+  }
+  const body: RepoManifestBody = {
+    version: MANIFEST_VERSION,
+    kind: "repo",
+    name: opts.name,
+    format: files.some((f) => f.mediaType === MEDIA_SAFETENSORS) ? "safetensors" : "gguf",
+    license: opts.license,
+    ...(opts.upstream ? { upstream: opts.upstream } : {}),
+    files,
+    filesId: computeFilesId(files),
+    createdAt: opts.now ?? Math.floor(Date.now() / 1000),
+    publisher: getAddress(publisher),
+  };
+  checkRepoPolicy(body);
+  return body;
+}
+
+/** Check one file on disk against the policy of its manifest kind (size, type, magic/header). Hashing is separate. */
+export async function checkManifestFileOnDisk(kind: ManifestKind, path: string, f: ManifestFile): Promise<void> {
+  if (kind === "repo") return checkFileOnDisk(path, f as RepoManifestFile);
+  return checkLayerPolicy(path, fileLayer(f));
+}
+
 /** The Ollama-style layer (media type, digest, size) a manifest file is checked as. */
 export function fileLayer(f: ManifestFile) {
   return { mediaType: f.mediaType, digest: `sha256:${f.sha256}`, size: f.size };
@@ -348,15 +506,15 @@ export function fileLayer(f: ManifestFile) {
 
 /**
  * Re-hash files on disk against a verified manifest. Returns the paths that failed.
- * kind "ollama": `root` is the Ollama models root. kind "files": `root` is the folder
- * holding the files under their manifest names.
+ * kind "ollama": `root` is the Ollama models root. kind "files" / "repo": `root` is the
+ * folder holding the files under their manifest paths.
  */
 export async function verifyFilesOnDisk(m: SignedManifest, root: string): Promise<string[]> {
   const failed: string[] = [];
   for (const f of m.body.files) {
     const path = join(root, f.path);
     try {
-      await checkLayerPolicy(path, fileLayer(f));
+      await checkManifestFileOnDisk(m.body.kind, path, f);
       if ((await sha256File(path)) !== f.sha256) failed.push(f.path);
     } catch {
       failed.push(f.path);

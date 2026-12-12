@@ -88,13 +88,13 @@ test("rejects a tampered body even with a recomputed hash", async () => {
 test("rejects a manifest whose files were swapped", async () => {
   const { signed } = await signedFixture();
   const files = signed.body.files.map((f, i) => (i === 1 ? { ...f, sha256: "0".repeat(64), path: `blobs/sha256-${"0".repeat(64)}` } : f));
-  assert.throws(() => verifyManifest({ ...signed, body: { ...signed.body, files } }), /does not match/);
+  assert.throws(() => verifyManifest({ ...signed, body: { ...signed.body, files } as SignedManifest["body"] }), /does not match/);
 });
 
 test("rejects path traversal in file paths", async () => {
   const { signed } = await signedFixture();
   const files = signed.body.files.map((f, i) => (i === 0 ? { ...f, path: "../../.ssh/authorized_keys" } : f));
-  assert.throws(() => verifyManifest({ ...signed, body: { ...signed.body, files } }), /unsafe/);
+  assert.throws(() => verifyManifest({ ...signed, body: { ...signed.body, files } as SignedManifest["body"] }), /unsafe/);
 });
 
 test("detects a corrupted blob on disk", async () => {
