@@ -162,6 +162,16 @@ export class IndexerClient implements IndexerApi {
     );
   }
 
+  /** Public IP as each indexer sees this machine (the address other testers should dial). */
+  whoami() {
+    return this.all((b) => this.json<{ ip: string }>(b, "/whoami"));
+  }
+
+  /** Ask each indexer to open a TCP connection back to this machine's public IP on `port`. */
+  reach(port: number) {
+    return this.all((b) => this.json<{ ip: string; port: number; reachable: boolean }>(b, `/reach?port=${port}`));
+  }
+
   async postSeeds(claim: SignedSeedClaim) {
     return this.all((b) =>
       this.json<{ accepted: string[]; rejected: string[] }>(b, "/seeds", {

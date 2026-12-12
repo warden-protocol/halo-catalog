@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, isIP, type AddressInfo } from "node:net";
 import { TORRENT_CONTENT_TYPE } from "../api.js";
 import type { SignedSeedClaim } from "../protocol.js";
 import { HttpError } from "./errors.js";
@@ -43,6 +43,35 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
+/**
+ * The caller's public IP. A request arriving from loopback came through a local
+ * reverse proxy (e.g. a Cloudflare tunnel), so the proxy's client-IP header is used;
+ * from anywhere else the header is ignored, so it can't be spoofed.
+ */
+export function observedIp(req: IncomingMessage): string {
+  const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+  if (remote === "127.0.0.1" || remote === "::1") {
+    const fwd = req.headers["cf-connecting-ip"] ?? String(req.headers["x-forwarded-for"] ?? "").split(",")[0];
+    const ip = String(fwd ?? "").trim();
+    if (isIP(ip)) return ip;
+  }
+  return remote;
+}
+
+/** Can a TCP connection be opened to host:port? Used only against the caller's own IP. */
+function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = connect({ host, port });
+    const done = (ok: boolean) => {
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs, () => done(false));
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+}
+
 async function route(ix: Indexer, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://indexer");
   const parts = url.pathname.split("/").filter(Boolean);
@@ -59,6 +88,16 @@ async function route(ix: Indexer, req: IncomingMessage, res: ServerResponse): Pr
     return;
   }
 
+  if (method === "GET" && url.pathname === "/whoami") {
+    return send(res, 200, { ip: observedIp(req) });
+  }
+  if (method === "GET" && url.pathname === "/reach") {
+    // Probes only the caller's own address, so the indexer can't be used to scan others.
+    const port = Number(url.searchParams.get("port"));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, "bad port");
+    const ip = observedIp(req);
+    return send(res, 200, { ip, port, reachable: await tcpReachable(ip, port) });
+  }
   if (method === "GET" && url.pathname === "/health") {
     return send(res, 200, { ok: true, registry: ix.registry, chainId: ix.chainId, syncedBlock: ix.syncedBlock() });
   }
