@@ -6,7 +6,7 @@ This is a proof of concept on Base mainnet (registry `0xdbe000832AEAB2c6Bb61ee40
 
 ## Status
 
-Everything below is built and tested: 166 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
+Everything below is built and tested: 167 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
 
 | Piece | Where |
 |---|---|

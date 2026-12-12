@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import type { ModelDetail } from "../src/api.js";
+import { IndexerDb } from "../src/indexer/db.js";
 import { checkUpstream, witnessUpstream, type FetchImpl } from "../src/indexer/witness.js";
 import { computeFilesId, signManifest, verifyManifest, type ModelManifestBody } from "../src/manifest.js";
 import { MEDIA_CONFIG, MEDIA_MODEL } from "../src/ollama.js";
@@ -130,4 +134,48 @@ test("the witness reports the source's licence and gating, and tells a missing s
   assert.equal(check?.officialOrg, false);
   assert.equal(sourceRef({ source: "ollama", repo: "library/qwen", revision: "0.5b" }), "ollama.com/library/qwen:0.5b");
   assert.equal(MATCH_NOTE, "Identical to the named source. Not a safety review.");
+});
+
+test("an existing indexer database migrates in place: verdicts from the old rule are dropped and decided again, everything else stays", async () => {
+  const wallet = Wallet.createRandom();
+  const path = join(await mkdtemp(join(tmpdir(), "halo-mig-")), "ix.db");
+  const bypass = await signManifest(ollamaBody(wallet.address, [{ mediaType: "application/vnd.ollama.image.system", sha256: fake(3), size: 900 }]), wallet);
+  const wrong = await signManifest({ ...ollamaBody(wallet.address, []), name: "other:latest" } as ModelManifestBody, wallet);
+  // As schema 3 left it: the bypass listing stored as verified, another as a mismatch.
+  const old = new IndexerDb(path);
+  old.insertManifest(bypass, 10, 0, true);
+  old.insertManifest(wrong, 11, 0, false);
+  old.db.prepare("UPDATE manifests SET witness_tried_at = 5").run();
+  old.setMeta("schema", "3");
+  old.setMeta("cursor", "20");
+  const fingerprint = old.fingerprint(20);
+  old.close();
+
+  const db = new IndexerDb(path);
+  try {
+    assert.equal(db.getMeta("schema"), "4");
+    assert.equal(db.getMeta("cursor"), "20", "no resync");
+    assert.equal(db.fingerprint(20), fingerprint, "nothing derived from the chain changed");
+    assert.equal(db.manifestRow(bypass.manifestHash)?.upstream_verified, null, "the old 'verified' is gone");
+    assert.equal(db.manifestRow(wrong.manifestHash)?.upstream_verified, 0, "a mismatch stays a mismatch");
+    assert.deepEqual(db.dueWitness(100).map((r) => r.manifest_hash), [bypass.manifestHash], "and it is decided again under the new rule");
+    const w = await witnessUpstream(bypass.body, hf());
+    db.setWitness(bypass.manifestHash, w, 100, 100 + 86400);
+    const row = db.manifestRow(bypass.manifestHash)!;
+    assert.equal(row.upstream_verified, null);
+    assert.match(row.witness_reason ?? "", /system prompt/);
+    assert.equal(db.dueWitness(100).length, 0);
+    assert.equal(db.dueWitness(100 + 86400).length, 1, "looked at again a day later");
+    // Opening it again changes nothing.
+    db.close();
+    const again = new IndexerDb(path);
+    assert.equal(again.manifestRow(bypass.manifestHash)?.witness_reason, row.witness_reason);
+    again.close();
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // already closed
+    }
+  }
 });
