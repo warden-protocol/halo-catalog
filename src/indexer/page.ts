@@ -35,7 +35,8 @@ const STYLE = String.raw`
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-text-size-adjust:100%;overflow-x:hidden}
-a{color:var(--blue);text-decoration:none}
+::selection{background:var(--blue-soft);color:var(--ink)}
+a{color:var(--blue);text-decoration:none;text-underline-offset:3px}
 a:hover{text-decoration:underline}
 button,input,select{font:inherit;color:inherit}
 .ruler{height:3px;opacity:.45;background:linear-gradient(90deg,#ffe878,#ffc800,#ff8400,#f03428,#d61f8a,#962ccd,#3c40e1,#1c82f2,#00b4e6)}
@@ -46,8 +47,8 @@ header.top{border-bottom:1px solid var(--line)}
 .brand h1 a{color:inherit;text-decoration:none}
 .brand .tag{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:3px;padding:4px 6px;text-transform:uppercase;letter-spacing:.06em}
 .lede{margin:0 0 16px;color:var(--slate);max-width:820px}
-.stats{display:flex;flex-wrap:wrap;border-top:1px solid var(--line)}
-.stat{padding:10px 18px 12px 0;margin-right:18px;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));column-gap:18px;border-top:1px solid var(--line)}
+.stat{padding:10px 0 12px;min-width:0}
 .stat .k{display:block;font:500 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .stat .v{display:block;font:500 14px/1.4 var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat .v.ok{color:var(--ok)}
@@ -89,17 +90,25 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .sub{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0 0;color:var(--slate);font:12.5px/1.5 var(--mono)}
 .sub b{font-weight:500;color:var(--ink)}
 .detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;margin-top:22px;align-items:start}
-@media (max-width:960px){.detail{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:960px){.detail{display:flex;flex-direction:column;align-items:stretch;gap:0}.detail>div,.detail>aside{display:contents}.c-get{order:-1}.c-files{order:1}.c-hist{order:2}.c-up{order:3}.c-seed{order:4}.c-id{order:5}}
+.more{border-top:1px solid var(--line)}
+.more summary{cursor:pointer;padding:10px 14px;font:500 12px/1.4 var(--mono);color:var(--blue);list-style:none}
+.more summary::-webkit-details-marker{display:none}
+.more summary:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.more[open] summary{border-bottom:1px solid var(--line)}
 .card{border:1px solid var(--line);border-radius:8px;background:var(--paper);margin-bottom:16px;min-width:0}
 .card h2{margin:0;padding:11px 14px;border-bottom:1px solid var(--line);font:600 12px/1.3 var(--display);font-stretch:118%;text-transform:uppercase;letter-spacing:.06em;color:var(--slate);display:flex;justify-content:space-between;gap:8px}
 .card h2 small{font:500 11px/1.3 var(--mono);text-transform:none;letter-spacing:0;color:var(--muted)}
 .card .body{padding:12px 14px}
 .scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font:12px/1.45 var(--mono)}
+table{width:100%;border-collapse:collapse;font:12px/1.45 var(--mono);font-variant-numeric:tabular-nums}
+.stat .v,.row .meta,.sub,.kv,.hist{font-variant-numeric:tabular-nums}
+html{scrollbar-color:var(--line) transparent}
 th{text-align:left;font:500 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--muted);padding:8px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:8px 14px;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
-td.path{overflow-wrap:anywhere;min-width:160px;color:var(--ink)}
+td.path{overflow-wrap:anywhere;min-width:120px;color:var(--ink)}
+td.path .muted{display:block;font-size:11px}
 td.num{white-space:nowrap;text-align:right}
 td.nowrap{white-space:nowrap}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;font:12px/1.45 var(--mono)}
@@ -111,9 +120,10 @@ td.nowrap{white-space:nowrap}
 .addr{white-space:nowrap}
 .get p{margin:0 0 10px;color:var(--slate)}
 .cmd{display:flex;align-items:flex-start;gap:8px;background:var(--paper-2);border:1px solid var(--line);border-radius:6px;padding:9px 10px;font:12px/1.5 var(--mono);margin:0 0 12px}
-.cmd code{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.cmd code{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;hyphens:none}
 .cmd .copy{margin:0;flex:none}
-.step{font:600 11px/1.3 var(--display);font-stretch:118%;text-transform:uppercase;letter-spacing:.06em;color:var(--ink);margin:4px 0 6px}
+.step{font:600 13px/1.3 var(--display);font-stretch:112%;color:var(--ink);margin:14px 0 6px}
+.get .step:first-of-type{margin-top:4px}
 .hist{list-style:none;margin:0;padding:0}
 .hist li{padding:11px 14px;border-bottom:1px solid var(--line);font:12px/1.5 var(--mono)}
 .hist li:last-child{border-bottom:0}
@@ -183,7 +193,6 @@ function size(n) {
 }
 function short(s, a, b) { s = String(s || ""); return s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s; }
 function lead(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n) + "\u2026" : s; }
-function displayPath(p) { const m = /^(blobs\/sha256-)([0-9a-f]{64})$/.exec(String(p)); return m ? m[1] + m[2].slice(0, 12) + "\u2026" : String(p); }
 function shortAddr(a) { return short(a, 6, 4); }
 function ago(seconds) {
   if (!Number.isFinite(seconds)) return "";
@@ -289,7 +298,7 @@ function filtered() {
   const byName = (a, b) => String(a.name).localeCompare(String(b.name));
   const live = (e) => (e.revoked ? 1 : 0);
   if (state.sort === "seeded") list.sort((a, b) => live(a) - live(b) || b.seeders - a.seeders || (b.upstreamVerified === true) - (a.upstreamVerified === true) || byName(a, b));
-  else if (state.sort === "recent") list.sort((a, b) => lastBlock(b) - lastBlock(a) || byName(a, b));
+  else if (state.sort === "recent") list.sort((a, b) => firstBlock(b) - firstBlock(a) || byName(a, b));
   else if (state.sort === "name") list.sort(byName);
   else if (state.sort === "size") list.sort((a, b) => b.totalSize - a.totalSize || byName(a, b));
   return list;
@@ -303,9 +312,9 @@ function rowFor(e) {
     h("div", { class: "meta" },
       h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
       h("span", { text: size(e.totalSize) }),
-      h("span", { text: e.license, title: e.licenseRedistributable ? "Licence permits redistribution" : "Licence may restrict redistribution" }),
+      h("span", { title: e.licenseRedistributable ? "Licence permits redistribution" : "Licence may restrict redistribution" }, h("span", { class: "muted" }, "licence "), e.license),
       h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
-      h("span", { text: publishedText(lastBlock(e)), title: "Latest manifest at block " + lastBlock(e) }),
+      h("span", { text: "published " + publishedText(firstBlock(e)), title: "First published at block " + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
     ),
   );
   a.addEventListener("click", (ev) => {
@@ -322,7 +331,7 @@ function renderList() {
   const search = h("input", { class: "search", type: "search", placeholder: "Search models, licences, publishers, filesId…", value: state.q, "aria-label": "Search models", autocomplete: "off", spellcheck: "false" });
   search.addEventListener("input", () => { state.q = search.value.slice(0, 200); writeQuery(); paintRows(); });
   const sort = h("select", { "aria-label": "Sort" },
-    [["seeded", "Most seeded"], ["recent", "Recently published"], ["name", "Name"], ["size", "Size"]].map(([v, t]) => h("option", { value: v, selected: state.sort === v }, t)));
+    [["seeded", "Most seeded"], ["recent", "Recently published"], ["name", "Name"], ["size", "Largest first"]].map(([v, t]) => h("option", { value: v, selected: state.sort === v }, t)));
   sort.addEventListener("change", () => { state.sort = sort.value; writeQuery(); paintRows(); });
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Format" });
   for (const [v, t] of [["all", "All"], ["files", "GGUF"], ["repo", "Repo snapshot"], ["ollama", "Ollama"]]) {
@@ -385,7 +394,9 @@ function fileRole(f) {
 }
 
 function card(title, sub, ...body) {
-  return h("section", { class: "card" }, h("h2", null, h("span", { text: title }), sub ? h("small", { text: sub }) : null), ...body);
+  const key = typeof sub === "object" && sub && !(sub instanceof Node) ? sub : null;
+  if (key) sub = key.sub;
+  return h("section", { class: "card" + (key ? " " + key.cls : "") }, h("h2", null, h("span", { text: title }), sub ? h("small", { text: sub }) : null), ...body);
 }
 
 async function renderModel(filesId) {
@@ -423,17 +434,19 @@ async function renderModel(filesId) {
   );
 
   // Files
+  // Ollama blobs are named by their hash, which the SHA-256 column already shows: name them by role.
   const rows = files.map((f) => h("tr", null,
-    h("td", { class: "path", text: displayPath(f.path), title: f.path }),
+    /^blobs\/sha256-[0-9a-f]{64}$/.test(String(f.path))
+      ? h("td", { class: "path", title: f.path }, fileRole(f), h("span", { class: "muted", text: "Ollama blob" }))
+      : h("td", { class: "path", title: f.path }, String(f.path), h("span", { class: "muted", text: fileRole(f), title: f.mediaType })),
     h("td", { class: "num", text: size(f.size) }),
-    h("td", { class: "nowrap", text: fileRole(f), title: f.mediaType }),
     h("td", { class: "nowrap", title: f.sha256 }, lead(f.sha256, 10), copyButton(f.sha256, "SHA-256")),
     h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), served.has(f.torrent.infohash) ? h("span", { class: "muted", title: "This indexer serves the .torrent metadata (not the file)" }, " · .torrent") : null] : h("span", { class: "muted" }, "none")),
   ));
-  const filesCard = card("Files", "SHA-256 signed by the publisher",
+  const filesCard = card("Files", { cls: "c-files", sub: "SHA-256 signed by the publisher" },
     h("div", { class: "scroll" }, h("table", null,
-      h("thead", null, h("tr", null, ["Path", "Size", "Role", "SHA-256", "Infohash"].map((t, i) => h("th", { class: i === 1 ? "num" : null, text: t })))),
-      h("tbody", null, rows.length ? rows : h("tr", null, h("td", { colspan: "5", class: "muted", text: "No files listed." }))),
+      h("thead", null, h("tr", null, ["File", "Size", "SHA-256", "Torrent"].map((t, i) => h("th", { class: i === 1 ? "num" : null, text: t })))),
+      h("tbody", null, rows.length ? rows : h("tr", null, h("td", { colspan: "4", class: "muted", text: "No files listed." }))),
     )));
 
   // Manifests and revocations
@@ -456,23 +469,32 @@ async function renderModel(filesId) {
       why.map((r) => h("div", { class: "reason" }, "Revocation reason: ", h("span", { text: r.body.reason || "(none given)" }))),
     );
   });
-  const histCard = card("Manifests", (e.manifests || []).length + " signed on-chain", h("ul", { class: "hist" }, hist));
+  // Show the manifest that names the model (and any revocations) up front; repeat signatures fold away.
+  const sorted = (e.manifests || []).slice().sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+  const keep = sorted.map((m, i) => m.manifestHash === e.manifestHash || m.revoked || m.name !== e.name || m.license !== e.license);
+  const shown = hist.filter((_, i) => keep[i]);
+  const folded = hist.filter((_, i) => !keep[i]);
+  const histCard = card("Manifests", { cls: "c-hist", sub: sorted.length + " signed on-chain" },
+    h("ul", { class: "hist" }, shown.length ? shown : hist.slice(0, 1)),
+    folded.length && shown.length ? h("details", { class: "more" },
+      h("summary", null, folded.length + " more signature" + (folded.length === 1 ? "" : "s") + " with the same name and licence"),
+      h("ul", { class: "hist" }, folded)) : null);
 
   // Sidebar: get it, upstream, seeders, identity
   const pullCmd = "halo-share pull " + e.filesId + " --indexer " + ORIGIN_BASE;
-  const getCard = card("Get it", null, h("div", { class: "body get" },
+  const getCard = card("Get it", { cls: "c-get", sub: null }, h("div", { class: "body get" },
     h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the upstream repository; every file is checked against the signed SHA-256 before it is installed."),
     h("div", { class: "step", text: "Halo Models app" }),
     h("p", null, "Open the Halo Models app, go to Catalog and search for ", h("b", { text: e.name }), ", or paste the model id:"),
     h("div", { class: "cmd" }, h("code", { text: e.filesId }), copyButton(e.filesId, "model id")),
     h("div", { class: "step", text: "Command line" }),
-    h("div", { class: "cmd" }, h("code", { text: pullCmd }), copyButton(pullCmd, "command")),
+    h("div", { class: "cmd" }, h("code", { text: pullCmd.replace(" --indexer ", "\n--indexer ") }), copyButton(pullCmd, "command")),
     e.revoked ? h("p", { class: "err" }, "Every manifest for these files was revoked by its publisher. Clients warn before installing it.") : null,
   ));
   const verdict = e.upstreamVerified === true ? ["b-ok", "Every file matches this upstream release, checked by this indexer. The app checks again on your machine."]
     : e.upstreamVerified === false ? ["b-err", "This indexer fetched the upstream listing and the files do not match it."]
     : ["b-warn", up ? "Not checked by this indexer yet (or the upstream could not be reached)." : "The publisher declared no upstream, so nothing official to compare against."];
-  const upCard = card("Upstream", link ? link.host : null, h("div", { class: "body" },
+  const upCard = card("Upstream", { cls: "c-up", sub: link ? link.host : null }, h("div", { class: "body" },
     up ? h("dl", { class: "kv" },
       h("dt", null, "repo"), h("dd", null, link ? h("a", { href: link.url, rel: "noopener noreferrer nofollow", target: "_blank", text: link.label }) : h("span", { text: up.repo })),
       h("dt", null, "commit"), h("dd", { title: up.revision || "" }, up.revision ? lead(up.revision, 12) : "?"),
@@ -481,12 +503,12 @@ async function renderModel(filesId) {
   ));
   const seeders = d.seeders || [];
   const now = Date.now() / 1000;
-  const seedCard = card("Seeders", seeders.length ? e.seeders + " passed in the last 30 min" : null,
+  const seedCard = card("Seeders", { cls: "c-seed", sub: seeders.length ? e.seeders + " passed in the last 30 min" : null },
     seeders.length ? h("ul", { class: "hist" }, seeders.slice(0, 50).map((s) => h("li", null, h("div", { class: "line1" },
       addr(s.address),
       s.passedAt ? h("span", { class: "seeded", text: "challenge passed " + ago(now - s.passedAt) }) : h("span", { class: "muted", text: "proven, not challenged yet" }),
     )))) : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the upstream or the DHT."));
-  const idCard = card("Identity", null, h("div", { class: "body" }, h("dl", { class: "kv" },
+  const idCard = card("Identity", { cls: "c-id", sub: null }, h("div", { class: "body" }, h("dl", { class: "kv" },
     h("dt", null, "filesId"), h("dd", { title: e.filesId }, short(e.filesId, 10, 6), copyButton(e.filesId, "filesId")),
     h("dt", null, "manifest"), h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "manifest hash")),
     h("dt", null, "publishers"), h("dd", null, (e.publishers || []).map((p) => h("div", null, addr(p)))),
