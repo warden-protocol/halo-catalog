@@ -380,6 +380,16 @@ async function run(win) {
   assert.equal((await js("window.haloModels.transferStats()")).downloadLimit, 5000000);
   assert.match(await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, uploadLimit: -5 })).then(() => 'saved', (e) => e.message)"), /upload limit/);
   await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 0, uploadLimit: 0 }))");
+  // Sections open at the top, not at the previous section's scroll position; ⌘1–⌘6 switch sections.
+  await js("document.querySelector('[data-tab=settings]').click()");
+  await waitFor(() => js("document.getElementById('content').scrollHeight > document.getElementById('content').clientHeight + 200"), "settings is scrollable");
+  await js("document.getElementById('content').scrollTop = 600");
+  await js("document.querySelector('[data-tab=downloads]').click()");
+  await waitFor(() => js("!!document.querySelector('#downloads')"), "downloads after scroll");
+  assert.equal(await js("document.getElementById('content').scrollTop"), 0, "a new section opens at the top");
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }))");
+  await waitFor(() => js("document.querySelector('[data-tab=models]').classList.contains('active')"), "⌘1 opens My models");
+  await js("document.querySelector('[data-tab=downloads]').click()");
   assert.equal(typeof (await js("window.haloModels.downloadDirSyncsToICloud()")), "boolean");
   const t = await js("window.haloModels.transferStats()");
   assert.equal(typeof t.downloadRate, "number");

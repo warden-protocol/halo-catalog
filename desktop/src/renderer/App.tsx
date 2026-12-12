@@ -8,7 +8,7 @@ import { GetModelScreen } from "./screens/GetModel.js";
 import { ModelsScreen } from "./screens/Models.js";
 import { SettingsScreen } from "./screens/Settings.js";
 import { formatRate, useTransferStats } from "./transfers.js";
-import { api, errorText, shortAddress } from "./ui.js";
+import { api, errorText, Icon, shortAddress } from "./ui.js";
 
 type Tab = "models" | "get" | "discover" | "downloads" | "activity" | "settings";
 
@@ -42,6 +42,19 @@ export function App() {
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [tab]);
+  // ⌘1–⌘6 jump between sections, in sidebar order (no animation: it's a keyboard action).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const i = Number(e.key) - 1;
+      const t = TABS[i];
+      if (!t) return;
+      e.preventDefault();
+      setTabState(t.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [welcomed, setWelcomed] = useState(readWelcomed);
   const [ollama, setOllama] = useState<OllamaStatus | null>(null);
   const [wallet, setWallet] = useState<WalletInfo | null>(null);
@@ -98,6 +111,7 @@ export function App() {
               className={`nav-item${tab === t.id ? " active" : ""}`}
               aria-current={tab === t.id ? "page" : undefined}
               onClick={() => setTab(t.id)}
+              title={`${t.label} (⌘${TABS.indexOf(t) + 1})`}
             >
               <span className="nav-label">
                 {t.label}
@@ -111,10 +125,10 @@ export function App() {
         </nav>
         <button type="button" className="net-meter" onClick={() => setTab("downloads")} title="Download and upload speed. Open Downloads for details.">
           <span>
-            <span className="net-dot net-dot-down" aria-hidden="true" />↓ {formatRate(stats?.downloadRate ?? 0)}
+            <span className="net-dot net-dot-down" aria-hidden="true" /><Icon name="down" label="Download" /> {formatRate(stats?.downloadRate ?? 0)}
           </span>
           <span>
-            <span className="net-dot net-dot-up" aria-hidden="true" />↑ {formatRate(stats?.uploadRate ?? 0)}
+            <span className="net-dot net-dot-up" aria-hidden="true" /><Icon name="up" label="Upload" /> {formatRate(stats?.uploadRate ?? 0)}
           </span>
         </button>
         <div className="sidebar-foot">

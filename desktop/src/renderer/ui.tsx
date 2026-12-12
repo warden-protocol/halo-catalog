@@ -95,8 +95,28 @@ export function Progress({ value, total }: { value: number; total: number }) {
   const pct = total > 0 ? Math.min(100, (value / total) * 100) : 0;
   return (
     <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-      <div className="progress-fill" style={{ width: `${pct}%` }} />
+      {/* scaleX instead of width: no layout work on every progress tick */}
+      <div className="progress-fill" style={{ transform: `scaleX(${pct / 100})` }} />
     </div>
+  );
+}
+
+const ICON_PATHS = {
+  back: ["M14.5 6l-6 6 6 6"],
+  forward: ["M9.5 6l6 6-6 6"],
+  down: ["M12 5v14", "M6.5 13.5L12 19l5.5-5.5"],
+  up: ["M12 19V5", "M6.5 10.5L12 5l5.5 5.5"],
+  heart: ["M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"],
+} as const;
+
+/** Small drawn icons, one stroke weight, coloured by the text around them. */
+export function Icon({ name, label }: { name: keyof typeof ICON_PATHS; label?: string }) {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      {ICON_PATHS[name].map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
   );
 }
 

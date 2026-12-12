@@ -70,6 +70,8 @@
   --heading-width: 125%;
 
   /* Shape */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --radius-tag: 6px;
   --radius-control: 10px;
   --radius-panel: 16px;
@@ -190,9 +192,11 @@ p {
   cursor: pointer;
   font: inherit;
 }
-.nav-item:hover {
-  color: var(--ink);
-  background: var(--wash);
+@media (hover: hover) and (pointer: fine) {
+  .nav-item:hover {
+    color: var(--ink);
+    background: var(--wash);
+  }
 }
 .nav-item.active {
   background: var(--paper);
@@ -315,6 +319,13 @@ p {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    transform 160ms var(--ease-out),
+    border-color 150ms ease,
+    filter 150ms ease;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .btn:disabled {
   opacity: 0.4;
@@ -324,16 +335,20 @@ p {
   background: var(--action);
   color: var(--on-action);
 }
-.btn-primary:hover:not(:disabled) {
-  filter: brightness(0.94);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(0.94);
+  }
 }
 .btn-ghost {
   background: var(--paper);
   border-color: var(--border);
   color: var(--ink);
 }
-.btn-ghost:hover:not(:disabled) {
-  border-color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost:hover:not(:disabled) {
+    border-color: var(--ink);
+  }
 }
 .btn-small {
   min-height: 30px;
@@ -372,7 +387,9 @@ p {
   cursor: pointer;
   padding: 0;
   flex: none;
-  transition: background 0.2s, border-color 0.2s;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 .toggle .knob {
   position: absolute;
@@ -383,7 +400,7 @@ p {
   border-radius: 50%;
   background: var(--paper);
   border: 1px solid var(--border);
-  transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.4, 1);
+  transition: transform 180ms var(--ease-out);
 }
 .toggle.on {
   background: var(--action);
@@ -755,7 +772,8 @@ p {
 .progress-fill {
   height: 100%;
   background: var(--action);
-  transition: width 0.4s ease;
+  transform-origin: left center;
+  transition: transform 200ms linear;
 }
 .dl,
 .installed {
@@ -866,6 +884,8 @@ legend {
 }
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   background: var(--wash);
   border: 1px solid var(--panel-border);
   border-radius: var(--radius-control);
@@ -876,6 +896,7 @@ legend {
   border: 1px solid transparent;
   background: transparent;
   color: var(--slate);
+  white-space: nowrap;
   padding: 7px 14px;
   border-radius: 7px;
   font: inherit;
@@ -1386,9 +1407,11 @@ details summary {
   border-radius: var(--radius-control);
   overflow: hidden;
 }
-.card.model-row:hover {
-  border-color: var(--border);
-  background: var(--mist);
+@media (hover: hover) and (pointer: fine) {
+  .card.model-row:hover {
+    border-color: var(--border);
+    background: var(--mist);
+  }
 }
 .model-row-btn {
   width: 100%;
@@ -1549,8 +1572,10 @@ details summary {
   white-space: nowrap;
   cursor: pointer;
 }
-.page-tab:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .page-tab:hover {
+    color: var(--ink);
+  }
 }
 .page-tab.on {
   color: var(--ink);
@@ -1961,4 +1986,75 @@ details summary {
   padding-top: 10px;
   border-top: 1px solid var(--line);
   line-height: 1.5;
+}
+
+/* Motion: quick, quiet, and only where it explains something */
+.icon {
+  width: 1em;
+  height: 1em;
+  flex: none;
+  vertical-align: -0.125em;
+}
+.nav-item {
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+.page-tab,
+.variant,
+.seg button,
+.segmented button {
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+/* Messages and confirmation panels arrive with a short fade instead of popping in. */
+.notice,
+.panel {
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+/* Opening a model page ties it to the list it came from; going back is instant. */
+.model-page {
+  animation: page-enter 200ms var(--ease-out) both;
+}
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+  .notice,
+  .panel {
+    transition: opacity 150ms ease;
+    @starting-style {
+      transform: none;
+    }
+  }
+  .model-page {
+    animation: page-fade 150ms ease both;
+  }
+}
+@keyframes page-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Folder paths and other long values wrap inside their panel instead of running past it. */
+.field small,
+.use-panel small,
+.panel small {
+  overflow-wrap: anywhere;
 }

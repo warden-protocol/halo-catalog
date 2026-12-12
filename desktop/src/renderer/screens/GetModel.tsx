@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
-import { api, CopyButton, errorText, formatBytes, Notice, Progress } from "../ui.js";
+import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress } from "../ui.js";
 import { LICENSES } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -191,7 +191,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       {error && <Notice tone="error">{error}</Notice>}
       {view?.suggest && (
         <button type="button" className="btn btn-ghost" data-open-repo={view.suggest} onClick={() => onOpen(view.suggest!)} disabled={busy === view.suggest}>
-          {busy === view.suggest ? "Opening…" : `Open ${view.suggest} →`}
+          {busy === view.suggest ? "Opening…" : <>Open {view.suggest} <Icon name="forward" /></>}
         </button>
       )}
       <h3 className="section-title">{view?.popular ? "Popular right now" : query.trim() ? (searching ? "Searching…" : `Results for “${query.trim()}”`) : "Loading…"}</h3>
@@ -261,7 +261,7 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
           )}
         </div>
         <div className="small muted">
-          {item.params ? `${paramsLabel(item.params)} params · ` : ""}↓ {compact(item.downloads)} · ♥ {compact(item.likes)}
+          {item.params ? `${paramsLabel(item.params)} params · ` : ""}<Icon name="down" label="Downloads" /> {compact(item.downloads)} · <Icon name="heart" label="Likes" /> {compact(item.likes)}
           {item.lastModified ? ` · ${updated(item.lastModified)}` : ""}
         </div>
       </div>
@@ -278,7 +278,7 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
             {f === "gguf" ? "GGUF" : "safetensors"}
           </span>
         ))}
-        <span className="small muted">{busy ? "Opening…" : "Open →"}</span>
+        <span className="small muted open-hint">{busy ? "Opening…" : <>Open <Icon name="forward" /></>}</span>
       </div>
     </li>
   );
@@ -349,7 +349,7 @@ function ListingPanel({ listing, downloads, onBack }: { listing: SourceListingVi
     <div className="listing" data-listing={listing.key}>
       <div className="listing-head">
         <button type="button" className="link small" onClick={onBack}>
-          ← Back
+          <Icon name="back" /> Back
         </button>
         <div>
           <div className="model-name">{listing.repo}</div>

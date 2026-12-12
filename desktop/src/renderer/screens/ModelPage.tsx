@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { CatalogItem, DownloadStatus, GetTarget, IndexerConsistency, ModelDetailView, ReadmeView, UpstreamRefView, VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
-import { api, CopyButton, errorText, formatBytes, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
+import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
 import { FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, publishedText, SizeChip, upstreamLabel } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -102,7 +102,7 @@ export function ModelPage({
     <section className="screen screen-wide model-page" id="discover" data-page="model" data-files-id={item.filesId}>
       <div className="model-page-top">
         <button type="button" className="link small back-link" data-action="back" onClick={onBack}>
-          ← Halo Catalog
+          <Icon name="back" /> Halo Catalog
         </button>
       </div>
       <header className="model-head">
@@ -344,7 +344,7 @@ function UsePanel({
         </div>
       )}
       <button type="button" className="link small" data-action="open-downloads" onClick={onOpenDownloads}>
-        See all downloads →
+        See all downloads <Icon name="forward" />
       </button>
       {vouch}
     </aside>
