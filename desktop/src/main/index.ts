@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safe
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
+import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type VouchStatus } from "../shared/api.js";
 import { Core, hubLink } from "./core.js";
 import { TokenStore } from "./secrets.js";
 import { SettingsStore, syncsToICloud } from "./settings.js";
@@ -56,6 +56,7 @@ async function main() {
       );
     },
     onDownload: (status: DownloadStatus) => send(IPC.downloadEvent, status),
+    onVouch: (status: VouchStatus) => send(IPC.vouchEvent, status),
   });
 
   void core.applySpeedLimits();
@@ -314,7 +315,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
   handle(IPC.openHubLink, async (raw) => {
     // Only https pages on Hugging Face or ModelScope; anything else from a model card is refused.
     const url = typeof raw === "string" ? hubLink(raw) : null;
-    if (!url) throw new Error("Only Hugging Face and ModelScope links open from here.");
+    if (!url) throw new Error("Only Hugging Face, ModelScope and Ollama library links open from here.");
     await shell.openExternal(url);
   });
   handle(IPC.findSource, (id) => {
@@ -393,6 +394,16 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     syncLoginItem(next.startAtLogin);
     await core.applySettings(prev, next);
     return next;
+  });
+  handle(IPC.vouch, (filesId, manifestHash) => {
+    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    if (typeof manifestHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(manifestHash)) throw new Error("Bad request");
+    return core.vouch(filesId, manifestHash);
+  });
+  handle(IPC.addSource, async (id) => {
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    await core.addSource(id);
+    return core.listModels();
   });
   handle(IPC.copy, (text) => {
     if (typeof text !== "string" || text.length > 4096) throw new Error("Bad request");

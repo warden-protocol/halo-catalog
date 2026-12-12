@@ -7,11 +7,12 @@
  *   npm run test:e2e      (needs ~/.foundry/bin/anvil)
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Wallet } from "ethers";
+import { JsonRpcProvider, parseEther, Wallet } from "ethers";
 import { Core } from "../src/main/core.js";
 import { DEFAULT_SETTINGS } from "../src/main/settings.js";
 import type { Settings } from "../src/shared/api.js";
@@ -64,7 +65,9 @@ function makeCore(dataDir: string, settings: Settings, key: string) {
 
 async function consumer() {
   const settings: Settings = JSON.parse(process.env.E2E_SETTINGS!);
-  const core = makeCore(process.env.E2E_DATA!, settings, Wallet.createRandom().privateKey);
+  const myKey = Wallet.createRandom().privateKey;
+  const me = new Wallet(myKey).address;
+  const core = makeCore(process.env.E2E_DATA!, settings, myKey);
   // First without trusting anyone: unverified, so the download stops and asks for confirmation.
   const publisher = settings.trusted[0]!;
   settings.trusted = [];
@@ -80,6 +83,30 @@ async function consumer() {
   }, "unverified gate");
   if (!gated.needsConfirm) throw new Error(`expected the unverified gate, got ${gated.message}`);
   console.log(`  consumer: unverified model needs confirmation (${gated.message})`);
+
+  // Vouch from this app's wallet. With no ETH for gas it says how to fund the wallet.
+  let page = await core.modelDetail(item.filesId);
+  if (!page.vouch.available || page.vouch.vouchedBy.length !== 0 || page.vouch.mine !== "none") throw new Error(`should be able to vouch: ${JSON.stringify(page.vouch)}`);
+  const broke = await core.vouch(item.filesId, page.vouch.manifestHash).then(() => "sent", (e: Error) => e.message);
+  if (!/ETH on Base.*Settings/.test(broke)) throw new Error(`expected a funding message, got ${broke}`);
+  const provider = new JsonRpcProvider(settings.rpcUrl);
+  const funder = new Wallet(ANVIL_KEYS[0]!, provider);
+  await (await funder.sendTransaction({ to: me, value: parseEther("0.01") })).wait();
+  provider.destroy();
+  // Trusting your own address: your vouch makes it Verified for you at once, before the indexer lists it.
+  settings.trusted = [{ address: me, label: "Me" }];
+  const vouched = await core.vouch(item.filesId, page.vouch.manifestHash);
+  if (!/^0x[0-9a-f]{64}$/.test(vouched.txHash)) throw new Error("no vouch transaction");
+  page = await core.modelDetail(item.filesId);
+  if (!page.verified || page.reason !== "trusted" || !page.vouch.vouchedBy.some((v) => v.you && v.trusted) || page.vouch.available) throw new Error(`own vouch should count now: ${JSON.stringify(page.vouch)}`);
+  console.log(`  consumer: vouched (${page.vouch.mine}); verified for a user who trusts this wallet`);
+  const again = await core.vouch(item.filesId, page.vouch.manifestHash).then(() => "sent", (e: Error) => e.message);
+  if (!/already vouched/.test(again)) throw new Error(`a second vouch should be refused: ${again}`);
+  // Once the indexer lists it, it's confirmed and comes from the indexer.
+  await waitFor(async () => (await core.modelDetail(item!.filesId)).vouch.mine === "confirmed", "vouch indexed", 30_000);
+  cat = await core.catalog("");
+  if (cat.items.find((i) => i.filesId === item!.filesId)?.trust.kind !== "trusted") throw new Error("catalog should show it verified through the vouch");
+  console.log("  consumer: vouch confirmed by the indexer");
   // Trusting the publisher makes it verified (and it names the model).
   settings.trusted = [publisher];
   cat = await core.catalog("");
@@ -197,6 +224,38 @@ async function main() {
     });
     const code = await new Promise<number | null>((r) => child.on("exit", r));
     if (code !== 0) throw new Error(`consumer exited ${code}`);
+
+    // "Add its official source": the plain GGUF was published without one (its folder, org/Tiny-GGUF,
+    // only suggests a repo). Once Hugging Face confirms every file (stubbed here), My models offers
+    // to add it, and the republished listing keeps the name and licence and verifies the files.
+    const ggufBytesA = readFileSync(join(folderA, "e2e-tiny-Q4_K_M.gguf"));
+    const sha = createHash("sha256").update(ggufBytesA).digest("hex");
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("https://huggingface.co/api/models/org/Tiny-GGUF/revision/"))
+        return new Response(JSON.stringify({ id: "org/Tiny-GGUF", sha: "a".repeat(40), siblings: [{ rfilename: "e2e-tiny-Q4_K_M.gguf", lfs: { sha256: sha, size: ggufBytesA.length } }] }), { status: 200 });
+      return realFetch(input, init);
+    }) as typeof fetch;
+    settingsA.trusted = []; // as someone who trusts nobody sees it
+    const offered = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && x.addSource), "add-source offered", 60_000);
+    if (!/Hugging Face org\/Tiny-GGUF @ aaaaaaa/.test(offered.addSource!.label) || offered.officialSource !== offered.addSource!.label) throw new Error(`bad source ${JSON.stringify(offered)}`);
+    console.log(`Core A: My models offers "Add its official source" (${offered.addSource!.label})`);
+    const ggufItem = (await a.catalog("")).items.find((i) => i.filesId === offered.filesId)!;
+    if (ggufItem.verified) throw new Error("should be unverified before the source is added");
+    await a.addSource(fm.id);
+    const added = (await a.listModels()).find((x) => x.id === fm.id)!;
+    if (added.sourceState !== "done") throw new Error(`add source failed: ${added.sourceMessage}`);
+    const after = await waitFor(async () => {
+      const d = await a.modelDetail(offered.filesId!);
+      return d.manifests.length === 2 ? d : null;
+    }, "republished manifest indexed", 30_000);
+    if (!after.verified || after.reason !== "upstream" || after.name !== ggufItem.name || after.license !== ggufItem.license) throw new Error(`should be verified with the same name/licence: ${JSON.stringify({ v: after.verified, r: after.reason, n: after.name, l: after.license })}`);
+    if (!after.manifests[1]!.upstream?.includes("org/Tiny-GGUF")) throw new Error("the new manifest should name the source");
+    if ((await a.listModels()).find((x) => x.id === fm.id)?.addSource) throw new Error("no longer offered once added");
+    console.log(`Core A: republished with its source; verified (${after.upstream?.detail}), name and licence unchanged`);
+    globalThis.fetch = realFetch;
+    settingsA.trusted = [{ address: new Wallet(ANVIL_KEYS[1]!).address, label: "Core A" }];
 
     const pts = await waitFor(async () => {
       const act = await a.activity(new Wallet(ANVIL_KEYS[1]!).address);

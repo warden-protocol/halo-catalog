@@ -11,7 +11,7 @@ import { writeFileAtomic } from "../../../src/atomic.js";
 import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import { join } from "node:path";
-import { formatEther, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
+import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../../../src/api.js";
 import { IndexerClient } from "../../../src/client.js";
 import { publishModel } from "../../../src/commands/publish.js";
@@ -34,7 +34,24 @@ import { fetchFollow } from "../../../src/download.js";
 import { MODELSCOPE_ORIGIN, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
 import { hfHubCache } from "../../../src/hfcache.js";
 import { repoFolderName, type InstallTarget } from "../../../src/install.js";
-import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, upstreamOf, type GgufFileInput, type ModelManifestBody, type RepoUpstream, type SignedManifest, type Upstream } from "../../../src/manifest.js";
+import {
+  buildOllamaManifest,
+  computeFilesId,
+  licenseIsRedistributable,
+  ollamaUpstreamName,
+  toGgufUpstream,
+  toRepoUpstream,
+  upstreamLabel,
+  upstreamOf,
+  type GgufFileInput,
+  type GgufUpstream,
+  type ModelManifestBody,
+  type RepoUpstream,
+  type SignedManifest,
+  type UpstreamInfo,
+} from "../../../src/manifest.js";
+import { confirmHfFiles, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
+import { assertRegistryContract, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
 import { lookalikeWarning } from "../../../src/lookalike.js";
 import { checkUpstream } from "../../../src/indexer/witness.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
@@ -47,6 +64,7 @@ import {
   trustLabel,
   trustMap,
   unverifiedExplanation,
+  upstreamManifest,
   verifiedSet,
   type TrustMap,
   type UpstreamCheck,
@@ -102,6 +120,8 @@ import type {
   SourceListingView,
   SourceLookupRequest,
   TransferStats,
+  VouchStatus,
+  VouchView,
 } from "../shared/api.js";
 import { modelFoldersOf } from "./settings.js";
 
@@ -116,6 +136,8 @@ export interface CoreOptions {
   signer: () => Promise<AppWallet>;
   onModelsChanged: () => void;
   onDownload: (status: DownloadStatus) => void;
+  /** Progress of a vouch (an on-chain attestation from this app's wallet). */
+  onVouch?: (status: VouchStatus) => void;
   /** Hugging Face token for gated models (sent to huggingface.co only). */
   hfToken?: () => string | undefined;
   /** Add a folder to the scanned model folders (after saving a model there). */
@@ -126,13 +148,13 @@ export interface CoreOptions {
 /** A plain GGUF model installed into Ollama by this app (from peers or Hugging Face): how to share it as files again. */
 interface GgufRecord {
   files: Array<{ fileName: string; sha256: string; size: number; mediaType: typeof MEDIA_MODEL | typeof MEDIA_PROJECTOR }>;
-  upstream?: Upstream;
+  upstream?: GgufUpstream;
 }
 
 /** What a local model is shared as. */
 type ShareSource =
   | { kind: "ollama"; id: string; name: string; size: number }
-  | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: Upstream; folder?: LocalGgufModel; record?: GgufRecord }
+  | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: GgufUpstream; folder?: LocalGgufModel; record?: GgufRecord }
   | { kind: "repo"; id: string; name: string; size: number; upstream?: RepoUpstream; repo: LocalRepoModel };
 
 interface ShareEntry {
@@ -144,6 +166,19 @@ interface ShareEntry {
 
 /** Gas a publish needs, generously: the manifest JSON goes on-chain as calldata. */
 const PUBLISH_GAS_ALLOWANCE = 1_500_000n;
+/** Gas an attestation (a vouch) needs, generously: two hashes, one event. */
+const ATTEST_GAS_ALLOWANCE = 120_000n;
+
+/** A vouch this app's wallet sent: kept until an indexer lists it, so it counts at once. */
+interface MyVouch {
+  filesId: string;
+  manifestHash: string;
+  txHash: string;
+  at: number;
+}
+
+/** A file of a local model, as the upstream checks need it. */
+type ModelFile = { path: string; sha256: string; size: number; mediaType: string };
 const OLLAMA_API = process.env.OLLAMA_HOST
   ? process.env.OLLAMA_HOST.startsWith("http")
     ? process.env.OLLAMA_HOST
@@ -185,6 +220,19 @@ export class Core {
   private folderScan: { at: number; key: string; models: LocalGgufModel[]; repos: LocalRepoModel[]; missing: string[] } | null = null;
   private hfListings = new Map<string, HfListing>();
   private sourceListings = new Map<string, SourceListing>();
+  /** Confirmed upstreams by file SHA-256 (downloads, and sources inferred and checked by hash). */
+  private readonly provenance: ProvenanceStore;
+  /** Local models whose source was looked for this session (inferred in the background, once). */
+  private inferTried = new Set<string>();
+  /** Which manifest's upstream a catalog entry was checked against (filesId → manifestHash). */
+  private upstreamHashByFiles = new Map<string, string>();
+  /** "Add its official source" progress per local model. */
+  private sourceStates = new Map<string, { state: "publishing" | "done" | "error"; message: string | null }>();
+  private readonly vouchesFile: string;
+  private myVouches = new Map<string, MyVouch>();
+  private vouchesLoaded: Promise<void>;
+  private vouching = new Set<string>();
+  private walletAddress: string | null = null;
 
   constructor(private readonly opts: CoreOptions) {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
@@ -193,6 +241,15 @@ export class Core {
     this.linkDir = join(opts.dataDir, "seed-links");
     this.recordsFile = join(opts.dataDir, "gguf-installs.json");
     this.upstreamFile = join(opts.dataDir, "upstream-checks.json");
+    this.provenance = new ProvenanceStore(join(opts.dataDir, "sources.json"));
+    void this.provenance.load();
+    this.vouchesFile = join(opts.dataDir, "vouches.json");
+    this.vouchesLoaded = readFile(this.vouchesFile, "utf8").then(
+      (raw) => {
+        for (const v of Object.values(JSON.parse(raw) as Record<string, MyVouch>)) if (v && typeof v.manifestHash === "string") this.myVouches.set(v.manifestHash.toLowerCase(), v);
+      },
+      () => {},
+    );
     this.upstreamLoaded = readFile(this.upstreamFile, "utf8").then(
       (raw) => {
         for (const [k, v] of Object.entries(JSON.parse(raw) as Record<string, { check: UpstreamCheck | null; at: number }>)) {
@@ -341,15 +398,145 @@ export class Core {
     return record.files.map((f) => ({ ...f, path: blobPath(this.root, `sha256:${f.sha256}`) }));
   }
 
+  // ── Where files came from ───────────────────────────────────────────────
+
+  private async myAddress(): Promise<string> {
+    this.walletAddress ??= getAddress((await this.opts.signer()).address);
+    return this.walletAddress;
+  }
+
+  /** Remember a confirmed upstream for these files (by SHA-256). Never throws. */
+  private async rememberSource(files: Array<{ sha256: string }>, upstream: AnyUpstream | UpstreamInfo | undefined | null): Promise<void> {
+    if (!upstream || !files.length) return;
+    await this.provenance.record(files, upstream).catch((e: Error) => this.log(`saving sources: ${e.message}`));
+  }
+
+  /**
+   * A local model's files with their SHA-256. Free for Ollama models, app installs, Hugging Face
+   * cache blobs and files hashed before; other files are only hashed when `hash` is set (null otherwise).
+   */
+  private async modelFiles(src: ShareSource, hash: boolean): Promise<ModelFile[] | null> {
+    if (src.kind === "ollama") {
+      const { manifest } = await readOllamaManifest(this.root, parseModelName(src.name));
+      return [manifest.config, ...manifest.layers].map((l) => ({ path: `blobs/sha256-${digestHex(l.digest)}`, sha256: digestHex(l.digest), size: l.size, mediaType: l.mediaType }));
+    }
+    await this.hashCacheLoaded;
+    if (src.kind === "files") {
+      if (!src.record && !hash && !hashesKnown(src.folder!, this.hashCache)) return null;
+      return (await this.filesInputs(src)).map((f) => ({ path: f.fileName, sha256: f.sha256!, size: f.size, mediaType: f.mediaType }));
+    }
+    if (!hash && !repoHashesKnown(src.repo, this.hashCache)) return null;
+    return (await this.repoInputs(src)).map((f) => ({ path: f.path, sha256: f.sha256!, size: f.size, mediaType: "" }));
+  }
+
+  /**
+   * A confirmed upstream for a local model: one remembered for every one of its files (downloads
+   * made by this app record theirs), else, with `infer`, one suggested by where it sits and then
+   * checked file by file against that release: the Hugging Face cache (org/name@commit), LM Studio
+   * or the download folder (<org>/<repo>/…, at the repo's current commit), the Ollama library (by
+   * name). Nothing unconfirmed is ever returned or recorded.
+   */
+  private async resolveSource(src: ShareSource, files: ModelFile[], infer: boolean): Promise<UpstreamInfo | null> {
+    if (!files.length) return null;
+    const known = await this.provenance.lookup(files);
+    if (known && !(src.kind === "repo" && known.source === "ollama")) return known;
+    if (src.kind === "files" && src.record?.upstream) {
+      // Installed into Ollama by this app, checked against that source at the time.
+      await this.rememberSource(files, src.record.upstream);
+      return upstreamOf({ upstream: src.record.upstream });
+    }
+    if (!infer) return null;
+    const token = this.opts.hfToken?.();
+    let found: AnyUpstream | null = null;
+    try {
+      if (src.kind === "ollama") found = await confirmOllamaLibrary(src.name, files);
+      else if (src.kind === "files" && src.folder) {
+        const fm = src.folder;
+        if (fm.upstream) {
+          const up: AnyUpstream = { hub: "huggingface", repo: fm.upstream.repo, commit: fm.upstream.commit };
+          if (await confirmUpstream("files", files, up, { hfToken: token })) found = up;
+        } else {
+          const repo = suggestHfRepo(fm.folder, fm.dir);
+          if (repo) found = await confirmHfFiles(repo, "main", files, { hfToken: token });
+        }
+      } else if (src.kind === "repo" && src.upstream) {
+        if (await confirmUpstream("repo", files, src.upstream, { hfToken: token })) found = src.upstream;
+      }
+    } catch (err) {
+      this.log(`source check for ${src.id}: ${(err as Error).message}`);
+    }
+    if (!found) return null;
+    await this.rememberSource(files, found);
+    return upstreamOf({ upstream: found });
+  }
+
+  /** Look for a published, unverified local model's official source in the background (once per session). */
+  private inferSourceLater(id: string): void {
+    if (this.inferTried.has(id)) return;
+    this.inferTried.add(id);
+    void (async () => {
+      const src = await this.shareSource(id);
+      const files = await this.modelFiles(src, false);
+      if (!files) return;
+      const found = await this.resolveSource(src, files, true);
+      if (found) {
+        this.log(`${id}: matches ${upstreamLabel(found)}`);
+        this.opts.onModelsChanged();
+      }
+    })().catch((err: Error) => this.log(`source check for ${id}: ${err.message}`));
+  }
+
+  // ── Vouches from this app's wallet ──────────────────────────────────────
+
+  private async saveVouches(): Promise<void> {
+    await mkdir(this.opts.dataDir, { recursive: true });
+    await writeFileAtomic(this.vouchesFile, JSON.stringify(Object.fromEntries(this.myVouches), null, 2));
+  }
+
+  /**
+   * Count this wallet's own vouches before the indexers list them (marked pending). A vouch an
+   * indexer lists is confirmed and no longer needs remembering.
+   */
+  private withMyVouches(e: CatalogEntry, me: string | null): { entry: CatalogEntry; pending: Set<string> } {
+    const pending = new Set<string>();
+    if (!me || !e.manifests?.length || this.myVouches.size === 0) return { entry: e, pending };
+    let confirmed = false;
+    const manifests = e.manifests.map((m) => {
+      const key = m.manifestHash.toLowerCase();
+      if (!this.myVouches.has(key)) return m;
+      if (m.attesters.some((a) => sameAddress(a, me)) || sameAddress(m.publisher, me)) {
+        this.myVouches.delete(key);
+        confirmed = true;
+        return m;
+      }
+      pending.add(key);
+      return { ...m, attesters: [...m.attesters, me] };
+    });
+    if (confirmed) void this.saveVouches().catch(() => undefined);
+    return { entry: { ...e, manifests, attesters: pending.size ? [...new Set([...e.attesters, me])] : e.attesters }, pending };
+  }
+
+  private withMyVouchesDetail(d: ModelDetail, me: string | null): { detail: ModelDetail; pending: Set<string> } {
+    const { entry, pending } = this.withMyVouches(d.entry, me);
+    return { detail: { ...d, entry }, pending };
+  }
+
   async listModels(): Promise<LocalModel[]> {
     await this.recordsLoaded;
     const local = await listLocalModels(this.root);
     const inCatalog = await this.catalogIds();
     const out: LocalModel[] = [];
+    /** Files whose hashes are known without reading them, per model id (for its source). */
+    const known = new Map<string, { files: ModelFile[]; kind: "ollama" | "files" | "repo"; record?: GgufRecord }>();
     for (const m of local) {
       const id = await this.identify(m.name, m.size);
       const share = this.shares.get(m.name);
       const record = this.records.get(m.name);
+      if (record) known.set(m.name, { kind: "files", record, files: record.files.map((f) => ({ path: f.fileName, sha256: f.sha256, size: f.size, mediaType: f.mediaType })) });
+      else if (id.filesId) {
+        const layers = await readOllamaManifest(this.root, parseModelName(m.name)).then(({ manifest }) => [manifest.config, ...manifest.layers], () => []);
+        known.set(m.name, { kind: "ollama", files: layers.map((l) => ({ path: `blobs/sha256-${digestHex(l.digest)}`, sha256: digestHex(l.digest), size: l.size, mediaType: l.mediaType })) });
+      }
       const listed = [id.filesId, id.ggufFilesId].find((x) => x && inCatalog.has(x.toLowerCase())) ?? null;
       out.push({
         id: m.name,
@@ -372,6 +559,7 @@ export class Core {
     for (const fm of models) {
       const filesId = await this.folderFilesId(fm);
       const share = this.shares.get(fm.id);
+      if (filesId) known.set(fm.id, { kind: "files", files: (await hashModelFiles(fm, this.hashCache)).map((f) => ({ path: f.fileName, sha256: f.sha256!, size: f.size, mediaType: f.mediaType })) });
       out.push({
         id: fm.id,
         name: fm.stem,
@@ -393,6 +581,7 @@ export class Core {
       // Hashing a big repository is left for when sharing is switched on (HF cache weights are named by hash anyway).
       const filesId = await this.repoFilesId(rm).catch(() => null);
       const share = this.shares.get(rm.id);
+      if (filesId) known.set(rm.id, { kind: "repo", files: (await hashRepoFiles(rm, this.hashCache)).map((f) => ({ path: f.path, sha256: f.sha256!, size: f.size, mediaType: "" })) });
       out.push({
         id: rm.id,
         name: rm.name,
@@ -410,7 +599,41 @@ export class Core {
         suggestedLicense: suggestLicense((rm.name.split("/").pop() ?? rm.name).toLowerCase()),
       });
     }
+    // Where each model came from (confirmed only), and whether its listing could gain its official source.
+    await this.provenance.load();
+    await this.upstreamLoaded;
+    await this.vouchesLoaded;
+    const entries = new Map((await this.fetchCatalog("", 30_000).catch(() => ({ entries: [] as CatalogEntry[] }))).entries.map((e) => [e.filesId.toLowerCase(), e]));
+    const me = await this.myAddress().catch(() => null);
+    const trusted = this.trusted();
+    for (const lm of out) {
+      const k = known.get(lm.id);
+      let source: UpstreamInfo | null = null;
+      if (k) {
+        source = this.provenance.lookupLoaded(k.files);
+        if (k.kind === "repo" && source?.source === "ollama") source = null;
+        if (!source && k.record?.upstream) source = upstreamOf({ upstream: k.record.upstream });
+      }
+      const st = this.sourceStates.get(lm.id);
+      lm.officialSource = source ? upstreamLabel(source) : null;
+      lm.addSource = null;
+      lm.sourceState = st?.state ?? null;
+      lm.sourceMessage = st?.message ?? null;
+      const entry = lm.inCatalog && lm.filesId ? entries.get(lm.filesId.toLowerCase()) : undefined;
+      if (!entry || entry.revoked || !k) continue;
+      const verified = this.entryVerified(this.withMyVouches(entry, me).entry, trusted);
+      if (verified || entry.upstream) continue;
+      if (source) lm.addSource = { label: upstreamLabel(source) };
+      else this.inferSourceLater(lm.id);
+    }
     return out;
+  }
+
+  /** Verified for this user, from what's cached (trusted vouchers, or this Mac's upstream check). */
+  private entryVerified(e: CatalogEntry, trusted: TrustMap): boolean {
+    if (e.revoked) return false;
+    if (trustedVouchers(e, trusted).length) return true;
+    return this.cachedUpstream(e)?.match === true;
   }
 
   // ── Catalog ─────────────────────────────────────────────────────────────
@@ -500,20 +723,32 @@ export class Core {
     await writeFileAtomic(this.upstreamFile, JSON.stringify(Object.fromEntries(this.upstreamChecks)));
   }
 
-  /** The upstream check for a catalog entry's canonical manifest (fetches and verifies the detail first). */
+  /**
+   * The upstream check for a catalog entry (fetches and verifies the detail first): against the
+   * canonical manifest's upstream, or a later manifest's when only that one names the official source.
+   */
   private async entryUpstream(e: CatalogEntry): Promise<UpstreamCheck | null> {
     const detail = await this.detail(e.filesId).catch(() => null);
     const a = detail ? assess(detail, e.filesId, this.trusted()) : null;
-    if (!a?.manifest) {
-      // Nothing we could verify: remember that briefly, so the list stops waiting for it.
+    const m = a?.manifest && detail ? upstreamManifest(verifiedSet(detail, e.filesId), a.manifest) : null;
+    if (!m) {
+      // Nothing we could verify or check: remember that briefly, so the list stops waiting for it.
       this.upstreamChecks.set(e.manifestHash.toLowerCase(), { check: null, at: Date.now() });
+      this.upstreamHashByFiles.delete(e.filesId.toLowerCase());
       return null;
     }
-    return this.upstreamCheck(a.manifest);
+    this.upstreamHashByFiles.set(e.filesId.toLowerCase(), m.manifestHash.toLowerCase());
+    return this.upstreamCheck(m);
   }
 
-  private cachedUpstream(manifestHash: string): UpstreamCheck | null | undefined {
-    return this.upstreamChecks.get(manifestHash.toLowerCase())?.check;
+  private cachedUpstream(e: CatalogEntry): UpstreamCheck | null | undefined {
+    const key = this.upstreamHashByFiles.get(e.filesId.toLowerCase()) ?? e.manifestHash.toLowerCase();
+    return this.upstreamChecks.get(key)?.check;
+  }
+
+  /** Could a manifest of this entry name an upstream? (Older indexers only report the naming manifest's.) */
+  private mayHaveUpstream(e: CatalogEntry): boolean {
+    return !!e.upstream || e.kind === "ollama" || e.kind === undefined || (e.manifests?.length ?? 0) > 1;
   }
 
   private async catalogIds(): Promise<Set<string>> {
@@ -528,8 +763,16 @@ export class Core {
     const trusted = this.trusted();
     // Upstream checks for entries no trusted address vouches for: run in the background, waiting
     // briefly so most of the list arrives already checked. Results are cached on disk.
-    const needCheck = entries.filter((e) => !e.revoked && trustedVouchers(e, trusted).length === 0 && (e.upstream || e.kind === "ollama" || e.kind === undefined));
-    const pending = needCheck.filter((e) => this.cachedUpstream(e.manifestHash) === undefined).slice(0, 24);
+    await this.vouchesLoaded;
+    const me = await this.myAddress().catch(() => null);
+    const pendingVouch = new Set<string>();
+    const mine = entries.map((e) => {
+      const r = this.withMyVouches(e, me);
+      if (r.pending.size) pendingVouch.add(e.filesId.toLowerCase());
+      return r.entry;
+    });
+    const needCheck = mine.filter((e) => !e.revoked && trustedVouchers(e, trusted).length === 0 && this.mayHaveUpstream(e));
+    const pending = needCheck.filter((e) => this.cachedUpstream(e) === undefined).slice(0, 24);
     if (pending.length) {
       const all = Promise.all(pending.map((e) => this.entryUpstream(e).catch(() => null)));
       await Promise.race([all, new Promise((r) => setTimeout(r, 3_000))]);
@@ -548,12 +791,12 @@ export class Core {
       const x = await this.repoFilesId(rm).catch(() => null);
       if (x) installed.add(x.toLowerCase());
     }
-    const items: CatalogItem[] = entries.map((e) => {
+    const items: CatalogItem[] = mine.map((e) => {
       // A trusted publisher names its own build.
-      const named = e.manifests?.find((m) => !m.revoked && trusted.has(m.publisher)) ?? null;
+      const named = e.manifests?.find((m) => !m.revoked && trusted.has(m.publisher)) ?? e.manifests?.find((m) => !m.revoked && m.attesters.some((a) => trusted.has(a))) ?? null;
       const by = e.revoked ? [] : trustedVouchers(e, trusted);
-      const check = this.cachedUpstream(e.manifestHash);
-      const hasUpstream = !!e.upstream || e.kind === "ollama" || e.kind === undefined;
+      const check = this.cachedUpstream(e);
+      const hasUpstream = this.mayHaveUpstream(e);
       const upstreamCheck: UpstreamCheckState = !hasUpstream
         ? "none"
         : check === undefined
@@ -593,7 +836,8 @@ export class Core {
         upstreamCheck,
         attesters: e.attesters.length,
         publishersDisagree: e.publishersDisagree ?? false,
-        lookalike: lookalikeWarning(name, e.upstream?.replace(/^(huggingface|modelscope):/, "") ?? null),
+        lookalike: lookalikeWarning(name, e.upstream && !e.upstream.startsWith("ollama:") ? e.upstream.replace(/^(huggingface|modelscope):/, "") : null),
+        ...(pendingVouch.has(e.filesId.toLowerCase()) ? { vouchPending: true } : {}),
         installed: installed.has(e.filesId.toLowerCase()),
         indexer: indexer?.urls[0] ?? "",
         fit: memoryFit(e.totalSize),
@@ -612,15 +856,22 @@ export class Core {
 
   /** Everything known about one catalog model, re-verified here: manifests, revocations, trust, upstream, chat template. */
   async modelDetail(filesId: string): Promise<ModelDetailView> {
-    const detail = await this.detail(filesId, 10_000);
-    if (!detail) throw new Error("The indexers don't know this model any more.");
+    const fetched = await this.detail(filesId, 10_000);
+    if (!fetched) throw new Error("The indexers don't know this model any more.");
+    await this.vouchesLoaded;
+    const me = await this.myAddress().catch(() => null);
+    const { detail, pending: pendingVouches } = this.withMyVouchesDetail(fetched, me);
     const trusted = this.trusted();
     const set = verifiedSet(detail, filesId);
     let a = assess(detail, filesId, trusted);
     if (!a.manifest) throw new Error("None of this model's signed manifests check out.");
-    const upstream = a.reason === "trusted" || !(upstreamOf(a.manifest.body) || a.manifest.body.kind === "ollama") ? null : await this.upstreamCheck(a.manifest);
+    // The upstream is checked on the manifest that names one (a later one may have added the official source).
+    const um = upstreamManifest(set, a.manifest);
+    const upstream = a.reason === "trusted" || !um ? null : await this.upstreamCheck(um);
+    if (um) this.upstreamHashByFiles.set(filesId.toLowerCase(), um.manifestHash.toLowerCase());
     a = assess(detail, filesId, trusted, upstream);
     const b = a.manifest!.body;
+    const refBody = upstreamOf(b) ? b : (um?.body ?? b);
     const attesters = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.attesters]));
     const blocks = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.blockNumber]));
     const canonicalHash = a.manifest!.manifestHash.toLowerCase();
@@ -638,7 +889,7 @@ export class Core {
         revokeReason: rev ? rev.body.reason || "No reason given." : null,
         attesters: att.length,
         trustedAttesters: att.filter((x) => trusted.has(x)).map((x) => trustLabel(trusted, x)),
-        upstream: up ? `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}` : null,
+        upstream: up ? upstreamLabel(up) : null,
         blockNumber: blocks.get(m.manifestHash.toLowerCase()) ?? null,
         createdAt: m.body.createdAt,
         canonical: m.manifestHash.toLowerCase() === canonicalHash,
@@ -673,7 +924,7 @@ export class Core {
       if (upstream?.match === true) {
         upstreamTemplate = { text: template?.text ?? null, label: upstream.source };
       } else if (template) {
-        const where = await upstreamGgufUrl(b, { hfToken: this.opts.hfToken?.() }).catch(() => null);
+        const where = await upstreamGgufUrl(refBody, { hfToken: this.opts.hfToken?.() }).catch(() => null);
         if (where?.size) {
           const key = `up:${where.url}`;
           const hit = this.templateCache.get(key);
@@ -709,10 +960,51 @@ export class Core {
       fit: memoryFit(size),
       memory: totalmem(),
       files,
-      upstreamRef: upstreamRef(b),
+      upstreamRef: upstreamRef(refBody),
       publisher: b.publisher,
       publisherTrusted: trusted.has(b.publisher) ? trusted.get(b.publisher)! : null,
       createdAt: b.createdAt,
+      vouch: this.vouchView(detail, a.manifest!, a.revoked, me, pendingVouches, trusted),
+    };
+  }
+
+  /** Who vouched for the manifest shown, and whether this app's wallet can vouch for it. */
+  private vouchView(detail: ModelDetail, m: SignedManifest, revoked: boolean, me: string | null, pending: Set<string>, trusted: TrustMap): VouchView {
+    const key = m.manifestHash.toLowerCase();
+    const summary = detail.entry.manifests?.find((x) => x.manifestHash.toLowerCase() === key);
+    const attesters = summary?.attesters ?? [];
+    const label = (a: string) => (trusted.has(getAddress(a)) ? trusted.get(getAddress(a)) || null : null);
+    const people = attesters
+      .map((a) => ({ address: getAddress(a), label: label(a), trusted: trusted.has(getAddress(a)), you: !!me && sameAddress(a, me), pending: !!me && sameAddress(a, me) && pending.has(key) }))
+      .sort((x, y) => Number(y.trusted) - Number(x.trusted) || Number(y.you) - Number(x.you));
+    const shown = people.slice(0, 8);
+    const published = !!me && sameAddress(m.body.publisher, me);
+    const vouched = people.some((p) => p.you);
+    const allDown = !!this.catalogCache && this.catalogCache.unreachable.length > 0 && this.catalogCache.unreachable.length >= (this.indexer()?.urls.length ?? 0);
+    const reason = revoked
+      ? "Its publisher revoked it, so it can't be vouched for."
+      : published
+        ? "This app's wallet published it, which already counts as a vouch."
+        : vouched
+          ? pending.has(key)
+            ? "You vouched for it. Waiting for the indexer to list it."
+            : "You already vouched for it."
+          : this.vouching.has(key)
+            ? "Vouching…"
+            : !this.opts.settings().registry
+              ? "Vouching isn't set up: there's no registry address in Settings."
+              : allDown
+                ? "The indexer can't be reached right now, so vouching is paused."
+                : null;
+    return {
+      manifestHash: m.manifestHash,
+      available: reason === null,
+      reason,
+      wallet: me,
+      walletTrusted: !!me && trusted.has(me),
+      mine: published ? "published" : vouched ? (pending.has(key) ? "pending" : "confirmed") : "none",
+      vouchedBy: shown,
+      others: people.length - shown.length,
     };
   }
 
@@ -727,8 +1019,9 @@ export class Core {
     if (!detail) throw new Error("The indexers don't know this model any more.");
     const a = assess(detail, filesId, this.trusted());
     if (!a.manifest) throw new Error("None of this model's signed manifests check out.");
-    const ref = upstreamRef(a.manifest.body);
-    if (!ref) return { upstream: null, markdown: null, meta: null, error: null };
+    const um = upstreamManifest(verifiedSet(detail, filesId), a.manifest);
+    const ref = upstreamRef(upstreamOf(a.manifest.body) ? a.manifest.body : (um?.body ?? a.manifest.body));
+    if (!ref || ref.source === "ollama") return { upstream: ref, markdown: null, meta: null, error: null };
     const key = `${ref.source}:${ref.repo}@${ref.revision}`;
     const hit = this.readmeCache.get(key);
     if (hit && (hit.view.markdown !== null || Date.now() - hit.at < 10 * 60_000)) return hit.view;
@@ -811,10 +1104,13 @@ export class Core {
       files = inputs.map((f) => ({ path: f.path, sha256: f.sha256!, size: f.size, mediaType: f.path.endsWith(".safetensors") ? "application/vnd.safetensors" : "" }));
       if (src.upstream) body = { kind: "repo", name: src.name, files, upstream: src.upstream } as unknown as ModelManifestBody;
     }
+    // A source remembered for these exact files (a download made here, or one confirmed before) comes first.
+    const remembered = await this.provenance.lookup(files);
+    if (remembered && !(src.kind === "repo" && remembered.source === "ollama")) body = { kind: src.kind, name: src.name, files, upstream: src.kind === "repo" ? toRepoUpstream(remembered) : toGgufUpstream(remembered) } as unknown as ModelManifestBody;
     if (body) {
       const up = upstreamOf(body);
       const match = up ? await checkUpstream(body, fetch).catch(() => null) : await checkOllamaLibrary(body);
-      const where = up ? `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}` : `the Ollama library (${src.name})`;
+      const where = up ? upstreamLabel(up) : `the Ollama library (${src.name})`;
       if (match === true) return { official: true, verdict: `Matches official release ${where}`, details: [`Every file has the same fingerprint as ${where}.`] };
       if (match === false) details.push(`It says it comes from ${where}, but its files don't match that release.`);
       else details.push(`Couldn't reach ${where} to compare.`);
@@ -991,7 +1287,7 @@ export class Core {
     this.opts.onModelsChanged();
   }
 
-  async balance(address: string): Promise<BalanceInfo> {
+  async balance(address: string, allowance: bigint = PUBLISH_GAS_ALLOWANCE): Promise<BalanceInfo> {
     const provider = new JsonRpcProvider(this.opts.settings().rpcUrl, undefined, { staticNetwork: true });
     try {
       const [wei, fee] = await Promise.all([provider.getBalance(address), provider.getFeeData()]);
@@ -1000,7 +1296,7 @@ export class Core {
         address,
         wei: wei.toString(),
         eth: formatEther(wei),
-        enoughForPublish: wei > 0n && (gasPrice === 0n || wei >= gasPrice * PUBLISH_GAS_ALLOWANCE),
+        enoughForPublish: wei > 0n && (gasPrice === 0n || wei >= gasPrice * allowance),
       };
     } catch (err) {
       return { address, wei: "0", eth: "0", enoughForPublish: false, error: `Couldn't reach the network: ${(err as Error).message}` };
@@ -1103,6 +1399,16 @@ export class Core {
         });
         return;
       }
+      // The official source: remembered from the download, or found from where it sits and checked file by file.
+      this.setShareState(id, { state: "checking", message: "Checking where it comes from…" });
+      const files =
+        src.kind === "files"
+          ? inputs!.map((f) => ({ path: f.fileName, sha256: f.sha256!, size: f.size, mediaType: f.mediaType }))
+          : src.kind === "repo"
+            ? repoInputs!.map((f) => ({ path: f.path, sha256: f.sha256!, size: f.size, mediaType: "" }))
+            : ((await this.modelFiles(src, false)) ?? []);
+      const source = await this.resolveSource(src, files, true);
+      if (source) this.log(`${id}: matches ${upstreamLabel(source)}`);
       this.setShareState(id, { state: "publishing", message: "Publishing to the network… this can take a minute." });
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
@@ -1114,11 +1420,11 @@ export class Core {
           registry: s.registry,
           indexer,
           license: license || suggestLicense(src.name.toLowerCase()),
-          upstream: src.kind === "files" ? src.upstream : undefined,
+          upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
-          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: src.upstream } } : {}),
+          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
         this.log(`published ${src.name} tx ${r.txHash}`);
       } catch (err) {
@@ -1129,6 +1435,156 @@ export class Core {
       }
     }
     await this.startSharing(id);
+  }
+
+  private setSourceState(id: string, state: "publishing" | "done" | "error", message: string | null): void {
+    this.sourceStates.set(id, { state, message });
+    this.opts.onModelsChanged();
+  }
+
+  /**
+   * "Add its official source": the model is already listed, unverified, and its files match a known
+   * release. Publish one more signed manifest for the same files, with the same name and licence as
+   * the listing shows, now naming that release, from this app's wallet. Name and licence can't be
+   * changed this way (the catalog keeps taking them from the earliest manifest); only the files
+   * become checkable, and so verified for everyone once the upstream confirms them.
+   * Progress and errors arrive through the model list (sourceState / sourceMessage).
+   */
+  async addSource(id: string): Promise<void> {
+    if (this.sourceStates.get(id)?.state === "publishing") return;
+    this.setSourceState(id, "publishing", "Checking its files against the official release…");
+    try {
+      const indexer = this.indexer();
+      if (!indexer) throw new Error("Add an indexer in Settings first.");
+      const s = this.opts.settings();
+      if (!s.registry) throw new Error("Publishing isn't set up: there's no registry address in Settings.");
+      const src = await this.shareSource(id);
+      let inputs: GgufFileInput[] | null = null;
+      let repoInputs: Awaited<ReturnType<typeof hashRepoFiles>> | null = null;
+      let filesIds: string[];
+      if (src.kind === "ollama") {
+        const ident = await this.identify(src.name, src.size);
+        if (!ident.filesId) throw new Error(ident.notShareable ?? "This model can't be shared.");
+        filesIds = [ident.filesId];
+      } else if (src.kind === "repo") {
+        repoInputs = await this.repoInputs(src);
+        filesIds = [computeFilesId(repoInputs.map((f) => ({ sha256: f.sha256!, size: f.size })))];
+      } else {
+        inputs = await this.filesInputs(src);
+        filesIds = [computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })))];
+      }
+      const files = (await this.modelFiles(src, true)) ?? [];
+      const source = await this.resolveSource(src, files, true);
+      if (!source) throw new Error("Its files couldn't be matched to an official release, so there's no source to add.");
+      const filesId = filesIds[0]!;
+      const fetched = await indexer.model(filesId).catch(() => null);
+      if (!fetched) throw new Error("The indexer can't be reached, or doesn't list this model yet. Try again in a minute.");
+      this.detailCache.set(filesId.toLowerCase(), { at: Date.now(), detail: fetched });
+      const set = verifiedSet(fetched, filesId);
+      const a = assess(fetched, filesId, this.trusted());
+      if (!a.manifest) throw new Error("None of this model's signed manifests check out.");
+      if (a.revoked) throw new Error("Its publisher revoked it.");
+      const named = upstreamManifest(set, a.manifest);
+      if (named && upstreamOf(named.body)) throw new Error(`Its listing already names a source (${upstreamLabel(upstreamOf(named.body)!)}).`);
+      const canon = a.manifest.body;
+      if (canon.kind !== src.kind) throw new Error(`The listing is ${canon.kind === "ollama" ? "an Ollama model" : canon.kind === "repo" ? "a repository" : "plain GGUF files"}, and this copy is stored differently, so it can't republish it.`);
+      const wallet = await this.opts.signer();
+      const bal = await this.balance(wallet.address);
+      if (!bal.enoughForPublish) throw new Error(bal.error ?? `This costs a tiny network fee in ETH on Base, and this app's wallet doesn't have enough. Send a little ETH on Base to the wallet address shown in Settings (${wallet.address}), then try again.`);
+      this.setSourceState(id, "publishing", `Publishing the same files with their source, ${upstreamLabel(source)}… this can take a minute.`);
+      const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
+      try {
+        const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
+        const r = await publishModel({
+          root: this.root,
+          // Same name and licence as the listing shows.
+          name: src.kind === "ollama" ? src.name : canon.name,
+          nameAs: canon.name,
+          signer,
+          registry: s.registry,
+          indexer,
+          license: canon.license,
+          upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
+          fast: true,
+          uploadTimeoutMs: 90_000,
+          ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
+          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
+        });
+        if (r.signed.body.filesId.toLowerCase() !== filesId.toLowerCase()) throw new Error("The files changed while publishing.");
+        this.log(`added source ${upstreamLabel(source)} to ${canon.name}: tx ${r.txHash}`);
+      } finally {
+        provider.destroy();
+      }
+      this.catalogCache = null;
+      this.detailCache.delete(filesId.toLowerCase());
+      this.upstreamChecks.delete((this.upstreamHashByFiles.get(filesId.toLowerCase()) ?? "").toLowerCase());
+      this.upstreamHashByFiles.delete(filesId.toLowerCase());
+      this.setSourceState(id, "done", `Published with its official source, ${upstreamLabel(source)}. It shows as verified once the indexer has it (about a minute).`);
+    } catch (err) {
+      this.setSourceState(id, "error", friendlyChainError(err, undefined, "Publishing"));
+    }
+  }
+
+  /**
+   * Vouch for a listing: an on-chain attestation from this app's wallet that these exact files
+   * match it. It makes the model verified for people who trust this wallet's address, and counts
+   * for nothing for anyone else. Progress arrives through onVouch; throws a plain message.
+   */
+  async vouch(filesId: string, manifestHash: string): Promise<{ txHash: string }> {
+    const key = manifestHash.toLowerCase();
+    const emit = (phase: VouchStatus["phase"], extra: Partial<VouchStatus> = {}) => this.opts.onVouch?.({ filesId, manifestHash: key, phase, ...extra });
+    if (this.vouching.has(key)) throw new Error("Already sending this vouch.");
+    this.vouching.add(key);
+    let me = "";
+    try {
+      emit("checking");
+      const s = this.opts.settings();
+      if (!s.registry) throw new Error("Vouching isn't set up: there's no registry address in Settings.");
+      const indexer = this.indexer();
+      if (!indexer) throw new Error("Add an indexer in Settings first.");
+      const detail = await indexer.model(filesId).catch(() => null);
+      if (!detail) throw new Error("The indexer can't be reached right now, so the listing can't be checked. Try again in a minute.");
+      this.detailCache.set(filesId.toLowerCase(), { at: Date.now(), detail });
+      const set = verifiedSet(detail, filesId);
+      const m = set.manifests.find((x) => x.manifestHash.toLowerCase() === key);
+      if (!m) throw new Error("That listing's signature doesn't check out, so it can't be vouched for.");
+      if (set.revoked.has(key)) throw new Error("Its publisher revoked this listing.");
+      const wallet = await this.opts.signer();
+      me = getAddress(wallet.address);
+      await this.vouchesLoaded;
+      const summary = detail.entry.manifests?.find((x) => x.manifestHash.toLowerCase() === key);
+      if (sameAddress(m.body.publisher, me)) throw new Error("This app's wallet published it, which already counts as a vouch.");
+      if (summary?.attesters.some((a) => sameAddress(a, me)) || this.myVouches.has(key)) throw new Error("This app's wallet already vouched for it.");
+      const bal = await this.balance(me, ATTEST_GAS_ALLOWANCE);
+      if (bal.error) throw new Error(bal.error);
+      if (!bal.enoughForPublish) throw new Error(noGasMessage(me));
+      emit("sending");
+      const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
+      try {
+        const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
+        await assertRegistryContract(s.registry, signer);
+        const c = new Contract(s.registry, REGISTRY_ABI, signer);
+        const tx = await c.getFunction("attest")(m.body.filesId, m.manifestHash);
+        emit("confirming", { txHash: tx.hash });
+        const receipt = await waitForReceipt(tx.hash, signer);
+        if (!receipt.logs.some((l) => l.address.toLowerCase() === s.registry.toLowerCase())) throw new Error(`Transaction ${receipt.hash} did not reach the registry contract.`);
+        this.myVouches.set(key, { filesId: filesId.toLowerCase(), manifestHash: key, txHash: receipt.hash, at: Date.now() });
+        await this.saveVouches().catch((e: Error) => this.log(`saving vouches: ${e.message}`));
+        this.catalogCache = null;
+        this.detailCache.delete(filesId.toLowerCase());
+        this.log(`vouched for ${m.body.name} (${key}): tx ${receipt.hash}`);
+        emit("done", { txHash: receipt.hash });
+        return { txHash: receipt.hash };
+      } finally {
+        provider.destroy();
+      }
+    } catch (err) {
+      const message = friendlyChainError(err, me || undefined);
+      emit("error", { message });
+      throw new Error(message);
+    } finally {
+      this.vouching.delete(key);
+    }
   }
 
   /** Seed one model that the catalog already knows, in place (Ollama blobs, or the folder through symlinks). */
@@ -1341,11 +1797,15 @@ export class Core {
     }
     void (async () => {
       try {
-        const detail = await this.detail(filesId, 10_000);
-        if (!detail) throw new Error("The indexers don't know this model any more.");
+        const fetched = await this.detail(filesId, 10_000);
+        if (!fetched) throw new Error("The indexers don't know this model any more.");
+        await this.vouchesLoaded;
+        const { detail } = this.withMyVouchesDetail(fetched, await this.myAddress().catch(() => null));
         const trusted = this.trusted();
         let a = assess(detail, filesId, trusted);
-        if (!a.verified && a.manifest && !a.revoked) a = assess(detail, filesId, trusted, await this.upstreamCheck(a.manifest));
+        const um = a.manifest ? upstreamManifest(verifiedSet(detail, filesId), a.manifest) : null;
+        const upCheck = um && !a.revoked && (!a.verified || upstreamOf(um.body)) ? await this.upstreamCheck(um) : null;
+        if (!a.verified && a.manifest && !a.revoked) a = assess(detail, filesId, trusted, upCheck);
         if (!a.verified && !allowUnverified) {
           emit({ phase: "error", needsConfirm: true, message: "This model is unverified. Confirm to download it anyway." });
           return;
@@ -1389,6 +1849,8 @@ export class Core {
         const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, target: install, hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
         this.filesIdCache.delete(result.name);
         const b = result.manifest.body;
+        // This Mac confirmed the files are that release: remember it, so sharing them names it.
+        if (um && upCheck?.match === true && upstreamOf(um.body)) await this.rememberSource(b.files, upstreamOf(um.body));
         if (b.kind === "files" && result.install.target === "ollama") {
           await this.rememberGguf(b.name, {
             files: b.files.map((f) => ({ fileName: f.path, sha256: f.sha256, size: f.size, mediaType: f.mediaType as typeof MEDIA_MODEL })),
@@ -1466,6 +1928,7 @@ export class Core {
           token: this.opts.hfToken?.(),
           onProgress: (n, total) => emit({ phase: n >= total ? "installing" : "downloading", downloaded: n }),
         });
+        await this.rememberSource(r.files, listing.upstream);
         if (r.target === "ollama") {
           await this.rememberGguf(r.where, {
             files: r.files.map((f) => ({ fileName: f.fileName, sha256: f.sha256, size: f.size, mediaType: f.mediaType as typeof MEDIA_MODEL })),
@@ -1578,6 +2041,10 @@ export class Core {
           signal: ctl.signal,
           onProgress: (n, total) => emit({ phase: option.size !== null && n >= option.size ? "installing" : "downloading", downloaded: n, total: option.size ?? total }),
         });
+        // Every file was just checked against the source's own fingerprints: remember where it came from,
+        // whatever folder it ends up in, so sharing it later names that release.
+        const source = option.kind === "ollama" ? listing.ollamaUpstream : option.kind === "snapshot" ? listing.repoUpstream : option.kind === "gguf" ? listing.ggufUpstream : undefined;
+        await this.rememberSource(r.files, source);
         let shareId: string | undefined;
         const s = r.share;
         if (s.kind === "ollama") {
@@ -1824,8 +2291,28 @@ function blockTime(head: ChainHead | null, block: number | null): number | null 
 function upstreamRef(body: ModelManifestBody): UpstreamRefView | null {
   const up = upstreamOf(body);
   if (!up) return null;
+  if (up.source === "ollama") {
+    const name = ollamaUpstreamName(up);
+    return { source: "ollama", repo: name, revision: up.revision, url: `https://ollama.com/${up.repo.startsWith("library/") ? "library/" : ""}${name}` };
+  }
   const url = up.source === "huggingface" ? `${HF_ORIGIN}/${up.repo}/tree/${up.revision}` : `${MODELSCOPE_ORIGIN}/models/${up.repo}/files?revision=${up.revision}`;
   return { source: up.source, repo: up.repo, revision: up.revision, url };
+}
+
+function noGasMessage(address?: string, what = "Vouching"): string {
+  return `${what} costs a tiny network fee in ETH on Base, and this app's wallet doesn't have enough. Send a small amount (0.0002 ETH is plenty) to the wallet address shown in Settings${address ? ` (${address})` : ""}, then try again.`;
+}
+
+/** Plain words for a failed transaction: no ETH for gas, rejected, or the network's own message. */
+function friendlyChainError(err: unknown, address?: string, what = "Vouching"): string {
+  const e = err as { code?: string; shortMessage?: string; message?: string };
+  const msg = e?.shortMessage ?? e?.message ?? String(err);
+  if (e?.code === "INSUFFICIENT_FUNDS" || /insufficient funds/i.test(msg)) return noGasMessage(address, what);
+  return shortError(err);
+}
+
+function sameAddress(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 const MEDIA_ROLE: Record<string, string> = {
@@ -1849,7 +2336,7 @@ function fileRole(mediaType: string, role: string, path: string): string {
 }
 
 /** Hosts the page may ask to open in the browser: the model hubs a manifest can name. */
-const HUB_HOSTS = new Set(["huggingface.co", "hf.co", "www.modelscope.cn", "modelscope.cn"]);
+const HUB_HOSTS = new Set(["huggingface.co", "hf.co", "www.modelscope.cn", "modelscope.cn", "ollama.com"]);
 
 /** A Hugging Face or ModelScope https link, normalised, or null if it's anything else. */
 export function hubLink(raw: string): string | null {

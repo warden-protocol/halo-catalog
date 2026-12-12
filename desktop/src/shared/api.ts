@@ -24,6 +24,8 @@ export interface Settings {
   downloadDir: string;
   /** Publishers whose models count as verified (the app decides trust; indexers don't). */
   trusted: TrustedPublisher[];
+  /** Built-in trusted publishers the user removed (so they aren't added back on the next start). */
+  dismissedTrusted?: string[];
   /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
   dht: boolean;
   /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
@@ -34,6 +36,8 @@ export interface Settings {
 export interface TrustedPublisher {
   address: string;
   label: string;
+  /** Comes with this build of the app (HALO_MODELS_DEFAULT_TRUSTED); set by the main process. */
+  builtIn?: boolean;
 }
 
 export interface DetectedFolder {
@@ -99,6 +103,17 @@ export interface LocalModel {
   shareMessage: string | null;
   /** Licence id guessed from the name, used to pre-fill the publish form. */
   suggestedLicense: string;
+  /**
+   * The official release its files were confirmed against ("Hugging Face org/repo @ abc1234",
+   * "the Ollama library (qwen:0.5b)"): remembered from the download, or found from where the files
+   * sit and checked file by file. Null when unknown. Sharing it records this source.
+   */
+  officialSource?: string | null;
+  /** Published but unverified, and its files match a known release: offer "Add its official source". */
+  addSource?: { label: string } | null;
+  /** Progress of "Add its official source". */
+  sourceState?: "publishing" | "done" | "error" | null;
+  sourceMessage?: string | null;
 }
 
 /**
@@ -149,6 +164,8 @@ export interface CatalogItem {
   publisherLabel: string | null;
   /** Number of signed manifests (publishers) for these files. */
   manifestCount: number;
+  /** This app's wallet vouched for it and the indexers don't list that yet (it already counts here). */
+  vouchPending?: boolean;
 }
 
 export type MemoryFit = "fits" | "tight" | "too-big" | "unknown";
@@ -204,10 +221,10 @@ export interface ModelFileView {
 }
 
 export interface UpstreamRefView {
-  source: "huggingface" | "modelscope";
+  source: "huggingface" | "modelscope" | "ollama";
   repo: string;
   revision: string;
-  /** The repository page at that revision (huggingface.co / modelscope.cn). */
+  /** The repository page at that revision (huggingface.co / modelscope.cn), or the model's ollama.com page. For Ollama, repo is "name:tag". */
   url: string;
 }
 
@@ -253,6 +270,43 @@ export interface ModelDetailView {
   publisher: string;
   publisherTrusted: string | null;
   createdAt: number;
+  /** Vouches for the manifest shown, and whether this app's wallet can add one. */
+  vouch: VouchView;
+}
+
+export interface VoucherView {
+  address: string;
+  /** Label when you trust this address (null when not trusted or trusted without a name). */
+  label: string | null;
+  trusted: boolean;
+  /** This app's own wallet. */
+  you: boolean;
+  /** Sent from this app and confirmed on Base, not listed by the indexer yet. */
+  pending: boolean;
+}
+
+export interface VouchView {
+  /** The manifest a vouch would be for (the one the page shows). */
+  manifestHash: string;
+  /** True when this app's wallet can vouch now. */
+  available: boolean;
+  /** Why it can't, in plain words (null when it can). */
+  reason: string | null;
+  wallet: string | null;
+  /** Your own wallet is on your trusted list, so your vouch makes it Verified for you. */
+  walletTrusted: boolean;
+  mine: "none" | "pending" | "confirmed" | "published";
+  /** Addresses that vouched for this manifest: trusted first. At most a few; `others` counts the rest. */
+  vouchedBy: VoucherView[];
+  others: number;
+}
+
+export interface VouchStatus {
+  filesId: string;
+  manifestHash: string;
+  phase: "checking" | "sending" | "confirming" | "done" | "error";
+  txHash?: string;
+  message?: string;
 }
 
 /** "Where did this come from?" for a local model. */
@@ -558,6 +612,14 @@ export interface HaloModelsApi {
   sourceLookup(req: SourceLookupRequest): Promise<SourceListingView>;
   /** Starts a download (progress through onDownload). "folder" asks for the folder in the main process. */
   sourceDownload(req: SourceDownloadRequest): Promise<void>;
+  /**
+   * Vouch for the manifest shown on a model page: an attestation on Base from this app's wallet
+   * (one small transaction). Progress arrives through onVouch; resolves when it's confirmed.
+   */
+  vouch(filesId: string, manifestHash: string): Promise<{ txHash: string }>;
+  onVouch(cb: (status: VouchStatus) => void): () => void;
+  /** "Add its official source" for a published, unverified local model (progress through the model list). */
+  addSource(modelId: string): Promise<LocalModel[]>;
   /** Whether a Hugging Face token is saved (the token itself never comes back to the page). */
   hfTokenSet(): Promise<boolean>;
   setHfToken(token: string | null): Promise<boolean>;
@@ -602,6 +664,9 @@ export const IPC = {
   transferStats: "hm:transfer-stats",
   cancelDownload: "hm:cancel-download",
   clearDownloads: "hm:clear-downloads",
+  vouch: "hm:vouch",
+  vouchEvent: "hm:vouch-event",
+  addSource: "hm:add-source",
 } as const;
 
 export const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";

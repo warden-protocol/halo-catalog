@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type DownloadStatus, type HaloModelsApi, type LocalModel } from "../shared/api.js";
+import { IPC, type DownloadStatus, type HaloModelsApi, type LocalModel, type VouchStatus } from "../shared/api.js";
 
 // The only bridge between the page and the main process. Every call is a named,
 // argument-checked invoke; the page never sees ipcRenderer itself.
@@ -51,6 +51,9 @@ const api: HaloModelsApi = {
   transferStats: () => invoke(IPC.transferStats),
   cancelDownload: (id) => invoke(IPC.cancelDownload, String(id)),
   clearDownloads: () => invoke(IPC.clearDownloads),
+  vouch: (filesId, manifestHash) => invoke(IPC.vouch, String(filesId), String(manifestHash)),
+  onVouch: (cb) => subscribe<VouchStatus>(IPC.vouchEvent, cb),
+  addSource: (modelId) => invoke(IPC.addSource, String(modelId)),
 };
 
 contextBridge.exposeInMainWorld("haloModels", api);

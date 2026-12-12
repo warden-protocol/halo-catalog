@@ -71,6 +71,36 @@ function validLimit(v: unknown, what: string): number {
 
 export const MAX_TRUSTED = 100;
 
+/**
+ * Keep the built-in trusted publishers (this build's defaults) on the list: add the ones a saved
+ * settings file from an earlier build doesn't have yet, unless the user removed them, fill in a
+ * missing label from the default, and mark them built in (for Settings).
+ */
+export function withDefaultTrusted(s: Settings, defaults: TrustedPublisher[] = DEFAULT_SETTINGS.trusted): Settings {
+  const dismissed = new Set((s.dismissedTrusted ?? []).map((a) => a.toLowerCase()));
+  const byAddr = new Map(defaults.map((d) => [d.address.toLowerCase(), d]));
+  const trusted = s.trusted.map((t) => {
+    const d = byAddr.get(t.address.toLowerCase());
+    return d ? { address: t.address, label: t.label || d.label, builtIn: true } : { address: t.address, label: t.label };
+  });
+  for (const d of defaults) {
+    if (dismissed.has(d.address.toLowerCase()) || trusted.some((t) => t.address.toLowerCase() === d.address.toLowerCase())) continue;
+    trusted.push({ address: d.address, label: d.label, builtIn: true });
+  }
+  return { ...s, trusted };
+}
+
+/** Built-in publishers missing from a saved list were removed by the user: remember that. */
+export function dismissedDefaults(prev: Settings, next: Settings, defaults: TrustedPublisher[] = DEFAULT_SETTINGS.trusted): string[] {
+  const has = new Set(next.trusted.map((t) => t.address.toLowerCase()));
+  const out = new Set((prev.dismissedTrusted ?? []).map((a) => a.toLowerCase()));
+  for (const d of defaults) {
+    if (has.has(d.address.toLowerCase())) out.delete(d.address.toLowerCase());
+    else out.add(d.address.toLowerCase());
+  }
+  return [...out].map((a) => getAddress(a));
+}
+
 function validateTrusted(input: unknown): TrustedPublisher[] {
   if (!Array.isArray(input)) return [];
   const out: TrustedPublisher[] = [];
@@ -156,6 +186,7 @@ export function validateSettings(input: unknown): Settings {
     dht: s.dht !== false,
     downloadLimit: validLimit(s.downloadLimit, "download"),
     uploadLimit: validLimit(s.uploadLimit, "upload"),
+    dismissedTrusted: Array.isArray(s.dismissedTrusted) ? s.dismissedTrusted.filter((a): a is string => typeof a === "string" && isAddress(a)).slice(0, MAX_TRUSTED).map((a) => getAddress(a)) : [],
   };
 }
 
@@ -194,9 +225,9 @@ export class SettingsStore {
       } catch {
         delete raw.downloadDir;
       }
-      this.current = migrateIndexers(validateSettings({ ...DEFAULT_SETTINGS, ...raw }));
+      this.current = withDefaultTrusted(migrateIndexers(validateSettings({ ...DEFAULT_SETTINGS, ...raw })));
     } catch {
-      this.current = { ...DEFAULT_SETTINGS };
+      this.current = withDefaultTrusted({ ...DEFAULT_SETTINGS });
     }
     return this.get();
   }
@@ -206,7 +237,8 @@ export class SettingsStore {
   }
 
   async save(next: Settings): Promise<Settings> {
-    this.current = validateSettings(next);
+    const valid = validateSettings(next);
+    this.current = withDefaultTrusted({ ...valid, dismissedTrusted: dismissedDefaults(this.current, valid) });
     await mkdir(dirname(this.file), { recursive: true });
     await writeFileAtomic(this.file, JSON.stringify(this.current, null, 2), { mode: 0o600 });
     return this.get();
