@@ -123,4 +123,9 @@ export interface LookupOptions {
   exclude?: string[];
   /** A link: the expected SHA-256, if known. */
   sha256?: string;
+  /**
+   * A link: how host names are resolved to check they are public (src/netguard.ts). Default: the
+   * system resolver, unless `fetchImpl` is given (then nothing is resolved unless this is set).
+   */
+  resolveHost?: (host: string) => Promise<string[]>;
 }

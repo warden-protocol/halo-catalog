@@ -1,4 +1,5 @@
 import { fetchFollow, type FetchImpl } from "../download.js";
+import { PrivateHostError, publicHostGuard, systemResolve } from "../netguard.js";
 import { ggufModelName } from "../gguf.js";
 import { classifyFile, MEDIA_SAFETENSORS } from "../safety.js";
 import type { FileOption, LookupOptions, SourceListing } from "./types.js";
@@ -22,10 +23,20 @@ export function parseDirectLink(input: string): URL {
   if (u.protocol !== "https:") throw new Error("Only https:// links are supported.");
   if (u.username || u.password) throw new Error("Links with a user name or password aren't supported.");
   const host = u.hostname.toLowerCase();
-  if (!HOST.test(host) || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+  // The URL parser has already turned 2130706433, 0x7f000001, 127.1 and 0177.0.0.1 into dotted addresses.
+  if (!HOST.test(host) || host === "localhost" || /\.(local|localhost|internal|lan|home|intranet)$/.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host) || /^[0-9.]+$/.test(host) || /^0x[0-9a-f]+$/.test(host)) {
     throw new Error("Use a link to a public website (by name), not an IP address or a local machine.");
   }
   return u;
+}
+
+/**
+ * The host check for a pasted link and each of its redirects. On with the real network; with an
+ * injected fetch (tests) only when a resolver is injected too.
+ */
+export function directLinkGuard(opts: { fetchImpl?: FetchImpl; resolveHost?: (host: string) => Promise<string[]> }): ((url: URL) => Promise<void>) | undefined {
+  if (opts.resolveHost) return publicHostGuard(opts.resolveHost);
+  return opts.fetchImpl ? undefined : publicHostGuard(systemResolve);
 }
 
 /** The file name a link points at (last path segment), checked against the policy. */
@@ -43,9 +54,15 @@ export async function lookupDirectLink(input: string, opts: LookupOptions = {}):
   const sha = opts.sha256?.trim().toLowerCase().replace(/^sha256:/, "") || null;
   if (sha && !/^[0-9a-f]{64}$/.test(sha)) throw new Error("The expected SHA-256 should be 64 hexadecimal characters.");
   const fetchImpl: FetchImpl = opts.fetchImpl ?? fetch;
+  const guard = directLinkGuard(opts);
+  // Resolve the name first: one that leads to this machine or a private network is refused here, before anything is fetched.
+  if (guard) await guard(u);
   // Learn the size without downloading (HEAD; some servers only answer a ranged GET).
   let size: number | null = null;
-  const head = await fetchFollow(u.href, { method: "HEAD", signal: opts.signal ?? AbortSignal.timeout(20_000) }, fetchImpl).catch(() => null);
+  const head = await fetchFollow(u.href, { method: "HEAD", signal: opts.signal ?? AbortSignal.timeout(20_000), guard }, fetchImpl).catch((err) => {
+    if (err instanceof PrivateHostError) throw err; // a redirect to a private address
+    return null;
+  });
   if (head?.ok) {
     const len = Number(head.headers.get("x-linked-size") ?? head.headers.get("content-length") ?? NaN);
     if (Number.isSafeInteger(len) && len > 0) size = len;

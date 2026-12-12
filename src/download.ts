@@ -52,9 +52,14 @@ export interface DownloadOptions {
   expected?: string;
   /** Bytes of this file downloaded so far (including resumed bytes). */
   onProgress?: (downloaded: number, total: number) => void;
-  /** Refuse anything larger (only matters when the size is unknown). Default 1 TiB. */
+  /** Refuse anything larger (only matters when the size is unknown). Default 100 GiB. */
   maxBytes?: number;
+  /** Checked for the link and for every redirect before it is opened (src/netguard.ts): throws to refuse a host. */
+  guard?: (url: URL) => Promise<void>;
 }
+
+/** The ceiling for a download whose size the server doesn't state. */
+export const UNKNOWN_SIZE_MAX_BYTES = 100 * 1024 ** 3;
 
 export interface Downloaded {
   path: string;
@@ -105,7 +110,11 @@ export function networkError(err: unknown, host: string): Error {
 }
 
 /** GET with manual redirects: https only after the first hop, and auth headers only for their origin. */
-export async function fetchFollow(url: string, init: { headers?: Record<string, string>; authOrigin?: string; signal?: AbortSignal; method?: string }, fetchImpl: FetchImpl): Promise<Response> {
+export async function fetchFollow(
+  url: string,
+  init: { headers?: Record<string, string>; authOrigin?: string; signal?: AbortSignal; method?: string; guard?: (url: URL) => Promise<void> },
+  fetchImpl: FetchImpl,
+): Promise<Response> {
   let current = url;
   const auth = init.headers ?? {};
   const authOrigin = init.authOrigin ?? originOf(url);
@@ -116,6 +125,8 @@ export async function fetchFollow(url: string, init: { headers?: Record<string, 
     if (u.protocol !== "https:" && !(hop === 0 && u.protocol === "http:" && /^(127\.0\.0\.1|localhost|\[::1\])$/.test(u.hostname))) {
       throw new DownloadError(`Refusing to download over an insecure connection (${u.protocol}//${u.host}).`);
     }
+    // The host is checked on every hop: a public link may redirect to a private address.
+    if (init.guard) await init.guard(u);
     const headers = u.origin === authOrigin ? auth : base;
     let res: Response;
     try {
@@ -159,7 +170,7 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
   if (file.gitOid && (!/^[0-9a-f]{40}$/.test(file.gitOid) || file.size === null)) throw new DownloadError("bad download request (git id)");
   const fetchImpl = opts.fetchImpl ?? fetch;
   const label = opts.label ?? "the source";
-  const maxBytes = file.size ?? opts.maxBytes ?? 1024 ** 4;
+  const maxBytes = file.size ?? opts.maxBytes ?? UNKNOWN_SIZE_MAX_BYTES;
   await mkdir(dir, { recursive: true });
 
   // Already complete?
@@ -189,7 +200,7 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
   if (have > 0) have = await hashInto(part, git ? [sha, git] : [sha]);
 
   const headers: Record<string, string> = { ...(opts.headers ?? {}), ...(have > 0 ? { range: `bytes=${have}-` } : {}) };
-  const res = await fetchFollow(file.url, { headers, authOrigin: opts.authOrigin, signal: opts.signal }, fetchImpl);
+  const res = await fetchFollow(file.url, { headers, authOrigin: opts.authOrigin, signal: opts.signal, guard: opts.guard }, fetchImpl);
   if (res.status === 401 || res.status === 403) throw new DownloadError(opts.authHint ?? `${label} refused the download (it may need a login).`, res.status);
   if (res.status === 416 && file.size !== null && have === file.size) {
     // Range past the end: the partial file is already complete.
@@ -216,7 +227,11 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
         downloaded += value.length;
         if (downloaded > maxBytes) {
           await reader.cancel().catch(() => undefined);
-          throw new DownloadError(file.size !== null ? `The download is bigger than ${label} said it would be.` : "The download is too big.");
+          throw new DownloadError(
+            file.size !== null
+              ? `The download is bigger than ${label} said it would be.`
+              : `The download was stopped at ${Math.round(maxBytes / 1024 ** 3)} GiB: ${label} didn't say how big the file is, and nothing that size was expected. If it really is that large, get it from a source that states its size.`,
+          );
         }
         sha.update(value);
         git?.update(value);

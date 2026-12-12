@@ -57,14 +57,14 @@ export async function ggufMetadataFromPrefix(size: number | null, prefix: Prefix
  * cancelling the rest. The token, if any, only goes to `authOrigin` (fetchFollow drops it on a
  * redirect to another host). Not throttled by the download limit: it's a few MB at most.
  */
-export function httpPrefix(url: string, opts: { fetchImpl?: FetchImpl; headers?: Record<string, string>; authOrigin?: string; timeoutMs?: number } = {}): PrefixFetcher {
+export function httpPrefix(url: string, opts: { fetchImpl?: FetchImpl; headers?: Record<string, string>; authOrigin?: string; timeoutMs?: number; guard?: (url: URL) => Promise<void> } = {}): PrefixFetcher {
   const fetchImpl = opts.fetchImpl ?? fetch;
   let have: Buffer = Buffer.alloc(0);
   let ended = false;
   return async (bytes) => {
     if (bytes <= have.length || ended) return have.subarray(0, bytes);
     const from = have.length;
-    const res = await fetchFollow(url, { headers: { ...opts.headers, range: `bytes=${from}-${bytes - 1}` }, authOrigin: opts.authOrigin, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) }, fetchImpl);
+    const res = await fetchFollow(url, { headers: { ...opts.headers, range: `bytes=${from}-${bytes - 1}` }, authOrigin: opts.authOrigin, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000), guard: opts.guard }, fetchImpl);
     if (res.status === 416) {
       await res.body?.cancel().catch(() => undefined);
       ended = true;

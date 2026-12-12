@@ -149,14 +149,35 @@ export function ollamaFileStem(model: string, tag: string): string {
   return `${ollamaSafe(model)}-${ollamaSafe(tag)}`;
 }
 
-/** A Modelfile value in triple quotes (Ollama's multi-line form). */
-function quoted(text: string): string {
-  return `"""${text.replace(/"""/g, '\\"\\"\\"')}"""`;
+/** A value a Modelfile can't hold without changing its meaning. The model is not saved as files; nothing is written. */
+export class ModelfileError extends Error {}
+
+/**
+ * A Modelfile value in triple quotes (Ollama's multi-line form). The format has no way to escape
+ * a quote inside one: the value ends at the first run of three quotes, and whatever follows is
+ * read as new instructions (FROM, ADAPTER, SYSTEM …). So a value that contains three quotes in
+ * a row, or begins or ends with a quote (which would join the delimiters), or holds a NUL, is
+ * refused outright rather than written in a form that reads as something else.
+ */
+export function modelfileQuoted(text: string, what: string): string {
+  if (text.includes('"""') || text.startsWith('"') || text.endsWith('"') || text.includes("\0")) {
+    throw new ModelfileError(
+      `This model's ${what} contains text a Modelfile can't hold safely (three quotes in a row, a quote at its very start or end, or a NUL), so it wasn't saved as files. Install it into Ollama instead; it works there unchanged.`,
+    );
+  }
+  return `"""${text}"""`;
 }
 
-function paramLine(key: string, v: unknown): string {
-  const value = typeof v === "string" ? JSON.stringify(v) : String(v);
-  return `PARAMETER ${key} ${value}`;
+/** One PARAMETER line, or null for a value that isn't a plain number, boolean or string. */
+export function modelfileParam(key: string, v: unknown): string | null {
+  if (!/^[a-z_]{1,64}$/i.test(key)) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? `PARAMETER ${key} ${v}` : null;
+  if (typeof v === "boolean") return `PARAMETER ${key} ${v}`;
+  if (typeof v !== "string") return null;
+  // In plain double quotes, as Ollama writes them, when the value has no quote, backslash or control character;
+  // anything else goes in triple quotes, which have no escapes (see modelfileQuoted).
+  if (!/["\\\u0000-\u001f\u007f]/.test(v)) return `PARAMETER ${key} "${v}"`;
+  return `PARAMETER ${key} ${modelfileQuoted(v, `"${key}" setting`)}`;
 }
 
 /**
@@ -195,35 +216,41 @@ export async function installOllamaAsFiles(
   const paramsRaw = await text(MEDIA_PARAMS);
   const messagesRaw = await text(MEDIA_MESSAGES);
 
-  await installGgufFiles(ggufs, ollamaName, { kind: "folder", dir });
-  // The small layers came from staging (or are someone else's blobs): their content now lives in the Modelfile.
-  for (const l of layers) if (!ggufs.some((g) => g.sha256 === l.sha256) && !l.keepSource) await unlink(l.path).catch(() => undefined);
-
+  // The Modelfile is worked out before anything is moved: a value it can't hold safely stops the save with nothing written.
   const lines = [`# ${ollamaName}, saved by Halo Catalog. To use it in Ollama: ollama create ${ollamaName} -f Modelfile`, `FROM ./${ggufs[0]!.fileName}`];
   for (const g of ggufs.filter((x) => x.mediaType === MEDIA_PROJECTOR)) lines.push(`FROM ./${g.fileName}`);
   for (const g of ggufs.filter((x) => x.mediaType === MEDIA_ADAPTER)) lines.push(`ADAPTER ./${g.fileName}`);
-  if (template !== null) lines.push(`TEMPLATE ${quoted(template)}`);
-  if (system !== null) lines.push(`SYSTEM ${quoted(system)}`);
+  if (template !== null) lines.push(`TEMPLATE ${modelfileQuoted(template, "chat template")}`);
+  if (system !== null) lines.push(`SYSTEM ${modelfileQuoted(system, "system prompt")}`);
   if (paramsRaw !== null) {
     try {
       for (const [k, v] of Object.entries(JSON.parse(paramsRaw) as Record<string, unknown>)) {
-        if (!/^[a-z_]+$/i.test(k)) continue;
-        for (const item of Array.isArray(v) ? v : [v]) lines.push(paramLine(k, item));
+        for (const item of Array.isArray(v) ? v : [v]) {
+          const line = modelfileParam(k, item);
+          if (line) lines.push(line);
+        }
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ModelfileError) throw err;
       // Unreadable params are left out; the model still loads.
     }
   }
   if (messagesRaw !== null) {
     try {
       for (const m of JSON.parse(messagesRaw) as Array<{ role?: unknown; content?: unknown }>) {
-        if (typeof m?.role === "string" && typeof m.content === "string" && /^[a-z]+$/.test(m.role)) lines.push(`MESSAGE ${m.role} ${quoted(m.content)}`);
+        if (typeof m?.role === "string" && typeof m.content === "string" && /^(system|user|assistant)$/.test(m.role)) lines.push(`MESSAGE ${m.role} ${modelfileQuoted(m.content, "preset messages")}`);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ModelfileError) throw err;
       // Same: optional.
     }
   }
-  if (license !== null) lines.push(`LICENSE ${quoted(license)}`);
+  if (license !== null) lines.push(`LICENSE ${modelfileQuoted(license, "licence text")}`);
+
+  await installGgufFiles(ggufs, ollamaName, { kind: "folder", dir });
+  // The small layers came from staging (or are someone else's blobs): their content now lives in the Modelfile.
+  for (const l of layers) if (!ggufs.some((g) => g.sha256 === l.sha256) && !l.keepSource) await unlink(l.path).catch(() => undefined);
+
   const extras: string[] = [];
   const put = async (file: string, content: string) => {
     const dest = join(dir, file);

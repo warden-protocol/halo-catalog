@@ -21,6 +21,7 @@ export { lookupHuggingFace } from "./huggingface.js";
 export { lookupModelScope, parseModelScopeRef } from "./modelscope.js";
 export { lookupOllamaLibrary, parseOllamaLibraryRef } from "./ollama.js";
 export { lookupDirectLink, parseDirectLink } from "./url.js";
+import { directLinkGuard } from "./url.js";
 
 /**
  * Turn a source spec into a source and its input:
@@ -95,6 +96,8 @@ export interface GetOptions {
   checkGguf?: boolean;
   /** What the header check could and couldn't read. */
   onGgufCheck?: (r: GgufCheckResult) => void;
+  /** A pasted link: how host names are resolved to check they are public (see LookupOptions.resolveHost). */
+  resolveHost?: (host: string) => Promise<string[]>;
 }
 
 /** The weights files of a GGUF option, in load order (projectors aren't models on their own). */
@@ -109,14 +112,16 @@ export function ggufWeightsOf(option: GetOption): SourceFile[] {
  * model (a part of a split set without the others, an adapter or projector as the model).
  * Throws UnusableGgufError; anything it can't read is left to the checks after the download.
  */
-export async function checkOptionGguf(listing: SourceListing, option: GetOption, opts: Pick<GetOptions, "fetchImpl"> = {}): Promise<GgufCheckResult> {
+export async function checkOptionGguf(listing: SourceListing, option: GetOption, opts: Pick<GetOptions, "fetchImpl" | "resolveHost"> = {}): Promise<GgufCheckResult> {
+  // A pasted link (and whatever it redirects to) must lead to a public host; the fixed sources are public by name.
+  const guard = listing.source === "url" ? directLinkGuard(opts) : undefined;
   const weights = ggufWeightsOf(option);
   if (!weights.length) return { checked: [], skipped: [] };
   return checkGgufWeights(
     weights.map((f) => ({
       name: option.kind === "ollama" ? option.installName : f.path.split("/").at(-1)!,
       size: f.size,
-      prefix: httpPrefix(f.url, { fetchImpl: opts.fetchImpl, headers: listing.auth?.headers, authOrigin: listing.auth?.origin }),
+      prefix: httpPrefix(f.url, { fetchImpl: opts.fetchImpl, headers: listing.auth?.headers, authOrigin: listing.auth?.origin, guard }),
     })),
   );
 }
@@ -204,7 +209,7 @@ export async function downloadOption(listing: SourceListing, option: GetOption, 
         headers: listing.auth?.headers,
         authOrigin: listing.auth?.origin,
         label: label.replace(/^the /, ""),
-        ...(listing.source === "url" ? { label: "the website", expected: "the SHA-256 you entered" } : {}),
+        ...(listing.source === "url" ? { label: "the website", expected: "the SHA-256 you entered", guard: directLinkGuard(opts) } : {}),
         onProgress: (n, t) => opts.onProgress?.(base + n, total || base + t, f.path),
       });
       base += r.size;
