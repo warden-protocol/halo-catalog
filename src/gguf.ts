@@ -13,11 +13,31 @@ import { basename } from "node:path";
 
 export const GGUF_MAGIC = "GGUF";
 
-/** Hard limits so a malformed or hostile header cannot make us read forever. */
+/** Hard limits so a malformed or hostile header cannot make us read forever or allocate without bound. */
 const MAX_KV = 1_000_000;
 const MAX_TENSORS = 10_000_000;
 const MAX_STRING = 64 * 1024 * 1024;
-const MAX_HEADER_BYTES = 512 * 1024 * 1024;
+export const MAX_HEADER_BYTES = 512 * 1024 * 1024;
+/** Elements in one array of strings or arrays (a vocabulary has at most a few hundred thousand). */
+const MAX_ARRAY_ITEMS = 16 * 1024 * 1024;
+/** Arrays of arrays: real files never nest, so a deep nest is hostile. */
+const MAX_ARRAY_DEPTH = 3;
+/** Bytes read per refill. */
+const CHUNK = 1024 * 1024;
+
+/** The header continues past the bytes we have (a prefix fetched over the network). */
+export class GgufTruncatedError extends Error {
+  constructor() {
+    super("GGUF header is truncated");
+  }
+}
+
+/** Where header bytes come from: a file, or a buffer holding the start of one. */
+export interface ByteSource {
+  /** Total size of the file (the header can't run past it). */
+  size: number;
+  read(buf: Buffer, offset: number, length: number, position: number): Promise<number>;
+}
 
 enum T {
   U8 = 0,
@@ -72,20 +92,22 @@ class Reader {
   private bufStart = 0; // file offset of buf[0]
   pos = 0; // absolute file offset
 
-  constructor(
-    private fh: FileHandle,
-    private size: number,
-  ) {}
+  constructor(private src: ByteSource) {}
+
+  private get size(): number {
+    return this.src.size;
+  }
 
   private async ensure(n: number): Promise<void> {
-    if (this.pos + n > this.size) throw new Error("GGUF header is truncated");
+    if (!Number.isSafeInteger(n) || n < 0) throw new Error("GGUF header is malformed");
+    if (this.pos + n > this.size) throw new Error("GGUF header runs past the end of the file");
     if (this.pos + n > MAX_HEADER_BYTES) throw new Error("GGUF header is unreasonably large");
     const have = this.bufStart + this.buf.length - this.pos;
     if (this.pos >= this.bufStart && have >= n) return;
-    const want = Math.max(n, 1024 * 1024);
-    const chunk = Buffer.alloc(Math.min(want, this.size - this.pos));
-    const { bytesRead } = await this.fh.read(chunk, 0, chunk.length, this.pos);
-    if (bytesRead < n) throw new Error("GGUF header is truncated");
+    // n is bounded by MAX_STRING and by the file size, so this allocation is too.
+    const chunk = Buffer.alloc(Math.min(Math.max(n, CHUNK), this.size - this.pos));
+    const bytesRead = await this.src.read(chunk, 0, chunk.length, this.pos);
+    if (bytesRead < n) throw new GgufTruncatedError();
     this.buf = chunk.subarray(0, bytesRead);
     this.bufStart = this.pos;
   }
@@ -127,7 +149,9 @@ class Reader {
   }
 
   async skip(n: number): Promise<void> {
-    if (this.pos + n > this.size) throw new Error("GGUF header is truncated");
+    if (!Number.isSafeInteger(n) || n < 0) throw new Error("GGUF header is malformed");
+    if (this.pos + n > this.size) throw new Error("GGUF header runs past the end of the file");
+    if (this.pos + n > MAX_HEADER_BYTES) throw new Error("GGUF header is unreasonably large");
     this.pos += n;
   }
 
@@ -168,20 +192,23 @@ class Reader {
     }
   }
 
-  async skipValue(type: number): Promise<void> {
+  async skipValue(type: number, depth = 0): Promise<void> {
     if (type === T.STRING) {
       const len = await this.count(MAX_STRING, "string length");
       return this.skip(len);
     }
     if (type === T.ARRAY) {
+      if (depth >= MAX_ARRAY_DEPTH) throw new Error("GGUF arrays are nested too deeply");
       const inner = await this.u32();
-      const n = await this.count(Number.MAX_SAFE_INTEGER, "array");
       if (inner === T.STRING || inner === T.ARRAY) {
-        for (let i = 0; i < n; i++) await this.skipValue(inner);
+        const n = await this.count(MAX_ARRAY_ITEMS, "array");
+        for (let i = 0; i < n; i++) await this.skipValue(inner, depth + 1);
         return;
       }
       const size = FIXED_SIZE[inner];
       if (!size) throw new Error(`unknown GGUF array type ${inner}`);
+      // Fixed-size elements are skipped in one step; the bound keeps n * size exact.
+      const n = await this.count(Math.floor(MAX_HEADER_BYTES / size), "array");
       return this.skip(n * size);
     }
     const size = FIXED_SIZE[type];
@@ -201,8 +228,39 @@ export async function readGgufInfo(path: string): Promise<GgufInfo> {
   const fh = await open(path, "r");
   try {
     const { size } = await fh.stat();
-    const r = new Reader(fh, size);
-    if ((await r.bytes(4)).toString("latin1") !== GGUF_MAGIC) throw new Error(`${basename(path)} is not a GGUF file`);
+    return await parseGguf(fileSource(fh, size), basename(path));
+  } finally {
+    await fh.close();
+  }
+}
+
+function fileSource(fh: FileHandle, size: number): ByteSource {
+  return { size, read: async (buf, off, len, pos) => (await fh.read(buf, off, len, pos)).bytesRead };
+}
+
+/**
+ * Parse a GGUF header held in memory: a whole file, or the first bytes of one whose full size
+ * is `fileSize` (then a GgufTruncatedError means "fetch more bytes and try again").
+ */
+export function parseGgufBuffer(buf: Buffer, fileSize = buf.length): Promise<GgufInfo> {
+  if (fileSize < buf.length) fileSize = buf.length;
+  return parseGguf(
+    {
+      size: fileSize,
+      read: async (out, off, len, pos) => {
+        if (pos >= buf.length) return 0;
+        return buf.copy(out, off, pos, Math.min(buf.length, pos + len));
+      },
+    },
+    "the file",
+  );
+}
+
+/** Read a GGUF header from any byte source. Throws a plain Error on anything malformed, never hangs. */
+export async function parseGguf(src: ByteSource, label = "the file"): Promise<GgufInfo> {
+  {
+    const r = new Reader(src);
+    if (src.size < 4 || (await r.bytes(4)).toString("latin1") !== GGUF_MAGIC) throw new Error(`${label} is not a GGUF file`);
     const version = await r.u32();
     if (version !== 2 && version !== 3) throw new Error(`unsupported GGUF version ${version}`);
     const tensorCount = await r.count(MAX_TENSORS, "tensor");
@@ -248,8 +306,6 @@ export async function readGgufInfo(path: string): Promise<GgufInfo> {
       blockCount: num(blockKeys.get(`${architecture}.block_count`)),
       visionBlockCount: num(blockKeys.get("clip.vision.block_count") ?? blockKeys.get("vision.block_count")),
     };
-  } finally {
-    await fh.close();
   }
 }
 
