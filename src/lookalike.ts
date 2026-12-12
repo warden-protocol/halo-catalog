@@ -28,7 +28,7 @@ export const KNOWN_FAMILIES = [
 ];
 
 /** Ordinary words in model names, never compared. */
-const COMMON_WORDS = new Set([
+export const COMMON_WORDS = new Set([
   "instruct", "instruction", "coder", "code", "vision", "embed", "embedding", "reasoning", "thinking", "think", "gguf", "base", "chat",
   "preview", "turbo", "mini", "small", "medium", "large", "nano", "micro", "lite", "pro", "math", "guard", "model", "latest", "uncensored",
   "abliterated", "distill", "merge", "mlx", "awq", "gptq", "exl", "imatrix", "community", "research", "labs", "open", "tiny", "test",

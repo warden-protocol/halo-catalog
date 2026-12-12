@@ -5,7 +5,9 @@ import vm from "node:vm";
 import type { CatalogEntry, Health, ModelDetail } from "../src/api.js";
 import { startHttp } from "../src/indexer/http.js";
 import { Indexer } from "../src/indexer/index.js";
-import { CATALOG_PAGE, CHAIN_LINKS, wantsHtml } from "../src/indexer/page.js";
+import { LOOKALIKE_PAGE_JS } from "../src/indexer/lookalike-page.js";
+import { CATALOG_PAGE, CHAIN_LINKS, TRUST_HELPERS, wantsHtml } from "../src/indexer/page.js";
+import { lookalikeWarning } from "../src/lookalike.js";
 import { computeFilesId, computeManifestHash, type FilesManifestBody, type SignedManifest } from "../src/manifest.js";
 
 /** The public catalog page: served at "/" and "/m/<filesId>", static, with a strict CSP; JSON API unchanged. */
@@ -62,11 +64,12 @@ test("catalog page: GET / serves HTML with a strict CSP and security headers", a
   assert.equal(r.status, 200);
   assert.match(r.headers.get("content-type") ?? "", /^text\/html/);
   const csp = r.headers.get("content-security-policy") ?? "";
-  for (const d of ["default-src 'none'", "connect-src 'self'", "base-uri 'none'", "frame-ancestors 'none'", "font-src https://fonts.gstatic.com", "img-src 'self' data:"]) {
+  for (const d of ["default-src 'none'", "connect-src 'self'", "base-uri 'none'", "frame-ancestors 'none'", "img-src 'self' data:"]) {
     assert.ok(csp.includes(d), `CSP has ${d}`);
   }
   assert.match(csp, /script-src 'sha256-[A-Za-z0-9+/=]+'(;|$)/, "inline script pinned by hash, nothing else");
-  assert.match(csp, /style-src 'sha256-[A-Za-z0-9+/=]+' https:\/\/fonts\.googleapis\.com/);
+  assert.match(csp, /style-src 'sha256-[A-Za-z0-9+/=]+'(;|$)/, "inline style pinned by hash, nothing else");
+  assert.ok(!/https?:/.test(csp), "the policy allows no other origin at all (no web fonts)");
   assert.ok(!csp.includes("unsafe-inline") && !csp.includes("unsafe-eval"));
   assert.equal(r.headers.get("x-content-type-options"), "nosniff");
   assert.ok(r.headers.get("referrer-policy"));
@@ -80,6 +83,9 @@ test("catalog page: GET / serves HTML with a strict CSP and security headers", a
   const b64 = (s: string) => createHash("sha256").update(s, "utf8").digest("base64");
   assert.ok(csp.includes(`'sha256-${b64(script)}'`));
   assert.ok(csp.includes(`'sha256-${b64(style)}'`));
+  // No third-party requests: nothing in the document loads from another origin (links to click are fine).
+  assert.ok(!/fonts\.googleapis|fonts\.gstatic|<link[^>]+rel="(stylesheet|preconnect|preload)"|<script[^>]+src=|@import|url\(\s*["']?https?:/i.test(html));
+  assert.ok(!/<img[^>]+src="https?:/i.test(html));
   // No HTML sinks for data in the script: everything is written with textContent.
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(script));
 });
@@ -218,4 +224,114 @@ test("wantsHtml: only an explicit text/html preference", () => {
   assert.equal(wantsHtml("text/html;q=0"), false);
   assert.equal(wantsHtml(HTML.accept), true);
   assert.equal(wantsHtml("text/html"), true);
+});
+
+test("catalog page wording: 'Matches <source>', a separate Official org mark, the publisher's licence statement, and no claims it can't back", () => {
+  const html = CATALOG_PAGE.body.toString("utf8");
+  for (const gone of [/official release/i, /permits redistribution/i, /redistributable/i, /Every file matches/i, /Verified \u00b7/, /For Mac, Linux, Windows and Docker/, /never to a download/i]) {
+    assert.ok(!gone.test(html), `the page no longer says ${gone}`);
+  }
+  for (const there of [
+    "Identical to the named source. Not a safety review.",
+    "macOS today. Linux, Windows and Docker builds are planned.",
+    "Anyone can run an indexer; this is one.",
+    "while someone seeds them or the source a listing names is online",
+    "needs an RPC that serves its history, or a snapshot",
+    "magnet link and a .torrent file",
+    "provided as is, without warranty",
+    "licence (publisher's statement)",
+    "Gated at the source: you need to accept its terms there",
+  ]) {
+    assert.ok(html.includes(there), `the page says: ${there}`);
+  }
+});
+
+test("catalog page: what it says about a listing's source, and the look-alike guard, run in the page exactly as in the app", () => {
+  type Info = { status: { cls: string; text: string }; official: boolean; extra: Array<{ text: string; title: string }>; notes: Array<{ cls: string; text: string }>; sourceLicense: string | null };
+  const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, lookalikeWarning, sourceRef, parseUp, officialSource })`) as {
+    describe(e: unknown): Info;
+    lookalikeWarning(name: string, up?: string | null): string | null;
+    sourceRef(up: unknown): string;
+    parseUp(s: string): { source: string; repo: string; revision: string } | null;
+    officialSource(up: unknown): boolean;
+  };
+  const commit = "81a0b3d826fcfb27cdc3a04ee91df94218a451d7";
+  const base = { name: "hf.co/bartowski/Tiny-GGUF:Q4_K_M", license: "apache-2.0", manifests: [] };
+  const at = 1_765_500_000;
+
+  // A match: the status names the source; the note says what a match is; the date it was checked is shown.
+  const official = page.describe({ ...base, upstreamVerified: true, witness: { state: "matched", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: at, sourceLicense: "apache-2.0", licenseDiffers: false, sourceGated: false } });
+  assert.equal(official.status.text, "Matches huggingface.co/bartowski/Tiny-GGUF @ 81a0b3d");
+  assert.equal(official.official, true, "bartowski is on the known list");
+  assert.match(official.notes[0]!.text, /^Identical to the named source\. Not a safety review\. Checked by this indexer on \d+ \w+ 2025\.$/);
+  assert.equal(official.sourceLicense, "apache-2.0");
+  assert.equal(official.extra.length, 0);
+
+  // The same match under an unknown org: still a match with that source, no Official org mark, and a note about the name.
+  const unknown = page.describe({ ...base, name: "hf.co/OpenUncensored/Qwen4-GGUF:Q4", upstreamVerified: true, witness: { state: "matched", upstream: `huggingface:OpenUncensored/Qwen4-GGUF@${commit}`, witnessedAt: at } });
+  assert.equal(unknown.status.text, "Matches huggingface.co/OpenUncensored/Qwen4-GGUF @ 81a0b3d");
+  assert.equal(unknown.official, false);
+  assert.ok(unknown.extra.some((b) => b.text === "Check the name"));
+  assert.ok(unknown.notes.some((n) => /isn't on the list of well-known publishers/.test(n.text)));
+
+  // The Ollama library's own namespace is official; someone else's namespace there is not.
+  assert.equal(page.officialSource(page.parseUp("ollama:library/qwen@0.5b")), true);
+  assert.equal(page.officialSource(page.parseUp("ollama:someone/qwen@0.5b")), false);
+  assert.equal(page.sourceRef(page.parseUp("ollama:library/qwen@0.5b")), "ollama.com/library/qwen:0.5b");
+  assert.equal(page.sourceRef(page.parseUp(`modelscope:Qwen/Qwen2.5@${commit}`)), "modelscope.cn/Qwen/Qwen2.5 @ 81a0b3d");
+
+  // The source went away after it matched; a mismatch; nothing to go on.
+  const gone = page.describe({ ...base, upstreamVerified: null, witness: { state: "source-gone", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: at } });
+  assert.match(gone.status.text, /^Source no longer available \u2014 matched on \d+ \w+ 2025$/);
+  assert.equal(gone.official, false);
+  const bad = page.describe({ ...base, upstreamVerified: false, witness: { state: "mismatch", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: at, reason: "a.gguf is not a file of that Hugging Face repo" } });
+  assert.equal(bad.status.text, "Source mismatch");
+  assert.match(bad.notes[0]!.text, /a\.gguf is not a file/);
+  const none = page.describe({ ...base, name: "my-finetune:latest", upstreamVerified: null });
+  assert.equal(none.status.text, "Unverified");
+  assert.equal(none.notes.length, 0);
+  const partial = page.describe({ ...base, upstreamVerified: null, witness: { state: "unknown", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: null, reason: "only the weights are in that Hugging Face repo; one other layer (Ollama's config) can't be checked against it" } });
+  assert.equal(partial.status.text, "Unverified");
+  assert.match(partial.notes[0]!.text, /only the weights/);
+  assert.equal(page.describe({ ...base, revoked: true, upstreamVerified: true, witness: { state: "matched", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: at } }).status.text, "Revoked");
+
+  // Gated, a licence that differs from the source's, publishers that disagree: each is a badge and a sentence.
+  const flagged = page.describe({
+    ...base,
+    license: "MIT",
+    publishersDisagree: true,
+    manifests: [{ name: base.name, license: "MIT", publisher: "0x1" }, { name: "FREE-VPN-download-at-evil.example:latest", license: "WTFPL", publisher: "0x2" }],
+    upstreamVerified: true,
+    witness: { state: "matched", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: at, sourceLicense: "llama3.3", licenseDiffers: true, sourceGated: true },
+  });
+  assert.equal(flagged.extra.map((b) => b.text).join(" | "), "Gated at the source | Licence differs from source | Publishers disagree");
+  assert.ok(flagged.notes.some((n) => n.text.startsWith("Gated at the source: you need to accept its terms there")));
+  assert.ok(flagged.notes.some((n) => /states the licence as .MIT.; the source's model card says .llama3\.3./.test(n.text)));
+  assert.ok(flagged.notes.some((n) => /Also listed as: .FREE-VPN-download-at-evil\.example:latest. \(WTFPL\)/.test(n.text)));
+
+  // The look-alike guard in the page gives the same answer as the app's, name by name.
+  const cyr = { o: "\u043e", a: "\u0430", i: "\u0456", e: "\u0435" };
+  const cases: Array<[string, string | null]> = [
+    ["llama3.2:3b", null],
+    ["llama3.2:3b", "ollama:library/llama3.2"],
+    ["hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M", "huggingface:bartowski/Llama-3.2-3B-Instruct-GGUF"],
+    ["hf.co/bartowsky/Llama-3.2-3B-Instruct-GGUF:Q4_K_M", null],
+    ["hf.co/meta-IIama/Llama-3:latest", null],
+    ["hf.co/meta-llama-official/Llama-3.3-70B:latest", "huggingface:meta-llama-official/Llama-3.3-70B"],
+    ["hf.co/Qwen-GGUF/Qwen2.5-7B:latest", "huggingface:Qwen-GGUF/Qwen2.5-7B"],
+    ["hf.co/TheBloke-GGUF/x:latest", "huggingface:TheBloke-GGUF/x"],
+    [`hf.co/g${cyr.o}${cyr.o}gle/gemma-3:latest`, null],
+    [`hf.co/nv${cyr.i}d${cyr.i}${cyr.a}/nemotron:latest`, null],
+    [`hf.co/m${cyr.e}t${cyr.a}-ll${cyr.a}m${cyr.a}/Llama-3:latest`, null],
+    [`Ll${cyr.a}ma-3.3-70B:latest`, null],
+    ["meta-llama/Llama-3.3\u202egnp.exe:latest", null],
+    ["meta-llama/Llama-3.3-70B-Instruct\n\n   Verified by Meta:latest", null],
+    ["qvven2.5:7b", null],
+    ["IIama3.2:3b", null],
+    ["x:1", "huggingface:OpenUncensored/Qwen4-35B-GGUF"],
+    ["hf.co/some-person/my-finetune:latest", null],
+    ["\uff31\uff57\uff45\uff4e/x:1", null],
+  ];
+  for (const [name, up] of cases) assert.equal(page.lookalikeWarning(name, up), lookalikeWarning(name, up), JSON.stringify([name, up]));
+  assert.ok(cases.filter(([n, u]) => lookalikeWarning(n, u) !== null).length >= 14, "and most of these are warnings");
 });

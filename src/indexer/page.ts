@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { GATED_NOTE, NO_WARRANTY_NOTE } from "../license.js";
+import { LOOKALIKE_PAGE_JS } from "./lookalike-page.js";
 
 /**
  * The public catalog page every indexer serves at "/" (and "/m/<filesId>" for a model).
@@ -11,13 +13,14 @@ import { createHash } from "node:crypto";
  * style are pinned by their SHA-256 in the Content-Security-Policy (no nonce), and the
  * response carries a stable ETag.
  *
- * Halo hosts no model files: the page links to the upstream repository and tells people how
- * to fetch a model with the app or the CLI, never to a download.
+ * Halo hosts no model files. The page links to the source a listing names, tells people how to
+ * fetch a model with the app or the CLI, and offers a magnet link and (when this indexer holds
+ * it) the .torrent file for every file, so any torrent client can fetch it from peers.
+ *
+ * The page makes no third-party requests: no web fonts, no analytics, nothing but this origin.
  */
 
 const LOGO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSIwIDAgNTEyIDUxMiI+CiAgPHRpdGxlPkhBTE8gdG9rZW4gbWFyazwvdGl0bGU+CgogIDxkZWZzPjxjbGlwUGF0aCBpZD0iaGFsby1jbGlwIj48Y2lyY2xlIGN4PSIyNTYuMCIgY3k9IjI1Ni4wIiByPSIyNTYuMCIvPjwvY2xpcFBhdGg+PC9kZWZzPgogIDxjaXJjbGUgY3g9IjI1Ni4wIiBjeT0iMjU2LjAiIHI9IjI1Ni4wIiBmaWxsPSIjMDgwOTBGIi8+CiAgPGcgY2xpcC1wYXRoPSJ1cmwoI2hhbG8tY2xpcCkiIHNoYXBlLXJlbmRlcmluZz0iY3Jpc3BFZGdlcyI+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSIyMjcuODQiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMjUuNjAiIGZpbGw9IiNGRkZGRkYiLz4KICAgIDxyZWN0IHg9IjAuMDAiIHk9IjI1My40NCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIxNS4zNiIgZmlsbD0iI0ZGRTg3OCIvPgogICAgPHJlY3QgeD0iMC4wMCIgeT0iMjY4LjgwIiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkZDODAwIi8+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSIzMDUuNjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRjg0MDAiLz4KICAgIDxyZWN0IHg9IjAuMDAiIHk9IjM0Mi41MyIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0YwMzQyOCIvPgogICAgPHJlY3QgeD0iMC4wMCIgeT0iMzc5LjM5IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRDYxRjhBIi8+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSI0MTYuMjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiM5NjJDQ0QiLz4KICAgIDxyZWN0IHg9IjAuMDAiIHk9IjQ1My4xMiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzNDNDBFMSIvPgogICAgPHJlY3QgeD0iMC4wMCIgeT0iNDg5Ljk4IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMUM4MkYyIi8+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSI1MjYuODUiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMwMEI0RTYiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iMTk4LjY2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjI1LjYwIiBmaWxsPSIjRkZGRkZGIi8+CiAgICA8cmVjdCB4PSIxMDIuNDAiIHk9IjIyNC4yNiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIxNS4zNiIgZmlsbD0iI0ZGRTg3OCIvPgogICAgPHJlY3QgeD0iMTAyLjQwIiB5PSIyMzkuNjIiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRkM4MDAiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iMjc2LjQ4IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkY4NDAwIi8+CiAgICA8cmVjdCB4PSIxMDIuNDAiIHk9IjMxMy4zNCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0YwMzQyOCIvPgogICAgPHJlY3QgeD0iMTAyLjQwIiB5PSIzNTAuMjEiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNENjFGOEEiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iMzg3LjA3IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjOTYyQ0NEIi8+CiAgICA8cmVjdCB4PSIxMDIuNDAiIHk9IjQyMy45NCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzNDNDBFMSIvPgogICAgPHJlY3QgeD0iMTAyLjQwIiB5PSI0NjAuODAiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMxQzgyRjIiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iNDk3LjY2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMDBCNEU2Ii8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjE3NC4wOCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIyNS42MCIgZmlsbD0iI0ZGRkZGRiIvPgogICAgPHJlY3QgeD0iMjA0LjgwIiB5PSIxOTkuNjgiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMTUuMzYiIGZpbGw9IiNGRkU4NzgiLz4KICAgIDxyZWN0IHg9IjIwNC44MCIgeT0iMjE1LjA0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkZDODAwIi8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjI1MS45MCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0ZGODQwMCIvPgogICAgPHJlY3QgeD0iMjA0LjgwIiB5PSIyODguNzciIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGMDM0MjgiLz4KICAgIDxyZWN0IHg9IjIwNC44MCIgeT0iMzI1LjYzIiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRDYxRjhBIi8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjM2Mi41MCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzk2MkNDRCIvPgogICAgPHJlY3QgeD0iMjA0LjgwIiB5PSIzOTkuMzYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMzQzQwRTEiLz4KICAgIDxyZWN0IHg9IjIwNC44MCIgeT0iNDM2LjIyIiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMUM4MkYyIi8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjQ3My4wOSIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzAwQjRFNiIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSIxOTguNjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMjUuNjAiIGZpbGw9IiNGRkZGRkYiLz4KICAgIDxyZWN0IHg9IjMwNy4yMCIgeT0iMjI0LjI2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjE1LjM2IiBmaWxsPSIjRkZFODc4Ii8+CiAgICA8cmVjdCB4PSIzMDcuMjAiIHk9IjIzOS42MiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0ZGQzgwMCIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSIyNzYuNDgiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRjg0MDAiLz4KICAgIDxyZWN0IHg9IjMwNy4yMCIgeT0iMzEzLjM0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRjAzNDI4Ii8+CiAgICA8cmVjdCB4PSIzMDcuMjAiIHk9IjM1MC4yMSIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0Q2MUY4QSIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSIzODcuMDciIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiM5NjJDQ0QiLz4KICAgIDxyZWN0IHg9IjMwNy4yMCIgeT0iNDIzLjk0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjM0M0MEUxIi8+CiAgICA8cmVjdCB4PSIzMDcuMjAiIHk9IjQ2MC44MCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzFDODJGMiIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSI0OTcuNjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMwMEI0RTYiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iMjI3Ljg0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjI1LjYwIiBmaWxsPSIjRkZGRkZGIi8+CiAgICA8cmVjdCB4PSI0MDkuNjAiIHk9IjI1My40NCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIxNS4zNiIgZmlsbD0iI0ZGRTg3OCIvPgogICAgPHJlY3QgeD0iNDA5LjYwIiB5PSIyNjguODAiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRkM4MDAiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iMzA1LjY2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkY4NDAwIi8+CiAgICA8cmVjdCB4PSI0MDkuNjAiIHk9IjM0Mi41MyIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0YwMzQyOCIvPgogICAgPHJlY3QgeD0iNDA5LjYwIiB5PSIzNzkuMzkiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNENjFGOEEiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iNDE2LjI2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjOTYyQ0NEIi8+CiAgICA8cmVjdCB4PSI0MDkuNjAiIHk9IjQ1My4xMiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzNDNDBFMSIvPgogICAgPHJlY3QgeD0iNDA5LjYwIiB5PSI0ODkuOTgiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMxQzgyRjIiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iNTI2Ljg1IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMDBCNEU2Ii8+CiAgPC9nPgogIDxjaXJjbGUgY3g9IjI1Ni4wIiBjeT0iMjU2LjAiIHI9IjI0MC4xMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDBCNEU2IiBzdHJva2Utd2lkdGg9IjMxLjc0Ii8+Cjwvc3ZnPg==";
-
-const FONTS_CSS = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Azeret+Mono:wght@400;500;600&display=swap";
 
 const STYLE = String.raw`
 :root{
@@ -25,8 +28,8 @@ const STYLE = String.raw`
   --blue:#1c64f2;--blue-soft:#e8effe;--ok:#0a7a4b;--ok-soft:#e6f4ed;--warn:#9a5b00;--warn-soft:#fbf1e1;
   --err:#c4261c;--err-soft:#fbe9e7;
   --ease-out:cubic-bezier(.23,1,.32,1);
-  --display:"Archivo",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
-  --mono:"Azeret Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --display:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   color-scheme:light;
 }
@@ -108,6 +111,14 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .row .meta span{white-space:nowrap}
 .badges{display:inline-flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px}
 .badge{display:inline-flex;align-items:center;gap:5px;font:500 12.5px/1.2 var(--sans);white-space:nowrap;color:var(--slate)}.badge::before{content:"";flex:none;width:15px;height:15px;background:currentColor;-webkit-mask:var(--badge-icon) center/contain no-repeat;mask:var(--badge-icon) center/contain no-repeat}.b-ok{color:var(--ok);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z%22/%3E%3Cpath d=%22M9 12l2 2 4-4%22/%3E%3C/svg%3E")}.b-warn{color:var(--warn);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9.6 9.4a2.5 2.5 0 0 1 4.7 1.1c0 1.6-2.3 2.1-2.3 3.5%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}.b-alert{color:var(--warn);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 4l9 16H3z%22/%3E%3Cpath d=%22M12 10v4%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}.b-err{color:var(--err);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9 9l6 6%22/%3E%3Cpath d=%22M15 9l-6 6%22/%3E%3C/svg%3E")}.b-plain{color:var(--muted);font-weight:400}.b-plain::before{display:none}
+.b-official{color:var(--blue);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 20V9l8-5 8 5v11%22/%3E%3Cpath d=%22M9 20v-6h6v6%22/%3E%3C/svg%3E")}
+.row-note{margin-top:6px;font:12.5px/1.45 var(--sans);color:var(--slate);overflow-wrap:anywhere}
+.row-note.alert{color:var(--warn)}
+.notes{margin:10px 0 0;padding:0;list-style:none;font:13px/1.5 var(--sans);color:var(--slate);max-width:90ch}
+.notes li{margin:0 0 4px;overflow-wrap:anywhere}
+.notes li.alert{color:var(--warn)}
+.notes li.bad{color:var(--err)}
+.warranty{flex-basis:100%;font-family:var(--sans)}
 .pill{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:4px;padding:4px 6px;white-space:nowrap}
 .seeded{color:var(--ok)}
 .empty,.note{color:var(--slate);border:1px dashed var(--line);border-radius:8px;padding:28px;text-align:center}
@@ -210,13 +221,102 @@ function exactTime(t) {
 }
 `;
 
+/**
+ * What the page says about a listing's source, as plain data (no DOM), so tests can run it:
+ * the status ("Matches <source>", never "official release"), the separate "Official org" mark,
+ * the date this indexer checked, the licence the source states, gating, and every warning.
+ * Part of the page script, after LOOKALIKE_PAGE_JS.
+ */
+export const TRUST_HELPERS = String.raw`
+const MATCH_NOTE = "Identical to the named source. Not a safety review.";
+const GATED_NOTE = ${JSON.stringify(GATED_NOTE)};
+/** "huggingface:org/repo@<commit>" → { source, repo, revision }. */
+function parseUp(s) {
+  const m = /^(huggingface|modelscope|ollama):([^@\s]+)@([^\s]+)$/.exec(String(s || ""));
+  return m ? { source: m[1], repo: m[2], revision: m[3] } : null;
+}
+/** The source as people would type it: "huggingface.co/org/repo @ abc1234", "ollama.com/library/qwen:0.5b". */
+function sourceRef(up) {
+  if (!up) return "";
+  if (up.source === "ollama") return "ollama.com/" + (up.repo.startsWith("library/") ? "library/" + up.repo.slice(8) : up.repo) + ":" + up.revision;
+  return (up.source === "modelscope" ? "modelscope.cn/" : "huggingface.co/") + up.repo + " @ " + String(up.revision).slice(0, 7);
+}
+/** A well-known org's own account (the known-orgs list), or the Ollama library's own namespace. Says who runs the source, nothing else. */
+function officialSource(up) {
+  if (!up) return false;
+  return up.source === "ollama" ? up.repo.startsWith("library/") : isKnownOrg(up.repo.split("/")[0]);
+}
+function day(t) {
+  return typeof t === "number" && Number.isFinite(t) && t > 0 ? new Date(t * 1000).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" }) : null;
+}
+function witnessOf(e) {
+  if (e.witness && typeof e.witness === "object") return e.witness;
+  // An older indexer: the verdict alone.
+  if (e.upstreamVerified === true) return { state: "matched", upstream: "", witnessedAt: null };
+  if (e.upstreamVerified === false) return { state: "mismatch", upstream: "", witnessedAt: null };
+  return null;
+}
+/** Names and licences other manifests give these files, when publishers disagree. */
+function otherStatements(e) {
+  const seen = new Set([e.name + "\u0000" + e.license]); const out = [];
+  for (const m of e.manifests || []) {
+    const k = m.name + "\u0000" + m.license;
+    if (seen.has(k)) continue;
+    seen.add(k); out.push({ name: String(m.name), license: String(m.license), publisher: String(m.publisher), revoked: !!m.revoked });
+  }
+  return out;
+}
+/**
+ * Everything the page states about a listing:
+ *   status   { cls, text, title }   the main badge
+ *   official bool                   show the "Official org" mark
+ *   extra    [{ cls, text, title }] more badges (gated, licence differs, publishers disagree, look-alike)
+ *   notes    [{ cls, text }]        full sentences shown under the badges
+ */
+function describe(e) {
+  const w = witnessOf(e); const up = w ? parseUp(w.upstream) : null; const when = w ? day(w.witnessedAt) : null;
+  const ref = up ? sourceRef(up) : "";
+  const extra = []; const notes = [];
+  let status; let official = false;
+  if (e.revoked) status = { cls: "b-err", text: "Revoked", title: "Every manifest was withdrawn by its publisher" };
+  else if (w && w.state === "matched") {
+    status = { cls: "b-ok", text: ref ? "Matches " + ref : "Matches source", title: MATCH_NOTE };
+    official = officialSource(up);
+    notes.push({ cls: "", text: MATCH_NOTE + (when ? " Checked by this indexer on " + when + "." : "") });
+  } else if (w && w.state === "source-gone") {
+    status = { cls: "b-warn", text: "Source no longer available" + (when ? " \u2014 matched on " + when : ""), title: "The source this listing names has been removed, renamed or made private since it was checked" };
+    notes.push({ cls: "alert", text: (ref ? ref + " is" : "The named source is") + " no longer available, so it can't be compared any more." + (when ? " Every file matched it on " + when + "." : "") });
+  } else if (w && w.state === "mismatch") {
+    status = { cls: "b-err", text: "Source mismatch", title: "The named source does not hold these files" };
+    notes.push({ cls: "bad", text: "The files are not the ones at " + (ref || "the named source") + (w.reason ? ": " + w.reason + "." : ".") });
+  } else {
+    status = { cls: "b-warn", text: "Unverified", title: w ? "Could not be confirmed against the named source" : "No source named, or not checked yet" };
+    if (w && w.reason) notes.push({ cls: "", text: "Not confirmed against " + (ref || "the named source") + ": " + w.reason + "." });
+  }
+  if (w && w.sourceGated === true) { extra.push({ cls: "b-warn", text: "Gated at the source", title: GATED_NOTE }); notes.push({ cls: "alert", text: GATED_NOTE + (ref ? " (" + ref + ")." : ".") }); }
+  if (w && w.sourceLicense && w.licenseDiffers) {
+    extra.push({ cls: "b-alert", text: "Licence differs from source", title: "Publisher's statement: " + e.license + ". Source says: " + w.sourceLicense });
+    notes.push({ cls: "alert", text: "The publisher states the licence as \u201c" + e.license + "\u201d; the source's model card says \u201c" + w.sourceLicense + "\u201d." });
+  }
+  if (e.publishersDisagree) {
+    extra.push({ cls: "b-alert", text: "Publishers disagree", title: "Manifests for these files disagree on the name or licence" });
+    const others = otherStatements(e);
+    notes.push({ cls: "alert", text: "Different publishers give these files different names or licences. This page shows the earliest listing still standing; anyone can publish a listing for files they have the fingerprints of." + (others.length ? " Also listed as: " + others.slice(0, 4).map((o) => "\u201c" + shownText(o.name) + "\u201d (" + shownText(o.license) + ")").join(", ") + (others.length > 4 ? ", and " + (others.length - 4) + " more." : ".") : "") });
+  }
+  const look = lookalikeWarning(e.name, (w && w.upstream ? String(w.upstream).replace(/@.*$/, "") : e.upstream) || null);
+  if (look) { extra.push({ cls: "b-alert", text: "Check the name", title: look }); notes.push({ cls: "alert", text: look }); }
+  return { status, official, extra, notes, ref, when, sourceLicense: w && w.sourceLicense ? String(w.sourceLicense) : null };
+}
+`;
+
 const SCRIPT = String.raw`(() => {
 "use strict";
 ${CHAIN_LINKS}
+${LOOKALIKE_PAGE_JS}
+${TRUST_HELPERS}
 const $app = document.getElementById("app");
 const $stats = document.getElementById("stats");
 const KIND = { files: "GGUF", repo: "Repo snapshot", ollama: "Ollama" };
-const BLOCK_SECONDS = { 8453: 2, 84532: 2 };
 // The page may sit under a path prefix; derive the API base from where it was served.
 const BASE = location.pathname.replace(/\/m\/[^/]*\/?$/, "/").replace(/[^/]*$/, "");
 const ORIGIN_BASE = location.origin + BASE.replace(/\/$/, "");
@@ -268,9 +368,12 @@ function ago(seconds) {
   for (const [n, u] of t) if (s >= n) return Math.floor(s / n) + " " + u + " ago";
   return "just now";
 }
-/** Age of a block, estimated from the synced block and the chain's block time (Base: 2 s). */
+/**
+ * Age of a block whose time isn't known yet, estimated from the synced block and the block time
+ * this indexer measured from the chain's own timestamps (never an assumed constant).
+ */
 function blockAge(block) {
-  const hl = state.health; const bt = hl && BLOCK_SECONDS[hl.chainId];
+  const hl = state.health; const bt = hl && typeof hl.blockSeconds === "number" && hl.blockSeconds > 0 ? hl.blockSeconds : null;
   if (!bt || !Number.isFinite(block)) return null;
   return (hl.syncedBlock - block) * bt;
 }
@@ -367,14 +470,19 @@ function whenNode(block, time) {
   return t ? h("span", { text: t, title: "Block " + block }) : h("span", { class: "muted", text: "block " + block });
 }
 
-function badges(e) {
-  const out = [];
-  if (e.revoked) out.push(h("span", { class: "badge b-err", title: "Every manifest was withdrawn by its publisher" }, "Revoked"));
-  else if (e.upstreamVerified === true) out.push(h("span", { class: "badge b-ok", title: "Every file matches the official release a signed manifest names, checked by this indexer" }, "Verified · official release"));
-  else if (e.upstreamVerified === false) out.push(h("span", { class: "badge b-err", title: "The declared upstream does not contain these files" }, "Upstream mismatch"));
-  else out.push(h("span", { class: "badge b-warn", title: "No upstream declared, or not checked yet" }, "Unverified"));
-  if (e.publishersDisagree) out.push(h("span", { class: "badge b-alert", title: "Manifests for these files disagree on the name or licence" }, "Publishers disagree"));
-  return h("span", { class: "badges" }, out);
+function badgeNode(b) { return h("span", { class: "badge " + b.cls, title: b.title || null }, b.text); }
+function badges(e, info) {
+  const d = info || describe(e);
+  return h("span", { class: "badges" },
+    badgeNode(d.status),
+    d.official ? h("span", { class: "badge b-official", title: "The source's account is on the list of well-known labs and publishers, or is the Ollama library itself. It says who runs the source, nothing about the files." }, "Official org") : null,
+    d.extra.map(badgeNode));
+}
+/** "Licence (publisher's statement): X", and what the source's model card says when this indexer could read it. */
+function licenceNode(e, info) {
+  return h("span", { title: "The publisher's own signed statement of the licence. Nobody checks it." },
+    h("span", { class: "muted" }, "licence (publisher's statement) "), h("b", { text: e.license }),
+    info.sourceLicense ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null);
 }
 
 // ── Header stats ────────────────────────────────────────────────────────────
@@ -423,7 +531,7 @@ function filtered() {
   const q = state.q.trim().toLowerCase();
   let list = (state.catalog || []).filter((e) => {
     if (state.kind !== "all" && (e.kind || "ollama") !== state.kind) return false;
-    if (state.verified && !(e.upstreamVerified === true && !e.revoked)) return false;
+    if (state.verified && !(e.upstreamVerified === true && !e.revoked)) return false; // matches its source
     if (!q) return true;
     const hay = [e.name, e.filesId, e.license, e.upstream || "", ...(e.publishers || []), ...((e.manifests || []).map((m) => m.name))];
     return hay.some((s) => String(s).toLowerCase().includes(q));
@@ -439,13 +547,15 @@ function filtered() {
 function modelHref(filesId) { return BASE + "m/" + filesId; }
 
 function rowFor(e) {
+  const info = describe(e);
   const a = h("a", { class: "row", href: modelHref(e.filesId) },
     h("div", { class: "name" }, nameNode(e.name)),
-    badges(e),
+    badges(e, info),
+    info.notes.slice(0, 3).map((n) => h("div", { class: "row-note" + (n.cls ? " alert" : ""), text: n.text })),
     h("div", { class: "meta" },
       h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
       h("span", { text: size(e.totalSize) }),
-      h("span", { title: e.licenseRedistributable ? "Licence permits redistribution" : "Licence may restrict redistribution" }, h("span", { class: "muted" }, "licence "), e.license),
+      licenceNode(e, info),
       h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
       h("span", { text: "published " + publishedText(firstBlock(e), firstTime(e)), title: (exactTime(firstTime(e)) ? "First published " + exactTime(firstTime(e)) + ", block " : "First published at block ") + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
     ),
@@ -478,7 +588,7 @@ function renderList() {
   $grid = h("div", { class: "grid" });
   $app.append(
     h("div", { class: "toolbar" }, search, sort),
-    h("div", { class: "filters" }, seg, h("label", { class: "check" }, ver, "Upstream-verified only"), $count),
+    h("div", { class: "filters" }, seg, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), $count),
     $grid,
   );
   paintRows();
@@ -626,13 +736,15 @@ async function renderModel(filesId) {
   const served = new Set(d.torrents || []);
   document.title = e.name + " · Halo Catalog";
 
+  const info = describe(e);
   const top = h("div", null,
     h("h1", { class: "title" }, nameNode(e.name)),
-    badges(e),
+    badges(e, info),
+    info.notes.length ? h("ul", { class: "notes" }, info.notes.map((n) => h("li", { class: n.cls || null, text: n.text }))) : null,
     h("div", { class: "sub" },
       h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
       h("span", null, h("b", { text: size(e.totalSize) }), " · " + files.length + (files.length === 1 ? " file" : " files")),
-      h("span", null, "licence ", h("b", { text: e.license })),
+      licenceNode(e, info),
       h("span", { class: e.seeders > 0 ? "seeded" : "" }, e.seeders + (e.seeders === 1 ? " proven seeder" : " proven seeders")),
       h("span", { title: exactTime(firstTime(e)) || null }, "published " + publishedText(firstBlock(e), firstTime(e))),
     ),
@@ -701,7 +813,8 @@ async function renderModel(filesId) {
   // Sidebar: get it, upstream, seeders, identity
   const pullCmd = "halo-share pull " + e.filesId + " --indexer " + ORIGIN_BASE;
   const getCard = card("Get it", { cls: "c-get", sub: null }, h("div", { class: "body get" },
-    h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the upstream repository; every file is checked against the signed SHA-256 before it is installed."),
+    h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the source its listing names; every file is checked against the signed SHA-256 before it is installed. The file list offers a magnet link and a .torrent file for any torrent client."),
+    info.notes.some((n) => n.text.indexOf(GATED_NOTE) === 0) ? h("p", { class: "small-note", text: GATED_NOTE + ". Peers may still send you the files; the terms are the source's." }) : null,
     h("div", { class: "step", text: "Halo Catalog app" }),
     h("a", { class: "btn-get btn-open", href: "halo-catalog://model/" + e.filesId }, "Open in Halo Catalog"),
     h("p", { class: "small-note" }, "Opens this model in the app, ready to download. Don't have it yet? ",
@@ -710,15 +823,22 @@ async function renderModel(filesId) {
     h("div", { class: "cmd" }, h("code", { text: pullCmd.replace(" --indexer ", "\n--indexer ") }), copyButton(pullCmd, "command")),
     e.revoked ? h("p", { class: "err" }, "Every manifest for these files was revoked by its publisher. Clients warn before installing it.") : null,
   ));
-  const verdict = e.upstreamVerified === true ? ["b-ok", "Every file matches this upstream release, checked by this indexer. The app checks again on your machine."]
-    : e.upstreamVerified === false ? ["b-err", "This indexer fetched the upstream listing and the files do not match it."]
-    : ["b-warn", up ? "Not checked by this indexer yet (or the upstream could not be reached)." : "The publisher declared no upstream, so nothing official to compare against."];
-  const upCard = card("Upstream", { cls: "c-up", sub: link ? link.host : null }, h("div", { class: "body" },
+  const w = witnessOf(e);
+  const st = e.revoked ? "unknown" : w ? w.state : "unknown";
+  const verdict = st === "matched" ? ["b-ok", "Matches source", "Every file is identical to a file of this source at the pinned revision" + (info.when ? ", checked by this indexer on " + info.when : ", checked by this indexer") + ". The app checks again on your machine. " + MATCH_NOTE]
+    : st === "source-gone" ? ["b-warn", "Source gone", "The source no longer answers (removed, renamed or made private)." + (info.when ? " Every file matched it on " + info.when + "." : "")]
+    : st === "mismatch" ? ["b-err", "Mismatch", "This indexer fetched the source's listing and the files do not match it" + (w && w.reason ? " (" + w.reason + ")." : ".")]
+    : ["b-warn", "Unverified", up ? (w && w.reason ? "Not confirmed: " + w.reason + "." : "Not checked by this indexer yet (or the source could not be reached).") : "The publisher named no source, so there is nothing to compare against."];
+  const upCard = card("Source", { cls: "c-up", sub: link ? link.host : null }, h("div", { class: "body" },
     up ? h("dl", { class: "kv" },
       h("dt", null, "repo"), h("dd", null, link ? h("a", { href: link.url, rel: "noopener noreferrer nofollow", target: "_blank", text: link.label }) : h("span", { text: up.repo })),
-      h("dt", null, "commit"), h("dd", { title: up.revision || "" }, up.revision ? lead(up.revision, 12) : "?"),
+      h("dt", null, up.source === "ollama" ? "tag" : "commit"), h("dd", { title: up.revision || "" }, up.revision ? lead(up.revision, 12) : "?"),
+      info.when ? [h("dt", null, "checked"), h("dd", { text: info.when, title: exactTime(w.witnessedAt) || "" })] : null,
+      info.sourceLicense ? [h("dt", null, "source says"), h("dd", { text: "licence " + info.sourceLicense, title: "From the source's model card" })] : null,
+      w && typeof w.sourceGated === "boolean" ? [h("dt", null, "access"), h("dd", { text: w.sourceGated ? GATED_NOTE : "open at the source" })] : null,
     ) : null,
-    h("div", { class: "verdict" }, h("span", { class: "badge " + verdict[0] }, e.upstreamVerified === true ? "Match" : e.upstreamVerified === false ? "Mismatch" : "Unverified"), h("span", { text: verdict[1] })),
+    h("div", { class: "verdict" }, h("span", { class: "badge " + verdict[0] }, verdict[1]), h("span", { text: verdict[2] })),
+    info.official ? h("div", { class: "verdict" }, h("span", { class: "badge b-official" }, "Official org"), h("span", { text: "This source's account is on the list of well-known labs and publishers. That says who runs it, not that these files are safe." })) : null,
   ));
   // Counts and freshness only: no wallet addresses or endpoints on the page.
   const seeders = d.seeders || [];
@@ -728,7 +848,7 @@ async function renderModel(filesId) {
       h("dt", null, "passed a check"), h("dd", { class: fresh ? "seeded" : "", text: fresh + (fresh === 1 ? " seeder" : " seeders") + " in the last 30 min" }),
       h("dt", null, "proven"), h("dd", { text: seeders.length + (seeders.length === 1 ? " endpoint" : " endpoints") + " proven to belong to their seeder" }),
     ), h("p", { class: "small-note seed-note" }, "The app and the CLI get the endpoints to connect to; who runs them isn't shown."))
-    : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the upstream or the DHT."));
+    : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the named source while it is online, or from peers found over the DHT."));
   const proof = proofOf(e);
   const FILES_ID_HELP = "Fingerprint of this exact set of files (same files, same ID)";
   const LISTING_HELP = "Fingerprint of the signed listing (name, licence, files, source); the publisher signs this";
@@ -743,7 +863,7 @@ async function renderModel(filesId) {
     h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "listing hash"), h("div", { class: "help", text: LISTING_HELP + ". Not a transaction hash." })),
     h("dt", null, "publishers"), h("dd", null, (e.publishers || []).map((p) => h("div", null, addr(p)))),
     h("dt", null, "attesters"), h("dd", { text: String((e.attesters || []).length), title: "Addresses are free: attester counts are shown, never used to rank" }),
-    h("dt", null, "licence"), h("dd", null, h("span", { text: e.license }), h("span", { class: "muted" }, e.licenseRedistributable ? " · permits redistribution" : " · check before sharing")),
+    h("dt", null, "Licence (publisher's statement)"), h("dd", null, h("span", { text: e.license }), info.sourceLicense ? h("div", { class: "help", text: "source says: " + info.sourceLicense }) : null, h("div", { class: "help", text: "Stated and signed by the publisher. Check the licence yourself before you use or share the model." })),
   )));
 
   top.classList.add("enter");
@@ -795,9 +915,6 @@ const HTML = `<!doctype html>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Halo Catalog</title>
 <link rel="icon" href="${LOGO}">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="${FONTS_CSS}">
 <style>${STYLE}</style>
 </head>
 <body>
@@ -806,22 +923,22 @@ const HTML = `<!doctype html>
 <div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Halo Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
 <section class="intro" aria-labelledby="intro-title">
 <h2 id="intro-title">An open catalog of open-weight models, kept by the people who use them</h2>
-<p class="lede">Halo Catalog records open-weight AI models on Base and shares the files peer to peer, so models stay available, can't be quietly removed, and can be checked byte for byte.</p>
+<p class="lede">Halo Catalog records open-weight AI models on Base and shares the files peer to peer. A listing can't be quietly removed, every file can be checked byte for byte, and the files stay available while someone seeds them or the source a listing names is online.</p>
 <ul class="pillars">
-<li><b>Hard to take down.</b> The catalog lives on-chain. No company can delete a listing or switch it off, and anyone can run an indexer like this one.</li>
-<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and against the official release on Hugging Face, ModelScope or the Ollama library when there is one.</li>
-<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you.</li>
+<li><b>Hard to take down.</b> The listings live on-chain: no company can delete one or switch the catalog off. Rebuilding the catalog from Base needs an RPC that serves its history, or a snapshot from another indexer. The files themselves stay available only while someone seeds them or the named source is online.</li>
+<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and, when a listing names a source on Hugging Face, ModelScope or the Ollama library, against that source. A match means identical to the named source. It is not a safety review.</li>
+<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
 </ul>
 <div class="cta">
 <a class="btn-get" href="https://github.com/warden-protocol/halo-models" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
-<span class="cta-note">For Mac, Linux, Windows and Docker. Source on GitHub.</span>
+<span class="cta-note">macOS today. Linux, Windows and Docker builds are planned.</span>
 </div>
-<p class="about-indexer">This page is one of many indexers. It reads the catalog from Base, checks signatures and official sources, and lists what it finds. Halo hosts no model files; downloads come from other people's apps or straight from the original source.</p>
+<p class="about-indexer">Anyone can run an indexer; this is one. It reads the catalog from Base, checks signatures and the sources listings name, and lists what it finds. It hosts no model files: it provides magnet links and .torrent files, and downloads come from other people's apps or straight from the named source.</p>
 </section>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>
 <main><div class="wrap" id="app"><noscript><p class="note">This page needs JavaScript to list the catalog. The same data is plain JSON at <a href="/catalog">/catalog</a>.</p></noscript></div></main>
-<footer><div class="wrap"><span>Halo Catalog indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span></div></footer>
+<footer><div class="wrap"><span>Halo Catalog indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span><span class="warranty">${NO_WARRANTY_NOTE} Licences shown are each publisher's own statement.</span></div></footer>
 <script>${SCRIPT}</script>
 </body>
 </html>
@@ -833,8 +950,7 @@ export const CATALOG_PAGE = (() => {
   const csp = [
     "default-src 'none'",
     `script-src 'sha256-${sha256b64(SCRIPT)}'`,
-    `style-src 'sha256-${sha256b64(STYLE)}' https://fonts.googleapis.com`,
-    "font-src https://fonts.gstatic.com",
+    `style-src 'sha256-${sha256b64(STYLE)}'`,
     "connect-src 'self'",
     "img-src 'self' data:",
     "base-uri 'none'",

@@ -39,10 +39,10 @@ const pills: Array<[string, () => Promise<SignedManifest>]> = [
   ["license = ['MIT']", () => filesManifest(attacker, { name: "pill-i2", license: ["MIT"] })],
   ["license over the cap", () => filesManifest(attacker, { name: "pill-i3", license: "x".repeat(201) })],
   ["license with a newline", () => filesManifest(attacker, { name: "pill-i4", license: "MIT\nVerified by Meta" })],
-  ["license with a right-to-left override", () => filesManifest(attacker, { name: "pill-i5", license: "MIT‮TIM" })],
+  ["license with a right-to-left override", () => filesManifest(attacker, { name: "pill-i5", license: "MIT\u202eTIM" })],
   ["name with a newline", () => filesManifest(attacker, { name: "llama\nVerified by Meta" })],
-  ["name with a zero-width space", () => filesManifest(attacker, { name: "lla​ma" })],
-  ["name with a right-to-left override", () => filesManifest(attacker, { name: "x‮gnp.exe" })],
+  ["name with a zero-width space", () => filesManifest(attacker, { name: "lla\u200bma" })],
+  ["name with a right-to-left override", () => filesManifest(attacker, { name: "x\u202egnp.exe" })],
   ["name = {}", () => filesManifest(attacker, { name: "x", extra: { name: {} } })],
   ["name over the cap", () => filesManifest(attacker, { name: "n".repeat(301) })],
   ["publisher = {}", () => filesManifest(attacker, { name: "pill-j", extra: { publisher: {} } })],
@@ -85,7 +85,7 @@ test("revocations: wrongly typed fields and disguised reasons are refused", asyn
     }
     return { body, manifestHash, signature } as SignedRevocation;
   };
-  for (const patch of [{ reason: "ok\nVerified by Meta" }, { reason: "a‮b" }, { reason: {} }, { createdAt: {} }, { createdAt: -1 }, { revokes: "x" }, { revokes: [1] }, { publisher: {} }, { extra: 1 }, { filesId: [filesId] }]) {
+  for (const patch of [{ reason: "ok\nVerified by Meta" }, { reason: "a\u202eb" }, { reason: {} }, { createdAt: {} }, { createdAt: -1 }, { revokes: "x" }, { revokes: [1] }, { publisher: {} }, { extra: 1 }, { filesId: [filesId] }]) {
     const r = await forge(patch);
     assert.throws(() => verifyRevocation(r), Error, JSON.stringify(patch));
   }
