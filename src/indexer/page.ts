@@ -68,6 +68,8 @@ header.top{border-bottom:1px solid var(--line)}
 .magnet:active{transform:scale(.96)}
 .magnet.done{color:var(--ok);border-color:var(--ok)}
 @media (hover:hover) and (pointer:fine){.magnet:hover{border-color:var(--slate);color:var(--ink)}}
+.torrent-file{display:inline-flex;align-items:center;text-decoration:none}
+.torrent-file:hover{text-decoration:none}
 .magnet.wide{margin:0;height:30px;padding:0 12px;font-size:12.5px}
 .files-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:12.5px}
 .btn-open{width:100%;justify-content:center;margin:2px 0 8px}
@@ -645,11 +647,11 @@ async function renderModel(filesId) {
       : h("td", { class: "path", title: f.path }, String(f.path), h("span", { class: "muted", text: fileRole(f), title: f.mediaType })),
     h("td", { class: "num", text: size(f.size) }),
     h("td", { class: "nowrap", title: f.sha256 }, lead(f.sha256, 10), copyButton(f.sha256, "SHA-256")),
-    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), magnetFor(f, up) ? magnetButton(magnetFor(f, up), "Copy magnet link") : null] : h("span", { class: "muted" }, "none")),
+    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), magnetFor(f, up) ? magnetButton(magnetFor(f, up), "Copy magnet link") : null, served.has(String(f.torrent.infohash).toLowerCase()) && /^[0-9a-f]{40}$/i.test(f.torrent.infohash) ? h("a", { class: "magnet torrent-file", href: BASE + "torrents/" + String(f.torrent.infohash).toLowerCase(), download: (String(f.path).split("/").pop() || f.torrent.infohash) + ".torrent", title: "Download the .torrent file: opens straight away in Transmission, qBittorrent and others" }, ".torrent") : null] : h("span", { class: "muted" }, "none")),
   ));
   const magnets = files.map((f) => magnetFor(f, up)).filter(Boolean);
   const filesCard = card("Files", { cls: "c-files", sub: "SHA-256 signed by the publisher" },
-    magnets.length > 1 ? h("div", { class: "files-actions" }, magnetButton(magnets.join("\n"), "Copy all " + magnets.length + " magnet links", true), h("span", { class: "muted" }, "Open in any torrent client; each file is one torrent.")) : null,
+    magnets.length > 1 ? h("div", { class: "files-actions" }, magnetButton(magnets.join("\n"), "Copy all " + magnets.length + " magnet links", true), h("span", { class: "muted" }, "Open in any torrent client; each file is one torrent. If a client waits on \u201cretrieving metadata\u201d, use the .torrent file instead.")) : null,
     h("div", { class: "scroll" }, h("table", null,
       h("thead", null, h("tr", null, ["File", "Size", "SHA-256", "Torrent"].map((t, i) => h("th", { class: i === 1 ? "num" : null, text: t })))),
       h("tbody", null, rows.length ? rows : h("tr", null, h("td", { colspan: "4", class: "muted", text: "No files listed." }))),

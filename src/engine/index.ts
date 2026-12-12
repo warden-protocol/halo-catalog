@@ -15,6 +15,8 @@ export interface EngineConfig {
   peers?: string[];
   /** Mainline DHT for the built-in engine. Default on (HALO_MODELS_DHT=0 turns it off). */
   dht?: boolean;
+  /** Local Peer Discovery (BEP 14). Default on. */
+  lsd?: boolean;
   /** Wallet that answers indexers' endpoint ownership proofs (built-in engine only). */
   proofSigner?: ProofSigner;
   /** Transmission RPC URL / credentials (HALO_TRANSMISSION_URL, _USER, _PASS also work). */
@@ -45,6 +47,9 @@ export async function createEngine(cfg: EngineConfig): Promise<TorrentEngine> {
     trackers: cfg.trackers,
     peers: cfg.peers,
     dht: cfg.dht ?? process.env.HALO_MODELS_DHT !== "0",
+    // Local Peer Discovery: clients on the same network (another Halo app, Transmission, qBittorrent)
+    // find each other directly, without the router having to loop traffic back to the public address.
+    lsd: cfg.lsd ?? process.env.HALO_MODELS_LSD !== "0",
     proofSigner: cfg.proofSigner,
   });
   await e.ready();

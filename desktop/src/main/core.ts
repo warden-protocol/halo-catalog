@@ -159,6 +159,9 @@ type ShareSource =
   | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: GgufUpstream; folder?: LocalGgufModel; record?: GgufRecord }
   | { kind: "repo"; id: string; name: string; size: number; upstream?: RepoUpstream; repo: LocalRepoModel };
 
+/** Re-send .torrent files to indexers every this many seed-claim rounds (indexers may restart empty). */
+const TORRENT_RESEND_ROUNDS = 6;
+
 interface ShareEntry {
   state: ShareState;
   message: string | null;
@@ -209,6 +212,9 @@ export class Core {
   private detailCache = new Map<string, { at: number; detail: ModelDetail }>();
   private templateCache = new Map<string, { text: string | null; at: number }>();
   private downloadsById = new Map<string, DownloadStatus>();
+  /** .torrent files of what this app seeds, by infohash (sent to indexers with seed claims). */
+  private torrentFiles = new Map<string, Buffer>();
+  private announceRound = 0;
   /** Speed tracking per download: last sample and the smoothed rate. */
   private speedById = new Map<string, { at: number; bytes: number; rate: number }>();
   private abortById = new Map<string, AbortController>();
@@ -1676,7 +1682,9 @@ export class Core {
         const dir = seedable.dirs.get(f.sha256)!;
         const buf = await torrentForFile(dir, f, indexer);
         await engine.seed(buf, dir);
-        infohashes.push((await readTorrent(buf)).infohash);
+        const ih = (await readTorrent(buf)).infohash;
+        infohashes.push(ih);
+        this.torrentFiles.set(ih, buf);
       }
       this.setShareState(id, { state: "sharing", message: null, filesId: seedable.filesId, infohashes });
       await this.announce();
@@ -1715,6 +1723,16 @@ export class Core {
     const signer = (await this.opts.signer()) as unknown as Signer;
     for (const claim of await buildSeedClaims(signer, endpoint, infohashes)) {
       for (const r of await indexer.postSeeds(claim)) if (!r.ok) this.log(`seed claim to ${r.url} failed: ${r.error}`);
+    }
+    // Hand indexers the .torrent metadata of what we seed (only metadata, never the files), so
+    // magnet and .torrent downloads from the catalog page can start without waiting on peers.
+    // Sent on the first round and then every few rounds, because an indexer can restart empty.
+    if (this.announceRound++ % TORRENT_RESEND_ROUNDS === 0) {
+      for (const ih of infohashes) {
+        const buf = this.torrentFiles.get(ih);
+        if (!buf) continue;
+        for (const r of await indexer.postTorrent(buf).catch(() => [])) if (!r.ok) this.log(`torrent upload to ${r.url} failed: ${r.error}`);
+      }
     }
   }
 

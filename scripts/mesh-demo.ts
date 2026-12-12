@@ -21,6 +21,7 @@ import { verifyFilesOnDisk, type SignedManifest } from "../src/manifest.js";
 import { blobPath, listLocalModels, manifestPath, parseModelName } from "../src/ollama.js";
 import { Wallet } from "ethers";
 import { ANVIL_BIN, ANVIL_KEYS, HAS_ANVIL } from "../test/anvil.js";
+import { ggufBytes } from "../test/gguf-fixture.js";
 
 const MODEL = "demo-tiny:1b";
 const WEIGHTS_MB = Number(process.env.MESH_WEIGHTS_MB ?? 24);
@@ -126,7 +127,8 @@ async function main() {
   await Promise.all(ix.map((u) => waitFor(u, () => getJson(`${u}/health`))));
 
   step(`Operators A and B hold the same ${WEIGHTS_MB} MB model; consumers C and D have nothing`);
-  const weights = Buffer.concat([Buffer.from("GGUF"), randomBytes(WEIGHTS_MB * 1024 * 1024)]);
+  // A well-formed GGUF header (the download checks it before fetching anything) over random tensor data.
+  const weights = ggufBytes({ dataBytes: WEIGHTS_MB * 1024 * 1024 });
   const rootA = await makeOllamaRoot(weights);
   const rootB = await mkdtemp(join(tmpdir(), "mesh-ollama-"));
   await cp(rootA, rootB, { recursive: true });
