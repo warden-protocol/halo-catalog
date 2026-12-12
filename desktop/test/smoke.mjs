@@ -209,6 +209,13 @@ async function run(win) {
   // Downloads: the screen, the sidebar meter and the live totals answer.
   await js("document.querySelector('[data-tab=downloads]').click()");
   await waitFor(() => js("!!document.querySelector('#downloads .net-panel') && !!document.querySelector('.net-meter')"), "downloads screen");
+  // Speed limits save, show up in the live totals, and bad values are refused.
+  const limited = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 5000000, uploadLimit: 1000000 }))");
+  assert.equal(limited.downloadLimit, 5000000);
+  assert.equal(limited.uploadLimit, 1000000);
+  assert.equal((await js("window.haloModels.transferStats()")).downloadLimit, 5000000);
+  assert.match(await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, uploadLimit: -5 })).then(() => 'saved', (e) => e.message)"), /upload limit/);
+  await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 0, uploadLimit: 0 }))");
   const t = await js("window.haloModels.transferStats()");
   assert.equal(typeof t.downloadRate, "number");
   assert.equal(typeof t.uploadRate, "number");

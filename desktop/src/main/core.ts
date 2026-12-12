@@ -26,6 +26,7 @@ import {
   type SeedableModel,
 } from "../../../src/commands/seed.js";
 import { createEngine, type DownloadOptions, type TorrentEngine } from "../../../src/engine/index.js";
+import { httpDownloadLimiter } from "../../../src/throttle.js";
 import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFolder, type LocalGgufModel } from "../../../src/folders.js";
 import { downloadHfModel, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
 import { hfHubCache } from "../../../src/hfcache.js";
@@ -762,6 +763,7 @@ export class Core {
               });
         this.engine = engine;
         this.engineError = null;
+        await this.applySpeedLimits(s);
         void this.checkReach();
         return engine;
       } catch (err) {
@@ -844,7 +846,14 @@ export class Core {
   }
 
   /** Called after Settings are saved: restart the engine if anything it depends on changed. */
+  /** Apply the speed limits to direct downloads and the torrent engine. Never throws. */
+  async applySpeedLimits(s: Settings = this.opts.settings()): Promise<void> {
+    httpDownloadLimiter.setRate(s.downloadLimit ?? 0);
+    await this.engine?.setSpeedLimits?.(s.downloadLimit ?? 0, s.uploadLimit ?? 0).catch((err: Error) => console.error(`speed limits: ${err.message}`));
+  }
+
   async applySettings(prev: Settings, next: Settings): Promise<void> {
+    await this.applySpeedLimits(next);
     this.catalogCache = null;
     this.detailCache.clear();
     const engineKey = (s: Settings) => JSON.stringify([s.engine, s.listenPort, s.advertiseHost, s.dht]);
@@ -1162,7 +1171,16 @@ export class Core {
       const inst = (stats.uploaded - prev.bytes) / ((now - prev.at) / 1000);
       this.uploadSample = { at: now, bytes: stats.uploaded, rate: prev.rate ? prev.rate * 0.6 + inst * 0.4 : inst };
     }
-    return { downloadRate, uploadRate: this.uploadSample?.rate ?? 0, uploadedTotal: stats.uploaded, peers: stats.peers, active };
+    const s = this.opts.settings();
+    return {
+      downloadRate,
+      uploadRate: this.uploadSample?.rate ?? 0,
+      uploadedTotal: stats.uploaded,
+      peers: stats.peers,
+      active,
+      downloadLimit: s.downloadLimit ?? 0,
+      uploadLimit: s.uploadLimit ?? 0,
+    };
   }
 
   cancelDownload(id: string): void {

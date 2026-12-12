@@ -73,6 +73,11 @@ export class WebTorrentEngine implements TorrentEngine {
       : new Promise((resolve) => this.client.once("listening", () => resolve()));
   }
 
+  async setSpeedLimits(down: number, up: number): Promise<void> {
+    this.client.throttleDownload(down > 0 ? down : -1);
+    this.client.throttleUpload(up > 0 ? up : -1);
+  }
+
   /** Resolves once the TCP listener is up (endpoint() is then non-null). */
   ready(): Promise<void> {
     return this.listening;

@@ -161,6 +161,16 @@ export class TransmissionEngine implements TorrentEngine {
   }
 
   /** Leaves the torrents in Transmission (it keeps seeding); nothing to tear down. */
+  /** Transmission's own session-wide limits (it counts in kB/s). */
+  async setSpeedLimits(down: number, up: number): Promise<void> {
+    await this.rpc("session-set", {
+      "speed-limit-down-enabled": down > 0,
+      "speed-limit-up-enabled": up > 0,
+      ...(down > 0 ? { "speed-limit-down": Math.max(1, Math.round(down / 1000)) } : {}),
+      ...(up > 0 ? { "speed-limit-up": Math.max(1, Math.round(up / 1000)) } : {}),
+    });
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
   }

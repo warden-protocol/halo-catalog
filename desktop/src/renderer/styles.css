@@ -1293,3 +1293,17 @@ details summary {
   font-variant-numeric: tabular-nums;
 }
 .net-meter:hover { color: var(--ink); border-color: var(--panel-border); }
+.speed-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.speed-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.speed-custom input {
+  width: 96px;
+}

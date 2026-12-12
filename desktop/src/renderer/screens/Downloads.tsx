@@ -45,7 +45,10 @@ export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) 
               Download
             </span>
             <span className="net-value">{formatRate(stats?.downloadRate ?? 0)}</span>
-            <span className="net-meta">peak {formatRate(peakDown)}</span>
+            <span className="net-meta">
+              peak {formatRate(peakDown)}
+              {stats?.downloadLimit ? ` · limit ${formatRate(stats.downloadLimit)}` : ""}
+            </span>
           </div>
           <div className="net-figure">
             <span className="net-label">
@@ -53,7 +56,10 @@ export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) 
               Upload
             </span>
             <span className="net-value">{formatRate(stats?.uploadRate ?? 0)}</span>
-            <span className="net-meta">peak {formatRate(peakUp)}</span>
+            <span className="net-meta">
+              peak {formatRate(peakUp)}
+              {stats?.uploadLimit ? ` · limit ${formatRate(stats.uploadLimit)}` : ""}
+            </span>
           </div>
           <div className="net-figure">
             <span className="net-label">Shared in total</span>

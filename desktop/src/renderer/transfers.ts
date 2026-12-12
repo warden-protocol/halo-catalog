@@ -59,11 +59,12 @@ export function useTransferStats(): { stats: TransferStats | null; history: Tran
   return { stats, history: history.current, peakDown: peaks.current.down, peakUp: peaks.current.up };
 }
 
+/** Decimal units (1 MB/s = 1,000,000 bytes/s), the same as the speed limit settings. */
 export function formatRate(bytesPerSecond: number): string {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond < 1) return "0 B/s";
   const units = ["B/s", "KB/s", "MB/s", "GB/s"];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytesPerSecond) / Math.log(1024)));
-  const v = bytesPerSecond / 1024 ** i;
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytesPerSecond) / Math.log(1000)));
+  const v = bytesPerSecond / 1000 ** i;
   return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 

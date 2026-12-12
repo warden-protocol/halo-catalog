@@ -21,6 +21,9 @@ export interface Settings {
   trusted: TrustedPublisher[];
   /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
   dht: boolean;
+  /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
+  downloadLimit: number;
+  uploadLimit: number;
 }
 
 export interface TrustedPublisher {
@@ -237,6 +240,9 @@ export interface TransferStats {
   uploadedTotal: number;
   peers: number;
   active: number;
+  /** The configured limits in bytes per second (0 = none). */
+  downloadLimit: number;
+  uploadLimit: number;
 }
 
 export interface HfModelView {

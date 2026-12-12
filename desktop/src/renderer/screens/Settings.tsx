@@ -143,6 +143,19 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </label>
         </fieldset>
 
+        <fieldset data-section="speed">
+          <legend>Speed limits</legend>
+          <div className="field-row">
+            <SpeedLimit id="download-limit" label="Download limit" value={form.downloadLimit} onChange={(downloadLimit) => set({ downloadLimit })} />
+            <SpeedLimit id="upload-limit" label="Upload limit" value={form.uploadLimit} onChange={(uploadLimit) => set({ uploadLimit })} />
+          </div>
+          <small className="hint">
+            The download limit covers everything together: Hugging Face, the Ollama library, ModelScope, links and other testers. The upload limit
+            is what you share with others. A lower upload limit still earns points, as long as you answer spot checks in time. Changes apply as soon
+            as you save.
+          </small>
+        </fieldset>
+
         {error && <Notice tone="error">{error}</Notice>}
         {saved && <Notice tone="ok">Saved.</Notice>}
         <div className="actions">
@@ -399,5 +412,56 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
         </form>
       )}
     </fieldset>
+  );
+}
+
+const SPEED_PRESETS_MB = [0, 1, 2, 5, 10, 25, 50, 100];
+
+/** A speed limit picker in MB/s: common presets plus a custom value; 0 means no limit. */
+function SpeedLimit({ id, label, value, onChange }: { id: string; label: string; value: number; onChange: (bytesPerSecond: number) => void }) {
+  const mb = value / 1_000_000;
+  const preset = SPEED_PRESETS_MB.includes(mb);
+  const [custom, setCustom] = useState(!preset);
+  return (
+    <label className="field" htmlFor={id}>
+      <span>{label}</span>
+      <div className="speed-limit">
+        <select
+          id={id}
+          name={id}
+          value={custom ? "custom" : String(mb)}
+          onChange={(e) => {
+            if (e.target.value === "custom") {
+              setCustom(true);
+              return;
+            }
+            setCustom(false);
+            onChange(Number(e.target.value) * 1_000_000);
+          }}
+        >
+          {SPEED_PRESETS_MB.map((p) => (
+            <option key={p} value={String(p)}>
+              {p === 0 ? "No limit" : `${p} MB/s`}
+            </option>
+          ))}
+          <option value="custom">Custom…</option>
+        </select>
+        {custom && (
+          <span className="speed-custom">
+            <input
+              id={`${id}-custom`}
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={mb > 0 ? String(mb) : ""}
+              placeholder="MB/s"
+              aria-label={`${label} in MB/s`}
+              onChange={(e) => onChange(Math.max(0, Math.round(Number(e.target.value || 0) * 1_000_000)))}
+            />
+            <span className="muted small">MB/s</span>
+          </span>
+        )}
+      </div>
+    </label>
   );
 }

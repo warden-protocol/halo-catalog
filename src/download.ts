@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { httpDownloadLimiter } from "./throttle.js";
 import { createReadStream } from "node:fs";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -173,6 +174,7 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        await httpDownloadLimiter.take(value.length, opts.signal);
         downloaded += value.length;
         if (downloaded > maxBytes) {
           await reader.cancel().catch(() => undefined);

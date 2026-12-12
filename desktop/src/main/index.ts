@@ -53,6 +53,7 @@ async function main() {
     onDownload: (status: DownloadStatus) => send(IPC.downloadEvent, status),
   });
 
+  void core.applySpeedLimits();
   lockDownSession();
   registerIpc(core, settings, wallet, tokens);
   syncLoginItem(settings.get().startAtLogin);

@@ -33,4 +33,6 @@ export interface TorrentEngine {
   endpoint(): string | null;
   /** Stop everything. Never deletes data. */
   stop(): Promise<void>;
+  /** Speed limits in bytes per second; 0 means no limit. */
+  setSpeedLimits?(downloadBytesPerSecond: number, uploadBytesPerSecond: number): Promise<void>;
 }

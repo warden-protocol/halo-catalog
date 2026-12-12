@@ -43,7 +43,18 @@ export const DEFAULT_SETTINGS: Settings = {
   // Comma-separated "0xaddress[:label]" (HALO_MODELS_TRUSTED at run time, HALO_MODELS_DEFAULT_TRUSTED at build time).
   trusted: parseTrustedList(pick(process.env.HALO_MODELS_TRUSTED, built.trusted, "")),
   dht: process.env.HALO_MODELS_DHT !== "0",
+  downloadLimit: 0,
+  uploadLimit: 0,
 };
+
+/** Highest accepted limit: 10 GB/s, effectively none. */
+export const MAX_SPEED_LIMIT = 10_000_000_000;
+
+function validLimit(v: unknown, what: string): number {
+  const n = v === undefined || v === null || v === "" ? 0 : Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_SPEED_LIMIT) throw new Error(`The ${what} limit should be a number of MB/s, or empty for no limit.`);
+  return Math.round(n);
+}
 
 export const MAX_TRUSTED = 100;
 
@@ -115,6 +126,8 @@ export function validateSettings(input: unknown): Settings {
     modelFolders: [...new Set(modelFolders)],
     trusted: validateTrusted(s.trusted),
     dht: s.dht !== false,
+    downloadLimit: validLimit(s.downloadLimit, "download"),
+    uploadLimit: validLimit(s.uploadLimit, "upload"),
   };
 }
 
