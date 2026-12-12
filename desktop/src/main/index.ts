@@ -5,10 +5,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type VouchStatus } from "../shared/api.js";
 import { Core, explorerLink, hubLink, type SpendRequest } from "./core.js";
 import { confirmText, TEST_CONFIRM_ENV, testConfirmAnswer } from "./confirm.js";
-import { TokenStore } from "./secrets.js";
+import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
 import { SettingsStore, syncsToICloud } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
-import { applyAppIdentity, PRODUCT_NAME } from "./identity.js";
+import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererFile = join(here, "../renderer/index.html");
@@ -59,7 +59,7 @@ async function main() {
   const settings = new SettingsStore(dataDir);
   await settings.load();
   const wallet = new LocalWallet(dataDir, safeStorage);
-  const tokens = new TokenStore(dataDir, safeStorage);
+  const tokens = new TokenStore(dataDir, safeStorage, { plain: plainSecretsForTests(app.isPackaged, process.env[TEST_PLAIN_ENV]) });
   await tokens.load();
   const core = new Core({
     hfToken: () => tokens.get(),
@@ -106,7 +106,9 @@ async function main() {
     const link = argv.find((a) => a.startsWith(`${LINK_SCHEME}://`));
     if (link) openModelLink(link);
   });
-  if (!app.isDefaultProtocolClient(LINK_SCHEME)) app.setAsDefaultProtocolClient(LINK_SCHEME);
+  // Only the installed app claims halo-catalog:// links. A dev or test run is the generic Electron
+  // binary; registering that would send every model link on this Mac to a bare Electron window.
+  if (shouldClaimLinks(app.isPackaged) && !app.isDefaultProtocolClient(LINK_SCHEME)) app.setAsDefaultProtocolClient(LINK_SCHEME);
   app.on("activate", () => showWindow());
   // Closing the window keeps sharing running from the menu bar.
   app.on("window-all-closed", () => {

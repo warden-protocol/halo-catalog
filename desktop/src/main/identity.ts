@@ -42,3 +42,8 @@ export function applyAppIdentity(app: AppIdentityTarget, opts: { dataName?: stri
 export function keychainService(name: string = APP_DATA_NAME): { service: string; account: string } {
   return { service: `${name} Safe Storage`, account: `${name} Key` };
 }
+
+/** Does this run register itself as the halo-catalog:// handler? Only a packaged app: never the generic Electron binary of a dev or test run. */
+export function shouldClaimLinks(isPackaged: boolean): boolean {
+  return isPackaged;
+}
