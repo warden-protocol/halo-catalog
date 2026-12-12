@@ -26,6 +26,8 @@ type Log = (msg: string) => void;
 const FILES_ID = /^0x[0-9a-f]{64}$/;
 /** Nobody claims to seed a file: give peers this long to send something before using the upstream. */
 const NO_SEEDERS_STALL_MS = 15_000;
+/** The same with no upstream to use instead, when the DHT is the only way left to find someone. */
+const NO_SEEDERS_NO_UPSTREAM_STALL_MS = 60_000;
 
 export { rankEntries };
 
@@ -164,8 +166,15 @@ function checkTarget(b: SignedManifest["body"], target: InstallTarget): void {
   }
 }
 
-/** Download one blob over BitTorrent, giving up when nothing arrives for `stallMs`. */
-async function peerDownload(
+/** Thrown when peers sent nothing for the stall time (as opposed to a download that failed another way). */
+export class PeersStalledError extends Error {}
+
+/**
+ * Download one blob over BitTorrent, giving up when nothing arrives for `stallMs`. The stall is
+ * raced against the download, so it ends the wait whatever the engine is doing at that moment
+ * (still looking for the torrent's metadata, for one); the torrent is dropped in the background.
+ */
+export async function peerDownload(
   engine: TorrentEngine,
   source: Buffer | { name: string; length: number },
   infohash: string,
@@ -174,25 +183,51 @@ async function peerDownload(
   stallMs: number | null,
 ): Promise<void> {
   let last = Date.now();
-  let stalled = false;
-  const timer = stallMs
-    ? setInterval(() => {
-        if (Date.now() - last > stallMs) {
-          stalled = true;
-          void engine.remove(infohash);
-        }
-      }, Math.min(5_000, stallMs))
-    : undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const o = { timeoutMs, onProgress: () => (last = Date.now()) };
+  const download: Promise<void> = Buffer.isBuffer(source)
+    ? engine.download(source, dir, o)
+    : engine instanceof WebTorrentEngine
+      ? engine.downloadByInfohash(infohash, source, dir, o)
+      : Promise.reject(new Error("this torrent engine needs the .torrent file"));
+  const stall = new Promise<never>((_, reject) => {
+    if (!stallMs) return;
+    timer = setInterval(
+      () => {
+        if (Date.now() - last <= stallMs) return;
+        clearInterval(timer);
+        reject(new PeersStalledError(`no data from peers for ${Math.round(stallMs / 1000)} s`));
+        void engine.remove(infohash).catch(() => undefined);
+      },
+      Math.max(20, Math.min(5_000, stallMs / 4)),
+    );
+  });
+  download.catch(() => undefined); // when the stall wins, the dropped download's own rejection is nobody's business
   try {
-    const o = { timeoutMs, onProgress: () => (last = Date.now()) };
-    if (Buffer.isBuffer(source)) await engine.download(source, dir, o);
-    else if (engine instanceof WebTorrentEngine) await engine.downloadByInfohash(infohash, source, dir, o);
-    else throw new Error("this torrent engine needs the .torrent file");
-  } catch (err) {
-    throw stalled ? new Error(`no data from peers for ${Math.round(stallMs! / 1000)} s`) : err;
+    await Promise.race([download, stall]);
   } finally {
     clearInterval(timer);
   }
+}
+
+/**
+ * How long peers may send nothing before a file is given up on (null: wait for the whole timeout).
+ * Nobody known to be there (no seeder whose last check passed): 15 s, whether or not there is an
+ * upstream to use instead; 60 s when the DHT is the only way left to find someone. Live seeders:
+ * the stall time when an upstream can take over, otherwise as long as the timeout allows.
+ */
+export function peerStallMs(o: { live: boolean; mayUpstream: boolean; byInfohash: boolean; dhtOn: boolean; stallMs?: number }): number | null {
+  const stall = o.stallMs ?? 120_000;
+  if (!o.live) return Math.min(stall, o.mayUpstream || !o.dhtOn ? NO_SEEDERS_STALL_MS : NO_SEEDERS_NO_UPSTREAM_STALL_MS);
+  if (o.mayUpstream) return stall;
+  return o.byInfohash ? 10 * 60_000 : null;
+}
+
+/** A seeder counts for the "is anyone there?" decision unless its latest challenge failed or it never passed one. */
+export function isLive(s: ModelDetail["seeders"][number]): boolean {
+  if (s.passed !== undefined) return s.passed;
+  if (s.passedAt !== undefined) return s.passedAt !== null;
+  return true; // an older indexer that doesn't say
 }
 
 export async function pullModel(opts: PullOptions): Promise<PullResult> {
@@ -244,6 +279,42 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     }
     fromUpstream.push(f.sha256);
     return r.path;
+  };
+
+  const dhtOn = opts.engine instanceof WebTorrentEngine ? opts.engine.dhtEnabled : true;
+  const staticPeers = opts.engine instanceof WebTorrentEngine ? opts.engine.knownPeers : 1;
+  const seedersOf = (f: ManifestFile) => (f.torrent ? detail.seeders.filter((s) => s.infohashes.includes(f.torrent!.infohash)) : []);
+  /** Set once peers have sent nothing for a whole stall: the rest of the model goes straight to the upstream. */
+  let peersStalled = false;
+  /** Why a file can't be had from anyone, in words a person can act on. */
+  const nobodyHasIt = async (f: ManifestFile, live: boolean): Promise<string> => {
+    const who = live ? "the people sharing it sent nothing" : "nobody is sharing it right now";
+    if (!mayUpstream) {
+      return opts.upstreamFallback === false
+        ? `${f.path}: ${who}, and the source isn't used (--no-upstream). Nothing was installed.`
+        : `${f.path}: ${who}, and this listing names no source to download it from instead. Nothing was installed; try again when someone is sharing it.`;
+    }
+    const src = await getUpstream();
+    if (!src) return `${f.path}: ${who}, and its source couldn't be read. Nothing was installed.`;
+    return b.kind === "ollama" && up && up.source !== "ollama"
+      ? `${f.path} isn't a file of ${src.label}: Ollama made it when the model was installed there, so this listing can only come from people sharing it, and ${who}. Nothing was installed.`
+      : `${f.path} isn't a file of ${src.label}, so it can only come from people sharing it, and ${who}. Nothing was installed.`;
+  };
+  /** After a stall: stop now if a file that is still needed has neither a live seeder nor a copy at the upstream. */
+  const checkReachable = async (stalledFile: ManifestFile): Promise<void> => {
+    if (!mayUpstream) return;
+    const src = await getUpstream();
+    if (!src) return;
+    // The endpoints that just sent nothing count as absent for the other files too, unless a check says they're live.
+    const silent = new Set(seedersOf(stalledFile).map((s) => s.endpoint));
+    for (const f of b.files) {
+      if (sources.has(`sha256:${f.sha256}`) || src.files.has(f.sha256)) continue;
+      if (f !== stalledFile) {
+        if (staticPeers > 0 || seedersOf(f).some((s) => isLive(s) || !silent.has(s.endpoint))) continue;
+        if ((await verifiedCopy(b.kind, blobPath(opts.root, `sha256:${f.sha256}`), f)) === true) continue;
+      }
+      throw new Error(await nobodyHasIt(f, f === stalledFile ? seedersOf(f).some(isLive) || staticPeers > 0 : false));
+    }
   };
 
   // Before anything big is downloaded: do the GGUF weights make a usable model?
@@ -300,12 +371,20 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     }
 
     const infohash = f.torrent?.infohash;
-    const seeders = infohash ? detail.seeders.filter((s) => s.infohashes.includes(infohash)) : [];
+    const seeders = seedersOf(f);
     if (!f.torrent) {
       const path = await fetchUpstream(f, "no torrent for it");
       if (!path) throw new Error(`manifest has no torrent reference for ${f.path}`);
       sources.set(digest, path);
       continue;
+    }
+    // Peers already sent nothing for an earlier file of this model: don't wait on them again for each one.
+    if (peersStalled && mayUpstream) {
+      const path = await fetchUpstream(f, "peers sent nothing for an earlier file");
+      if (path) {
+        sources.set(digest, path);
+        continue;
+      }
     }
 
     const buf = await opts.indexer.torrent(f.torrent.infohash).catch(() => null);
@@ -318,20 +397,22 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       }
       throw new Error(`no indexer serves the .torrent for ${f.torrent.infohash}`);
     }
-    // Without the .torrent (indexers offline), the built-in engine gets its metadata from peers on the DHT.
-    if (byInfohash) log(`  no indexer serves the .torrent for ${f.path}; asking peers on the DHT`);
+    const live = seeders.some(isLive) || staticPeers > 0;
+    // Without the .torrent (indexers offline), the built-in engine gets its metadata from peers.
+    if (byInfohash) log(`  no indexer serves the .torrent for ${f.path}; asking ${dhtOn ? "peers on the DHT" : live ? "the peers it knows" : "peers on this network"}`);
     const checked = buf ? await checkTorrent(buf, f) : f.torrent.infohash;
     if (opts.engine instanceof WebTorrentEngine) {
       for (const s of seeders) opts.engine.addPeer(s.endpoint);
     }
-    log(`  fetching ${f.path} (${f.size} bytes)${seeders.length ? "" : " (nobody claims to share it right now)"}`);
+    log(`  fetching ${f.path} (${f.size} bytes)${seeders.length ? (live ? "" : " (its seeders haven't passed a check lately)") : " (nobody claims to share it right now)"}`);
     const staged = join(staging, `sha256-${f.sha256}`);
-    // With an upstream to fall back on, don't wait long on peers that send nothing.
-    const stallMs = mayUpstream ? (seeders.length ? (opts.stallMs ?? 120_000) : Math.min(opts.stallMs ?? 120_000, NO_SEEDERS_STALL_MS)) : null;
+    const stallMs = peerStallMs({ live, mayUpstream, byInfohash, dhtOn, stallMs: opts.stallMs });
     let failure: string | null = null;
+    let stalled = false;
     try {
-      await peerDownload(opts.engine, buf ?? { name: `sha256-${f.sha256}`, length: f.size }, checked, staging, opts.timeoutMs ?? 30 * 60 * 1000, byInfohash ? (stallMs ?? 10 * 60_000) : stallMs);
+      await peerDownload(opts.engine, buf ?? { name: `sha256-${f.sha256}`, length: f.size }, checked, staging, opts.timeoutMs ?? 30 * 60 * 1000, stallMs);
     } catch (err) {
+      stalled = err instanceof PeersStalledError;
       failure = `peers failed (${(err as Error).message})`;
     } finally {
       await opts.engine.remove(checked).catch(() => undefined); // release the file before hashing / moving it
@@ -341,8 +422,17 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       failure = `refusing to install: ${f.path} does not match the signed sha256 (deleted the download)`;
     }
     if (failure) {
+      if (stalled) {
+        peersStalled = true;
+        await unlink(staged).catch(() => undefined);
+        // Before fetching anything big from the upstream: can every file still missing come from somewhere?
+        await checkReachable(f);
+      }
       const path = mayUpstream ? await fetchUpstream(f, failure) : null;
-      if (!path) throw new Error(failure.startsWith("peers failed (") ? failure.slice("peers failed (".length, -1) : failure);
+      if (!path) {
+        if (stalled) throw new Error(await nobodyHasIt(f, live));
+        throw new Error(failure.startsWith("peers failed (") ? failure.slice("peers failed (".length, -1) : failure);
+      }
       sources.set(digest, path);
       continue;
     }
@@ -422,13 +512,15 @@ function offlineDetail(m: SignedManifest): { entry: CatalogEntry; detail: ModelD
 }
 
 export const PULL_USAGE = `pull <name|filesId> --indexer <url>[,<url>...] [--engine webtorrent|transmission]
-     [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--no-dht]
+     [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--no-dht] [--no-lsd]
      [--to <folder> | --hf-cache]   (where it goes; GGUF models default to Ollama, repositories to the HF cache)
      [--no-upstream] [--stall <seconds>]   (upstream fallback when peers are missing or stall; on by default)
      [--trusted <0xaddr[:label],...>]       (publishers you trust; or HALO_MODELS_TRUSTED)
      [--allow-unverified]                   (install a model nobody you trust vouches for and that doesn't match
                                              its upstream; otherwise you're asked, or it stops when not interactive)
   pull --manifest <signed.json> [...]       (install from a signed manifest file; works with every indexer offline)
+                                            (a name the indexer lists wins, even one that looks like a source,
+                                             e.g. hf.co/org/repo:Q4_K_M; --from and get always go to the source)
   pull --from <source> [--get <quant|file>] [--include <glob> ...] [--exclude <glob> ...] [--list]
      [--to <folder> | --hf-cache | --ollama] [--name <ollama-name>] [--sha256 <hex>]
      sources: hf:org/repo[@rev]  ollama:llama3.1:8b  modelscope:org/repo[@rev]  https://…/file.gguf|.safetensors`;
@@ -466,6 +558,29 @@ async function cliGate(a: Assessment, detail: ModelDetail, trusted: TrustMap, al
   throw new Error(`refusing to install an unverified model.\n${why}\nPass --allow-unverified to install it anyway, or --trusted <publisher address> if you trust its publisher.`);
 }
 
+function sameModelName(a: string, b: string): boolean {
+  try {
+    return formatModelRef(parseModelName(a)) === formatModelRef(parseModelName(b));
+  } catch {
+    return a === b;
+  }
+}
+
+/**
+ * Where `pull <query>` goes: the source spec to download from, or undefined for the catalog.
+ * --from is always the source. A query that reads as a source spec AND as a model name
+ * ("hf.co/org/repo:Q4_K_M" is how Ollama names a Hugging Face model) is a catalog name when an
+ * indexer lists it; when none does, or none can be asked, it is the source as before.
+ */
+export async function routeQuery(query: string | undefined, from: string | undefined, listed: (name: string) => Promise<boolean>): Promise<string | undefined> {
+  if (from) return from;
+  if (!query || !parseSourceSpec(query)) return undefined;
+  // Explicit forms (hf:…, ollama:…, https://…) are never catalog names.
+  if (/^[a-z]+:/i.test(query) && !/^hf\.co\//i.test(query)) return query;
+  if (await listed(query).catch(() => false)) return undefined;
+  return query;
+}
+
 function targetFromFlags(values: { to?: string; "hf-cache"?: boolean; ollama?: boolean }): InstallTarget | undefined {
   const picked = [values.to ? 1 : 0, values["hf-cache"] ? 1 : 0, values.ollama ? 1 : 0].reduce((a, b) => a + b, 0);
   if (picked > 1) throw new Error("pick one of --to <folder>, --hf-cache, --ollama");
@@ -487,6 +602,7 @@ export async function cmdPull(args: string[]): Promise<number> {
       port: { type: "string" },
       timeout: { type: "string" },
       "no-dht": { type: "boolean", default: false },
+      "no-lsd": { type: "boolean", default: false },
       to: { type: "string" },
       "hf-cache": { type: "boolean", default: false },
       ollama: { type: "boolean", default: false },
@@ -505,7 +621,12 @@ export async function cmdPull(args: string[]): Promise<number> {
     },
   });
   const query = positionals[0];
-  const spec = values.from ?? (query && parseSourceSpec(query) ? query : undefined);
+  const indexerUrls = listFlag(values.indexer);
+  const haveIndexer = indexerUrls.length > 0 || !!process.env.HALO_MODELS_INDEXERS;
+  const spec = await routeQuery(query, values.from, async (name) => {
+    if (!haveIndexer) return false;
+    return (await new IndexerClient(indexerUrls.length ? indexerUrls : undefined).catalog(name)).some((e) => sameModelName(e.name, name) || (e.manifests ?? []).some((m) => !m.revoked && sameModelName(m.name, name)));
+  });
   if (spec) {
     return cmdGetFromSource(spec, {
       get: values.get,
@@ -523,7 +644,6 @@ export async function cmdPull(args: string[]): Promise<number> {
     return 2;
   }
   const target = targetFromFlags(values);
-  const indexerUrls = listFlag(values.indexer);
   const indexer: IndexerApi = indexerUrls.length || process.env.HALO_MODELS_INDEXERS || !manifest ? new IndexerClient(indexerUrls.length ? indexerUrls : undefined) : offlineIndexer();
   const trusted = trustMap(parseTrustedList([...(values.trusted ?? []), process.env.HALO_MODELS_TRUSTED ?? ""].join(",")));
   const engine = await createEngine({
@@ -531,7 +651,9 @@ export async function cmdPull(args: string[]): Promise<number> {
     port: values.port ? Number(values.port) : undefined,
     peers: listFlag(values.peer),
     trackers: listFlag(values.tracker),
-    dht: !values["no-dht"],
+    // Left to the environment (HALO_MODELS_DHT, HALO_MODELS_LSD) unless the flag turns it off.
+    dht: values["no-dht"] ? false : undefined,
+    lsd: values["no-lsd"] ? false : undefined,
   });
   const stop = () => {
     engine.stop().finally(() => process.exit(130));

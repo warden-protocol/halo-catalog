@@ -52,10 +52,18 @@ export class WebTorrentEngine implements TorrentEngine {
   private torrents = new Map<string, Entry>();
   private peers: string[];
   private listening: Promise<void>;
+  /** Adds still waiting for their metadata, by infohash: remove() rejects them, so nothing waits on a dropped torrent. */
+  private pendingAdds = new Map<string, (err: Error) => void>();
+  /** Whether peers are looked for on the mainline DHT (off with --no-dht). */
+  readonly dhtEnabled: boolean;
+  /** Whether peers on the same network are looked for (Local Service Discovery; off with --no-lsd). */
+  readonly lsdEnabled: boolean;
 
   constructor(private opts: WebTorrentEngineOptions = {}) {
     const trackers = opts.trackers ?? [];
     this.peers = [...(opts.peers ?? [])];
+    this.dhtEnabled = !!opts.dht;
+    this.lsdEnabled = !!opts.lsd;
     this.client = new WebTorrent({
       torrentPort: opts.torrentPort ?? 0,
       dht: opts.dht ?? false,
@@ -94,6 +102,11 @@ export class WebTorrentEngine implements TorrentEngine {
     const addr = this.client.address?.();
     if (!addr?.port) return null;
     return `${this.opts.host ?? "127.0.0.1"}:${addr.port}`;
+  }
+
+  /** How many peers were given by hand (--peer, or seeders an indexer listed). */
+  get knownPeers(): number {
+    return this.peers.length;
   }
 
   /** Add a peer to every current and future torrent. */
@@ -196,6 +209,8 @@ export class WebTorrentEngine implements TorrentEngine {
     const entry = this.torrents.get(infohash);
     if (!entry) return;
     this.torrents.delete(infohash);
+    // Whoever is still waiting for this torrent's metadata stops waiting now.
+    this.pendingAdds.get(infohash)?.(new Error(`torrent ${infohash} was removed before its metadata arrived`));
     if (entry.torrent.destroyed) return;
     await new Promise<void>((resolve) => entry.torrent.destroy({ destroyStore: false }, () => resolve()));
   }
@@ -227,23 +242,37 @@ export class WebTorrentEngine implements TorrentEngine {
         });
       }
       // Waiting for metadata from peers (infohash only) can take forever with nobody around.
-      const timer = timeoutMs
-        ? setTimeout(() => {
-            this.remove(infohash).finally(() => reject(new Error(`nobody sent the metadata for ${infohash} within ${timeoutMs} ms`)));
-          }, timeoutMs)
-        : undefined;
-      const onError = (err: Error) => {
+      let settled = false;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        this.torrents.delete(infohash);
+        this.pendingAdds.delete(infohash);
+        torrent.removeListener("error", fail);
+        torrent.removeListener("close", onClose);
+        if (this.torrents.get(infohash)?.torrent === torrent) this.torrents.delete(infohash);
         reject(err);
       };
-      torrent.once("error", onError);
+      const onClose = () => fail(new Error(`torrent ${infohash} was closed before its metadata arrived`));
+      const timer = timeoutMs
+        ? setTimeout(() => {
+            const err = new Error(`nobody sent the metadata for ${infohash} within ${timeoutMs} ms`);
+            this.remove(infohash).finally(() => fail(err));
+          }, timeoutMs)
+        : undefined;
+      this.pendingAdds.set(infohash, fail);
+      torrent.once("error", fail);
+      torrent.once("close", onClose);
       torrent.once("infoHash", () => {
         for (const p of this.peers) torrent.addPeer(p);
       });
       torrent.once("ready", () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        torrent.removeListener("error", onError);
+        this.pendingAdds.delete(infohash);
+        torrent.removeListener("error", fail);
+        torrent.removeListener("close", onClose);
         torrent.on("error", (err: Error) => console.error(`webtorrent ${infohash}: ${err.message}`));
         resolve(torrent);
       });
