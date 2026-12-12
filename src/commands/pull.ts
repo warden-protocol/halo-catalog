@@ -1,8 +1,10 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { CatalogEntry, ModelDetail } from "../api.js";
-import { IndexerClient, type IndexerApi } from "../client.js";
+import { IndexerClient, offlineIndexer, type IndexerApi } from "../client.js";
+import { assess, attestersByHash, canonicalManifest, checkUpstreamMatch, parseTrustedList, rankEntries, trustMap, unverifiedExplanation, verifiedSet, type Assessment, type TrustMap } from "../trust.js";
 import { createEngine, listFlag, WebTorrentEngine, type TorrentEngine } from "../engine/index.js";
 import { sha256File } from "../hash.js";
 import { downloadVerified } from "../download.js";
@@ -22,29 +24,27 @@ const FILES_ID = /^0x[0-9a-f]{64}$/;
 /** Nobody claims to seed a file: give peers this long to send something before using the upstream. */
 const NO_SEEDERS_STALL_MS = 15_000;
 
-/** Most trusted first: upstream-verified, then most distinct attesters, then most seeders. */
-export function rankEntries(entries: CatalogEntry[]): CatalogEntry[] {
-  const score = (e: CatalogEntry) => (e.upstreamVerified === true ? 2 : e.upstreamVerified === null ? 1 : 0);
-  return [...entries].sort((a, b) => score(b) - score(a) || b.attesters.length - a.attesters.length || b.seeders - a.seeders);
-}
+export { rankEntries };
 
-/** Resolve "<name>" or "<filesId>" to a catalog entry and its detail. */
-export async function resolveModel(indexer: IndexerApi, query: string): Promise<{ entry: CatalogEntry; detail: ModelDetail; alternatives: number }> {
+/** Resolve "<name>" or "<filesId>" to a catalog entry and its detail. Same-name builds: trusted publishers first, never by attester count. */
+export async function resolveModel(indexer: IndexerApi, query: string, trusted: TrustMap = new Map()): Promise<{ entry: CatalogEntry; detail: ModelDetail; alternatives: number }> {
   let filesId: string;
   let alternatives = 0;
   if (FILES_ID.test(query.toLowerCase())) {
     filesId = query.toLowerCase();
   } else {
     const wanted = formatModelRef(parseModelName(query));
-    const matches = (await indexer.catalog(query)).filter((e) => {
+    const named = (n: string) => {
       try {
-        return formatModelRef(parseModelName(e.name)) === wanted;
+        return formatModelRef(parseModelName(n)) === wanted;
       } catch {
         return false;
       }
-    });
+    };
+    // Match the name the entry is listed under, or (for a trusted publisher) the name that publisher gave it.
+    const matches = (await indexer.catalog(query)).filter((e) => named(e.name) || (e.manifests ?? []).some((m) => !m.revoked && trusted.has(m.publisher) && named(m.name)));
     if (matches.length === 0) throw new Error(`no model named ${wanted} in the catalog`);
-    const ranked = rankEntries(matches);
+    const ranked = rankEntries(matches, trusted);
     filesId = ranked[0]!.filesId;
     alternatives = ranked.length - 1;
   }
@@ -53,21 +53,15 @@ export async function resolveModel(indexer: IndexerApi, query: string): Promise<
   return { entry: detail.entry, detail, alternatives };
 }
 
-/** Pick a manifest that verifies locally and has the requested filesId. Never trust the indexer. */
-export function pickManifest(detail: ModelDetail, filesId: string): SignedManifest {
-  const valid = detail.manifests.filter((m) => {
-    try {
-      verifyManifest(m);
-      return m.body.filesId.toLowerCase() === filesId.toLowerCase();
-    } catch {
-      return false;
-    }
-  });
-  if (valid.length === 0) throw new Error(`no manifest for ${filesId} passed verification`);
-  return (
-    valid.find((m) => m.manifestHash === detail.entry.manifestHash && m.body.files.every((f) => f.torrent)) ??
-    valid.sort((a, b) => Number(b.body.files.every((f) => f.torrent)) - Number(a.body.files.every((f) => f.torrent)) || b.body.createdAt - a.body.createdAt)[0]!
-  );
+/**
+ * Pick the manifest that names and installs the model, from manifests verified here (never the
+ * indexer's word): the first by a trusted publisher, else the first a trusted address attested,
+ * else the earliest; revoked ones only if nothing else is left.
+ */
+export function pickManifest(detail: ModelDetail, filesId: string, trusted: TrustMap = new Map()): SignedManifest {
+  const m = canonicalManifest(verifiedSet(detail, filesId), trusted, attestersByHash(detail.entry));
+  if (!m) throw new Error(`no manifest for ${filesId} passed verification`);
+  return m;
 }
 
 export interface PullOptions {
@@ -95,6 +89,15 @@ export interface PullOptions {
   /** For the upstream fallback. */
   fetchImpl?: typeof fetch;
   hfToken?: string;
+  /** Publishers the user trusts (decides which manifest names the model, and what counts as verified). */
+  trusted?: TrustMap;
+  /**
+   * Called with the assessment before anything is downloaded. Throw to stop (the CLI asks, or
+   * needs --allow-unverified, for a model that isn't verified).
+   */
+  gate?: (a: Assessment, detail: ModelDetail) => Promise<void>;
+  /** Install this signed manifest instead of looking the model up (works with no indexer: peers come from the DHT). */
+  manifest?: SignedManifest;
   log?: Log;
 }
 
@@ -167,8 +170,14 @@ async function peerDownload(
 
 export async function pullModel(opts: PullOptions): Promise<PullResult> {
   const log = opts.log ?? (() => {});
-  const { entry, detail, alternatives } = await resolveModel(opts.indexer, opts.query);
-  const manifest = pickManifest(detail, entry.filesId);
+  const trusted = opts.trusted ?? new Map();
+  const { entry, detail, alternatives } = opts.manifest ? offlineDetail(opts.manifest) : await resolveModel(opts.indexer, opts.query, trusted);
+  const manifest = pickManifest(detail, entry.filesId, trusted);
+  const assessment = assess(detail, entry.filesId, trusted);
+  if (opts.gate) await opts.gate(assessment, detail);
+  if (assessment.lookalike) log(`warning: ${assessment.lookalike}`);
+  if (assessment.publishersDisagree) log("warning: publishers gave these files different names or licences; using the most trusted one");
+  if (assessment.revoked) log("warning: its publisher has revoked it");
   const b = manifest.body;
   const hfCache = opts.hfCache ?? hfHubCache();
   const target: InstallTarget = opts.target ?? defaultTarget(b, opts.root, hfCache);
@@ -176,8 +185,9 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
   const up = upstreamOf(b);
   log(
     `${b.name}  filesId ${b.filesId}  (${b.kind === "files" ? "plain GGUF" : b.kind === "repo" ? `${b.format} repository, ${b.files.length} files` : "Ollama model"})\n` +
-      `  publisher ${b.publisher}  attesters ${entry.attesters.length}  seeders ${detail.seeders.length}` +
-      `  upstream ${up ? `${up.source === "modelscope" ? "modelscope:" : ""}${up.repo}@${up.revision.slice(0, 12)} (${entry.upstreamVerified === true ? "verified" : entry.upstreamVerified === false ? "MISMATCH" : "unchecked"})` : "none"}` +
+      `  publisher ${b.publisher}${trusted.has(b.publisher) ? ` (trusted${trusted.get(b.publisher) ? `: ${trusted.get(b.publisher)}` : ""})` : ""}  seeders ${detail.seeders.length}` +
+      `  upstream ${up ? `${up.source === "modelscope" ? "modelscope:" : ""}${up.repo}@${up.revision.slice(0, 12)}` : "none"}` +
+      `\n  ${assessment.verified ? (assessment.reason === "trusted" ? "verified: published or vouched for by an address you trust" : `verified: ${assessment.upstream?.detail ?? "matches the upstream"}`) : "UNVERIFIED"}` +
       (alternatives ? `\n  ${alternatives} other build(s) share this name; picked the most trusted` : ""),
   );
   if (!licenseIsRedistributable(b.license)) log(`warning: licence "${b.license}" is not on the redistributable list; check it before using or resharing`);
@@ -324,13 +334,67 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
   return { name: b.name, filesId: b.filesId, manifest, downloaded, fromUpstream, install };
 }
 
+/** A detail built from a manifest file alone (no indexer). */
+function offlineDetail(m: SignedManifest): { entry: CatalogEntry; detail: ModelDetail; alternatives: number } {
+  verifyManifest(m);
+  const entry: CatalogEntry = {
+    filesId: m.body.filesId,
+    name: m.body.name,
+    kind: m.body.kind,
+    license: m.body.license,
+    licenseRedistributable: licenseIsRedistributable(m.body.license),
+    totalSize: m.body.files.reduce((n, f) => n + f.size, 0),
+    manifestHash: m.manifestHash,
+    publishers: [m.body.publisher],
+    attesters: [m.body.publisher],
+    upstreamVerified: null,
+    seeders: 0,
+  };
+  return { entry, detail: { entry, manifests: [m], seeders: [], torrents: [] }, alternatives: 0 };
+}
+
 export const PULL_USAGE = `pull <name|filesId> --indexer <url>[,<url>...] [--engine webtorrent|transmission]
      [--peer host:port ...] [--tracker <announce-url> ...] [--port <n>] [--timeout <seconds>] [--no-dht]
      [--to <folder> | --hf-cache]   (where it goes; GGUF models default to Ollama, repositories to the HF cache)
      [--no-upstream] [--stall <seconds>]   (upstream fallback when peers are missing or stall; on by default)
+     [--trusted <0xaddr[:label],...>]       (publishers you trust; or HALO_MODELS_TRUSTED)
+     [--allow-unverified]                   (install a model nobody you trust vouches for and that doesn't match
+                                             its upstream; otherwise you're asked, or it stops when not interactive)
+  pull --manifest <signed.json> [...]       (install from a signed manifest file; works with every indexer offline)
   pull --from <source> [--get <quant|file>] [--include <glob> ...] [--exclude <glob> ...] [--list]
      [--to <folder> | --hf-cache | --ollama] [--name <ollama-name>] [--sha256 <hex>]
      sources: hf:org/repo[@rev]  ollama:llama3.1:8b  modelscope:org/repo[@rev]  https://…/file.gguf|.safetensors`;
+
+/**
+ * The CLI's install gate: verified models go ahead; for anything else the upstream is checked
+ * from here first, then the user is asked (or, when not interactive, --allow-unverified is needed).
+ */
+async function cliGate(a: Assessment, detail: ModelDetail, trusted: TrustMap, allow: boolean): Promise<void> {
+  if (!a.verified && !a.revoked && a.manifest) {
+    const up = await checkUpstreamMatch(a.manifest.body, { hfToken: process.env.HF_TOKEN }).catch(() => null);
+    if (up) {
+      Object.assign(a, assess(detail, a.manifest.body.filesId, trusted, up));
+    }
+  }
+  if (a.verified) return;
+  const why = unverifiedExplanation(a);
+  if (allow) {
+    console.warn(`warning: installing an unverified model (--allow-unverified)\n${why}`);
+    return;
+  }
+  if (process.stdin.isTTY && process.stdout.isTTY) {
+    console.log(`\nThis model is unverified.\n${why}\n`);
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const answer = (await rl.question("Install it anyway? [y/N] ")).trim().toLowerCase();
+      if (answer === "y" || answer === "yes") return;
+    } finally {
+      rl.close();
+    }
+    throw new Error("not installed");
+  }
+  throw new Error(`refusing to install an unverified model.\n${why}\nPass --allow-unverified to install it anyway, or --trusted <publisher address> if you trust its publisher.`);
+}
 
 function targetFromFlags(values: { to?: string; "hf-cache"?: boolean; ollama?: boolean }): InstallTarget | undefined {
   const picked = [values.to ? 1 : 0, values["hf-cache"] ? 1 : 0, values.ollama ? 1 : 0].reduce((a, b) => a + b, 0);
@@ -365,6 +429,9 @@ export async function cmdPull(args: string[]): Promise<number> {
       list: { type: "boolean", default: false },
       name: { type: "string" },
       sha256: { type: "string" },
+      trusted: { type: "string", multiple: true },
+      "allow-unverified": { type: "boolean", default: false },
+      manifest: { type: "string" },
     },
   });
   const query = positionals[0];
@@ -380,13 +447,15 @@ export async function cmdPull(args: string[]): Promise<number> {
       target: targetFromFlags(values),
     });
   }
-  if (!query) {
+  const manifest = values.manifest ? (JSON.parse(await readFile(values.manifest, "utf8")) as SignedManifest) : undefined;
+  if (!query && !manifest) {
     console.error(`usage: ${PULL_USAGE}`);
     return 2;
   }
   const target = targetFromFlags(values);
   const indexerUrls = listFlag(values.indexer);
-  const indexer = new IndexerClient(indexerUrls.length ? indexerUrls : undefined);
+  const indexer: IndexerApi = indexerUrls.length || process.env.HALO_MODELS_INDEXERS || !manifest ? new IndexerClient(indexerUrls.length ? indexerUrls : undefined) : offlineIndexer();
+  const trusted = trustMap(parseTrustedList([...(values.trusted ?? []), process.env.HALO_MODELS_TRUSTED ?? ""].join(",")));
   const engine = await createEngine({
     engine: values.engine as "webtorrent" | "transmission",
     port: values.port ? Number(values.port) : undefined,
@@ -401,9 +470,12 @@ export async function cmdPull(args: string[]): Promise<number> {
   try {
     await pullModel({
       root: modelsRoot(),
-      query,
+      query: query ?? manifest!.body.filesId,
       indexer,
       engine,
+      trusted,
+      ...(manifest ? { manifest } : {}),
+      gate: (a, detail) => cliGate(a, detail, trusted, values["allow-unverified"]),
       timeoutMs: values.timeout ? Number(values.timeout) * 1000 : undefined,
       ...(target ? { target } : {}),
       upstreamFallback: !values["no-upstream"],

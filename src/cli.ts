@@ -19,7 +19,12 @@ import { cmdIndexer } from "./commands/indexer.js";
 import { cmdPublish, parseUpstream, PUBLISH_USAGE } from "./commands/publish.js";
 import { cmdPull, PULL_USAGE } from "./commands/pull.js";
 import { cmdSeed, SEED_USAGE } from "./commands/seed.js";
-import { attestManifest, deployRegistry } from "./registry.js";
+import { attestManifest, deployRegistry, publishManifest } from "./registry.js";
+import { buildRevocation, signRevocation } from "./manifest.js";
+import { sha256File } from "./hash.js";
+import { IndexerClient } from "./client.js";
+import { listFlag } from "./engine/index.js";
+import { findSource, parseTrustedList, trustMap } from "./trust.js";
 import { connectSigner, loadSigner } from "./wallet.js";
 
 const usage = () => `halo-share — share open-weight models peer-to-peer (proof of concept)
@@ -42,6 +47,12 @@ Commands:
   deploy-registry --rpc <url>           Deploy a new ownerless ModelRegistry (prints its address)
   attest <filesId> <manifestHash> --rpc <url> --registry <addr>
                                         Vouch on-chain that you hold identical files
+  revoke <filesId> <manifestHash>[,...] --rpc <url> --registry <addr> [--reason <text>]
+                                        Withdraw manifests you published (signed; nothing is deleted:
+                                        apps show them as revoked by their publisher)
+  find <file|sha256> [--indexer <url>] [--trusted <0xaddr[:label],...>]
+                                        Which shared models contain this file, and whether it matches
+                                        an official release (checked from here against the upstream)
   indexer --rpc <url> --registry <addr> [--from-block N] [--db file] [--port P] [--hf-witness]
                                         Run an indexer (anyone can; they all rebuild from the chain)
 
@@ -87,6 +98,9 @@ async function main(argv: string[]): Promise<number> {
       name: { type: "string" },
       get: { type: "string" },
       to: { type: "string" },
+      reason: { type: "string" },
+      indexer: { type: "string", multiple: true },
+      trusted: { type: "string", multiple: true },
     },
   });
   const root = modelsRoot();
@@ -223,6 +237,30 @@ async function main(argv: string[]): Promise<number> {
       }
       const signer = await connectSigner(values.rpc, values.keystore);
       console.log(await attestManifest(values.registry, signer, filesId, manifestHash));
+      return 0;
+    }
+    case "revoke": {
+      const [filesId, hashes] = positionals;
+      if (!filesId || !hashes || !values.rpc || !values.registry) throw new Error("usage: revoke <filesId> <manifestHash>[,...] --rpc <url> --registry <addr> [--reason <text>]");
+      const signer = await connectSigner(values.rpc, values.keystore);
+      const signed = await signRevocation(buildRevocation(filesId, hashes.split(","), await signer.getAddress(), values.reason ?? ""), signer);
+      console.log(`revocation ${signed.manifestHash}`);
+      console.log(await publishManifest(values.registry, signer, signed));
+      return 0;
+    }
+    case "find": {
+      const what = positionals[0];
+      if (!what) throw new Error("usage: find <file|sha256> [--indexer <url>]");
+      const sha = /^[0-9a-f]{64}$/i.test(what) ? what.toLowerCase() : await sha256File(what);
+      const urls = listFlag(values.indexer);
+      const trusted = trustMap(parseTrustedList([...(values.trusted ?? []), process.env.HALO_MODELS_TRUSTED ?? ""].join(",")));
+      const r = await findSource(new IndexerClient(urls.length ? urls : undefined), sha, { trusted, hfToken: hfToken() });
+      console.log(`sha256 ${sha}`);
+      for (const m of r.matches) {
+        console.log(`  ${m.name}  (${m.path})  publisher ${m.publisher}${m.trustedLabel !== null ? ` [trusted${m.trustedLabel ? `: ${m.trustedLabel}` : ""}]` : ""}${m.revoked ? "  REVOKED" : ""}`);
+        if (m.upstream) console.log(`    ${m.upstream.detail}`);
+      }
+      console.log(r.verdict);
       return 0;
     }
     default:

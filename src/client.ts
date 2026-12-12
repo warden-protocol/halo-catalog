@@ -47,6 +47,24 @@ export interface IndexerApi {
   postSeeds(claim: SignedSeedClaim): Promise<Array<PostResult<{ accepted: string[]; rejected: string[] }>>>;
   points(): Promise<PointsRow[]>;
   challenges(limit?: number): Promise<ChallengeResult[]>;
+  /** Manifests containing a file, merged from every indexer. */
+  files(sha256: string): Promise<FileMatch[]>;
+}
+
+/** No indexer at all (pull --manifest with everything offline): lookups find nothing, posts go nowhere. */
+export function offlineIndexer(): IndexerApi {
+  return {
+    urls: [],
+    health: async () => [],
+    catalog: async () => [],
+    model: async () => null,
+    torrent: async () => null,
+    postTorrent: async () => [],
+    postSeeds: async () => [],
+    points: async () => [],
+    challenges: async () => [],
+    files: async () => [],
+  };
 }
 
 export function normalizeIndexerUrls(urls: string | string[] | undefined): string[] {
@@ -177,6 +195,18 @@ export class IndexerClient implements IndexerApi {
         body: JSON.stringify(claim),
       }),
     );
+  }
+
+  async files(sha256: string): Promise<FileMatch[]> {
+    const results = IndexerClient.okOrThrow(await this.all((b) => this.json<FileMatch[]>(b, `/files/${sha256}`)), "file lookup");
+    const out = new Map<string, FileMatch>();
+    for (const r of results) for (const m of r.value ?? []) if (!out.has(`${m.manifestHash}|${m.path}`)) out.set(`${m.manifestHash}|${m.path}`, m);
+    return [...out.values()];
+  }
+
+  /** Fingerprint at a block (to compare indexers that are synced to different heights). */
+  async fingerprintAt(base: string, block: number): Promise<{ block: number; fingerprint: string }> {
+    return this.json(base, `/fingerprint?block=${block}`);
   }
 
   async points(): Promise<PointsRow[]> {

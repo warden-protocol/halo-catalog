@@ -1,4 +1,5 @@
 import { HF_ORIGIN, hfAuthHeaders, parseHfRef, type FetchImpl, type HfRef } from "../hf.js";
+import { KNOWN_ORGS, lookalikeOrg } from "../lookalike.js";
 import type { GgufOption } from "./types.js";
 
 /**
@@ -25,6 +26,8 @@ export interface HfSearchResult {
   author: string;
   /** A well-known lab or quantizer. */
   official: boolean;
+  /** The well-known org this author's name imitates, if any. */
+  lookalikeOf?: string;
   downloads: number;
   likes: number;
   lastModified: string | null;
@@ -34,15 +37,8 @@ export interface HfSearchResult {
   pipeline: string | null;
 }
 
-/** Labs and well-known quantizers (lower-case). */
-export const OFFICIAL_ORGS = new Set(
-  [
-    "Qwen", "meta-llama", "google", "mistralai", "deepseek-ai", "microsoft", "nvidia", "openai", "ibm-granite", "allenai",
-    "HuggingFaceTB", "tiiuae", "CohereForAI", "CohereLabs", "01-ai", "THUDM", "zai-org", "moonshotai", "MiniMaxAI", "apple",
-    "stabilityai", "black-forest-labs", "bartowski", "unsloth", "lmstudio-community", "ggml-org", "TheBloke", "mlx-community",
-    "NousResearch", "openbmb", "internlm", "baidu", "tencent", "LiquidAI", "ai21labs", "Salesforce",
-  ].map((s) => s.toLowerCase()),
-);
+/** Labs and well-known quantizers (lower-case). The list is shared with the look-alike guard. */
+export const OFFICIAL_ORGS = new Set(KNOWN_ORGS.map((s) => s.toLowerCase()));
 
 export function isOfficialOrg(author: string): boolean {
   return OFFICIAL_ORGS.has(author.toLowerCase());
@@ -72,6 +68,7 @@ export function parseHfSearch(json: unknown): HfSearchResult[] {
       id,
       author,
       official: isOfficialOrg(author),
+      ...(lookalikeOrg(author) ? { lookalikeOf: lookalikeOrg(author)! } : {}),
       downloads: typeof m.downloads === "number" ? m.downloads : 0,
       likes: typeof m.likes === "number" ? m.likes : 0,
       lastModified: typeof m.lastModified === "string" ? m.lastModified : null,
