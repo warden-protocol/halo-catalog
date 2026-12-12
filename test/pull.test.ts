@@ -137,7 +137,7 @@ test("pull: seeder announces via the indexer, consumer downloads, verifies and i
     assert.equal(r.downloaded.length, 3);
     assert.deepEqual((await listLocalModels(target)).map((m) => m.name), ["tiny:1b"]);
     assert.deepEqual(await verifyFilesOnDisk(prepared.signed, target), []);
-    assert.deepEqual(await readdir(join(target, ".halo-staging")), []); // moved, not copied
+    assert.deepEqual(await readdir(join(target, ".halo-staging")).catch(() => []), []); // moved, not copied (and the empty folder removed)
     // the operator's blobs are untouched
     assert.deepEqual(await verifyFilesOnDisk(prepared.signed, op.root), []);
 
@@ -183,7 +183,7 @@ test("pull: refuses to install when the downloaded bytes do not match the signed
 
     const target = await mkdtemp(join(tmpdir(), "halo-pull-target-"));
     await assert.rejects(
-      pullModel({ root: target, query: "tiny:1b", indexer: new IndexerClient(idx.url), engine: consumerEngine, timeoutMs: 30_000 }),
+      pullModel({ root: target, query: "tiny:1b", indexer: new IndexerClient(idx.url), engine: consumerEngine, timeoutMs: 30_000, upstreamFallback: false }),
       /does not match the signed sha256/,
     );
     assert.deepEqual(await listLocalModels(target), []);

@@ -11,7 +11,8 @@ import {
 } from "./manifest.js";
 import { basename, dirname, resolve } from "node:path";
 import { detectModelFolders, HashCache, hashModelFiles, scanGgufFolder } from "./folders.js";
-import { downloadHfModel, listHfGguf, parseHfRef } from "./hf.js";
+import { scanRepoFolder } from "./repos.js";
+import { downloadHfModel, hfToken, listHfGguf, parseHfRef } from "./hf.js";
 import { buildFilesManifest } from "./manifest.js";
 import { listLocalModels, modelsRoot } from "./ollama.js";
 import { cmdIndexer } from "./commands/indexer.js";
@@ -24,8 +25,11 @@ import { connectSigner, loadSigner } from "./wallet.js";
 const usage = () => `halo-share — share open-weight models peer-to-peer (proof of concept)
 
 Commands:
-  scan [--folder <dir> ...]             List local Ollama models, and plain .gguf models in LM Studio,
-                                        the Hugging Face cache and any --folder
+  scan [--folder <dir> ...]             List local Ollama models, plus .gguf models and safetensors model
+                                        folders in LM Studio, the Hugging Face cache and any --folder
+  get <source> [...]                    Same as pull --from <source>: download straight from Hugging Face
+                                        (hf:org/repo), the Ollama library (ollama:llama3.2:3b), ModelScope
+                                        (modelscope:org/repo) or an https:// link, verified, then installed
   manifest <model> --license <id>       Build and sign a manifest for a local Ollama model
            [--upstream <hf-repo>@<commit>] [--out <file>] [--keystore <path>] [--fast]
   manifest --gguf <file.gguf> --license <id> [--name <ollama-name>] [...]
@@ -48,6 +52,8 @@ Sharing:
 
 Environment:
   OLLAMA_MODELS            Ollama models root (default ~/.ollama/models)
+  HF_HUB_CACHE / HF_HOME   Hugging Face cache (default ~/.cache/huggingface/hub)
+  HF_TOKEN                 Hugging Face token for gated models (sent to huggingface.co only, never logged)
   HALO_SHARE_PRIVATE_KEY   Dev-only signing key; otherwise use --keystore + HALO_SHARE_PASSPHRASE
 `;
 
@@ -63,6 +69,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "publish") return cmdPublish(rest);
   if (cmd === "seed") return cmdSeed(rest);
   if (cmd === "pull") return cmdPull(rest);
+  if (cmd === "get") return rest[0] && !rest[0].startsWith("-") ? cmdPull(["--from", rest[0], ...rest.slice(1)]) : cmdPull(rest);
   const { values, positionals } = parseArgs({
     args: rest,
     allowPositionals: true,
@@ -92,8 +99,14 @@ async function main(argv: string[]): Promise<number> {
       const folders = [...(await detectModelFolders()).map((f) => f.path), ...(values.folder ?? [])];
       for (const folder of folders) {
         const scan = await scanGgufFolder(folder);
-        if (!scan.models.length) continue;
+        const repos = await scanRepoFolder(folder);
+        if (!scan.models.length && !repos.models.length) continue;
         console.log(`\n${folder}`);
+        for (const r of repos.models) {
+          const up = r.upstream ? `  (${r.upstream.repo}@${r.upstream.revision.slice(0, 12)})` : "";
+          console.log(`  ${r.name.padEnd(46)} ${gib(r.size)}  ${r.format}, ${r.files.length} files${up}${r.incomplete ? `  incomplete: ${r.incomplete}` : ""}`);
+          for (const x of r.refused) console.log(`      not shared: ${x.path} (${x.reason})`);
+        }
         for (const m of scan.models) {
           const up = m.upstream ? `  (${m.upstream.repo}@${m.upstream.commit.slice(0, 12)})` : "";
           console.log(`  ${m.stem.padEnd(46)} ${gib(m.size)}${m.split ? `  ${m.files.filter((f) => f.mediaType.endsWith("model")).length} parts` : ""}${up}`);
@@ -165,7 +178,7 @@ async function main(argv: string[]): Promise<number> {
     case "hf": {
       if (!positionals[0]) throw new Error("usage: hf <org/repo[@revision]> [--get <file|quant>] [--to <folder>]");
       const ref = parseHfRef(positionals[0]);
-      const listing = await listHfGguf(ref);
+      const listing = await listHfGguf(ref, fetch, undefined, hfToken());
       console.log(`${listing.repo} @ ${listing.commit}`);
       for (const m of listing.models) console.log(`  ${m.id.padEnd(60)} ${gib(m.size)}  → ${m.suggestedName}`);
       for (const i of listing.incomplete) console.log(`  ${i}  (split set with missing parts; skipped)`);
@@ -180,6 +193,7 @@ async function main(argv: string[]): Promise<number> {
       let last = 0;
       const r = await downloadHfModel(listing, model, values.to ? { kind: "folder", dir: values.to } : { kind: "ollama", root }, {
         name: values.name,
+        token: hfToken(),
         onProgress: (n, total) => {
           const pct = Math.floor((n / total) * 100);
           if (pct >= last + 5 || n === total) {

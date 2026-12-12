@@ -5,6 +5,7 @@ import { IndexerClient, type IndexerApi } from "../client.js";
 import { createEngine, listFlag, type TorrentEngine } from "../engine/index.js";
 import { homedir } from "node:os";
 import { HashCache, hashModelFiles, linkForSeeding, scanGgufFolder, type LocalGgufModel } from "../folders.js";
+import { hashRepoFiles, scanRepoFolder, type LocalRepoModel } from "../repos.js";
 import { buildOllamaManifest, computeFilesId, verifyManifest, type GgufFileInput, type ManifestFile, type SignedManifest } from "../manifest.js";
 import { digestHex, listLocalModels, MEDIA_MODEL, MEDIA_PROJECTOR, modelsRoot, parseModelName, readOllamaManifest, type OllamaManifest } from "../ollama.js";
 import { MAX_INFOHASHES_PER_CLAIM, signSeedClaim, type SignedSeedClaim } from "../protocol.js";
@@ -17,18 +18,20 @@ const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 type Log = (msg: string) => void;
 
 export interface SeedableModel {
-  /** The local name: the Ollama model name, or a folder model's id ("gguf:<path>"). */
+  /** The local name: the Ollama model name, or a folder model's id ("gguf:<path>", "repo:<folder>"). */
   name: string;
   filesId: string;
-  kind: "ollama" | "files";
+  kind: "ollama" | "files" | "repo";
   files: ManifestFile[]; // from a verified catalog manifest; carries torrent refs
   /** Directory holding "sha256-<hex>" for each file, by sha256 (Ollama blobs dir, or a link dir). */
   dirs: Map<string, string>;
 }
 
-/** Plain GGUF models found in folders, and how to reach them for seeding. */
+/** Plain GGUF models and model repositories found in folders, and how to reach them for seeding. */
 export interface FolderSources {
   models: LocalGgufModel[];
+  /** Safetensors repositories (Hugging Face cache snapshots, model folders). */
+  repos?: LocalRepoModel[];
   hashCache: HashCache;
   /** Where "sha256-<hex>" symlinks to the real files are made. */
   linkDir: string;
@@ -83,8 +86,16 @@ export async function seedableOllamaModel(root: string, name: string, indexer: I
   return null;
 }
 
-/** Plain GGUF files with known hashes, matched as a kind "files" model; links them into linkDir for seeding. */
-export async function seedableFiles(name: string, inputs: GgufFileInput[], indexer: IndexerApi, linkDir: string, log: Log = () => {}): Promise<SeedableModel | null> {
+/** Files on disk with known hashes (plain GGUF, or a repository's files). */
+export interface HashedFile {
+  /** Where the bytes are. */
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+/** Files with known hashes, matched by filesId against the catalog (kind "files" or "repo"); links them into linkDir for seeding. */
+export async function seedableFiles(name: string, inputs: Array<HashedFile | GgufFileInput>, indexer: IndexerApi, linkDir: string, log: Log = () => {}): Promise<SeedableModel | null> {
   const filesId = computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })));
   const best = (await catalogManifests(indexer, filesId, name, log))[0];
   if (!best) {
@@ -93,7 +104,13 @@ export async function seedableFiles(name: string, inputs: GgufFileInput[], index
   }
   const dirs = new Map<string, string>();
   for (const f of inputs) dirs.set(f.sha256!, await linkForSeeding(linkDir, f.path, f.sha256!));
-  return { name, filesId, kind: "files", files: best.body.files, dirs };
+  return { name, filesId, kind: best.body.kind === "repo" ? "repo" : "files", files: best.body.files, dirs };
+}
+
+/** A repository on disk as seedable files. */
+export async function seedableRepo(m: LocalRepoModel, hashCache: HashCache, indexer: IndexerApi, linkDir: string, log: Log = () => {}): Promise<SeedableModel | null> {
+  const inputs = await hashRepoFiles(m, hashCache);
+  return seedableFiles(m.id, inputs.map((f) => ({ path: f.diskPath, size: f.size, sha256: f.sha256! })), indexer, linkDir, log);
 }
 
 /**
@@ -114,6 +131,18 @@ export async function findSeedableModels(root: string, indexer: IndexerApi, log:
       if (s) out.push(s);
     } catch (err) {
       log(`skip ${fm.id}: ${(err as Error).message}`);
+    }
+  }
+  for (const rm of folders?.repos ?? []) {
+    if (rm.incomplete) {
+      log(`skip ${rm.id}: incomplete (${rm.incomplete})`);
+      continue;
+    }
+    try {
+      const s = await seedableRepo(rm, folders!.hashCache, indexer, folders!.linkDir, log);
+      if (s) out.push(s);
+    } catch (err) {
+      log(`skip ${rm.id}: ${(err as Error).message}`);
     }
   }
   return out;
@@ -234,14 +263,16 @@ export async function startSeeder(opts: SeederOptions): Promise<Seeder> {
 
 export const SEED_USAGE = `seed --indexer <url>[,<url>...] [--engine webtorrent|transmission] [--port <n>] [--advertise <host>]
      [--peer host:port ...] [--tracker <announce-url> ...] [--keystore <path>] [--dht]
-     [--folder <dir> ...]   (also seed plain .gguf files found in these folders, e.g. ~/.lmstudio/models)`;
+     [--folder <dir> ...]   (also seed .gguf files and safetensors model folders found here, e.g. ~/.lmstudio/models
+                             or ~/.cache/huggingface/hub)`;
 
 /** Hash cache and symlink folder for the CLI (the desktop app keeps its own in its data folder). */
 export async function cliFolderSources(folders: string[]): Promise<FolderSources | undefined> {
   if (folders.length === 0) return undefined;
   const base = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "halo-models");
   const models = (await Promise.all(folders.map((f) => scanGgufFolder(f)))).flatMap((s) => s.models);
-  return { models, hashCache: await new HashCache(join(base, "hashes.json")).load(), linkDir: join(base, "seed-links") };
+  const repos = (await Promise.all(folders.map((f) => scanRepoFolder(f)))).flatMap((s) => s.models);
+  return { models, repos, hashCache: await new HashCache(join(base, "hashes.json")).load(), linkDir: join(base, "seed-links") };
 }
 
 export async function cmdSeed(args: string[]): Promise<number> {
