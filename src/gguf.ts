@@ -409,11 +409,11 @@ export function groupGgufFiles<F extends NamedGgufFile>(files: F[]): GgufGroup<F
 }
 
 /** Common quantization labels found in GGUF file names, longest first. */
-const QUANT_IN_NAME = /(?:^|[-_.])((?:I?Q\d(?:_[0-9A-Z]+)*(?:_[SML]|_XXS|_XS|_NL)?)|BF16|F16|F32|MXFP4(?:_MOE)?)(?=$|[-_.])/i;
+const QUANT_IN_NAME = /(?:^|[-_.])((?:I?Q\d(?:_[0-9A-Z]+)*(?:_[SML]|_XXS|_XS|_NL)?)|BF16|FP?16|FP?32|MXFP4(?:_MOE)?)(?=$|[-_.])/i;
 
 export function quantFromName(stem: string): string | null {
   const m = QUANT_IN_NAME.exec(stem);
-  return m ? m[1]!.toUpperCase() : null;
+  return m ? m[1]!.toUpperCase().replace(/^FP(16|32)$/, "F$1") : null;
 }
 
 /** Ollama name parts allow letters, digits, "_", "-", "." (and must not start with punctuation). */

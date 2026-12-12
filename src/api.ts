@@ -21,6 +21,8 @@ import type { TorrentInfo } from "./torrent.js";
 export interface CatalogEntry {
   filesId: string;
   name: string; // from the most recent manifest
+  /** "ollama" (an Ollama model) or "files" (plain GGUF files). Absent from older indexers: assume "ollama". */
+  kind?: "ollama" | "files";
   license: string;
   licenseRedistributable: boolean;
   totalSize: number;

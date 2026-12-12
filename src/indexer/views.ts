@@ -39,6 +39,7 @@ export function buildEntry(db: IndexerDb, filesId: string, live: SeedClaimRow[])
   return {
     filesId: latest.files_id,
     name: latest.name,
+    kind: latestManifest.body.kind,
     license: latest.license,
     licenseRedistributable: licenseIsRedistributable(latest.license),
     totalSize: latestManifest.body.files.reduce((n, f) => n + f.size, 0),
