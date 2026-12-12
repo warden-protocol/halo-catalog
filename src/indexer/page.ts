@@ -1,0 +1,604 @@
+import { createHash } from "node:crypto";
+
+/**
+ * The public catalog page every indexer serves at "/" (and "/m/<filesId>" for a model).
+ *
+ * One static, self-contained HTML document: inline CSS and a small vanilla script that reads
+ * the same-origin JSON API (/health, /catalog, /models/:filesId) and renders everything in the
+ * browser. The server never interpolates catalog data into this HTML: names, licences and
+ * reasons come from untrusted manifests, and the script only ever writes them with
+ * textContent. Because the document is the same for every request, the inline script and
+ * style are pinned by their SHA-256 in the Content-Security-Policy (no nonce), and the
+ * response carries a stable ETag.
+ *
+ * Halo hosts no model files: the page links to the upstream repository and tells people how
+ * to fetch a model with the app or the CLI, never to a download.
+ */
+
+const FONTS_CSS = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Azeret+Mono:wght@400;500;600&display=swap";
+
+const STYLE = String.raw`
+:root{
+  --paper:#ffffff;--paper-2:#f7f8fa;--line:#e3e7ee;--ink:#08090f;--slate:#4a5162;--muted:#7a8193;
+  --blue:#1c64f2;--blue-soft:#e8effe;--ok:#0a7a4b;--ok-soft:#e6f4ed;--warn:#9a5b00;--warn-soft:#fbf1e1;
+  --err:#c4261c;--err-soft:#fbe9e7;
+  --display:"Archivo",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Azeret Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#0b0d13;--paper-2:#11141c;--line:#232835;--ink:#eef0f5;--slate:#a3aabb;--muted:#7a8193;
+  --blue:#5b8ff7;--blue-soft:#14203a;--ok:#3fbf86;--ok-soft:#0f2a1f;--warn:#e0a24a;--warn-soft:#2b2010;
+  --err:#f06a5f;--err-soft:#331614;color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-text-size-adjust:100%;overflow-x:hidden}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+button,input,select{font:inherit;color:inherit}
+.ruler{height:3px;opacity:.45;background:linear-gradient(90deg,#ffe878,#ffc800,#ff8400,#f03428,#d61f8a,#962ccd,#3c40e1,#1c82f2,#00b4e6)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 16px}
+header.top{border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:22px 0 6px}
+.brand h1{margin:0;font:800 26px/1.1 var(--display);font-stretch:125%;letter-spacing:-.01em}
+.brand h1 a{color:inherit;text-decoration:none}
+.brand .tag{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:3px;padding:4px 6px;text-transform:uppercase;letter-spacing:.06em}
+.lede{margin:0 0 16px;color:var(--slate);max-width:820px}
+.stats{display:flex;flex-wrap:wrap;border-top:1px solid var(--line)}
+.stat{padding:10px 18px 12px 0;margin-right:18px;min-width:0}
+.stat .k{display:block;font:500 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.stat .v{display:block;font:500 14px/1.4 var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat .v.ok{color:var(--ok)}
+main{padding:20px 0 64px}
+.toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:12px}
+.search{width:100%;height:38px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:0 12px;outline:none}
+.search:focus,select:focus,button:focus-visible,a:focus-visible,.seg button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+select{height:38px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:0 8px}
+.filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:16px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--paper);padding:6px 11px;cursor:pointer;color:var(--slate);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.check{display:inline-flex;gap:7px;align-items:center;color:var(--slate);cursor:pointer;user-select:none}
+.check input{accent-color:var(--blue);width:15px;height:15px;margin:0}
+.count{margin-left:auto;font:500 12px/1 var(--mono);color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.row{display:block;border:1px solid var(--line);border-radius:8px;padding:12px 14px;color:inherit;background:var(--paper);min-width:0}
+.row:hover{text-decoration:none;border-color:var(--slate)}
+.row .name{font:500 14px/1.35 var(--mono);overflow-wrap:anywhere}
+.author{color:var(--muted)}
+.row .meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font:12px/1.4 var(--mono);color:var(--slate)}
+.row .meta span{white-space:nowrap}
+.badges{display:inline-flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.badge{display:inline-flex;align-items:center;gap:5px;font:500 11px/1 var(--sans);border-radius:999px;padding:4px 8px;border:1px solid transparent;white-space:nowrap}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.b-ok{color:var(--ok);background:var(--ok-soft)}
+.b-warn{color:var(--warn);background:var(--warn-soft)}
+.b-err{color:var(--err);background:var(--err-soft)}
+.b-plain{color:var(--slate);border-color:var(--line)}
+.pill{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:4px;padding:4px 6px;white-space:nowrap}
+.seeded{color:var(--ok)}
+.empty,.note{color:var(--slate);border:1px dashed var(--line);border-radius:8px;padding:28px;text-align:center}
+.err{color:var(--err)}
+.back{display:inline-block;margin-bottom:14px;font:500 12px/1 var(--mono)}
+.title{font:700 24px/1.2 var(--display);font-stretch:112%;margin:0;overflow-wrap:anywhere}
+.title .author{font-weight:500}
+.sub{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0 0;color:var(--slate);font:12.5px/1.5 var(--mono)}
+.sub b{font-weight:500;color:var(--ink)}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;margin-top:22px;align-items:start}
+@media (max-width:960px){.detail{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--paper);margin-bottom:16px;min-width:0}
+.card h2{margin:0;padding:11px 14px;border-bottom:1px solid var(--line);font:600 12px/1.3 var(--display);font-stretch:118%;text-transform:uppercase;letter-spacing:.06em;color:var(--slate);display:flex;justify-content:space-between;gap:8px}
+.card h2 small{font:500 11px/1.3 var(--mono);text-transform:none;letter-spacing:0;color:var(--muted)}
+.card .body{padding:12px 14px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font:12px/1.45 var(--mono)}
+th{text-align:left;font:500 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--muted);padding:8px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.path{overflow-wrap:anywhere;min-width:160px;color:var(--ink)}
+td.num{white-space:nowrap;text-align:right}
+td.nowrap{white-space:nowrap}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;font:12px/1.45 var(--mono)}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;overflow-wrap:anywhere;color:var(--ink)}
+.copy{border:1px solid var(--line);background:var(--paper);border-radius:4px;padding:1px 6px;margin-left:6px;font:500 10.5px/1.6 var(--mono);color:var(--slate);cursor:pointer;vertical-align:1px}
+.copy:hover{border-color:var(--slate);color:var(--ink)}
+.copy.done{color:var(--ok);border-color:var(--ok)}
+.addr{white-space:nowrap}
+.get p{margin:0 0 10px;color:var(--slate)}
+.cmd{display:flex;align-items:flex-start;gap:8px;background:var(--paper-2);border:1px solid var(--line);border-radius:6px;padding:9px 10px;font:12px/1.5 var(--mono);margin:0 0 12px}
+.cmd code{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.cmd .copy{margin:0;flex:none}
+.step{font:600 11px/1.3 var(--display);font-stretch:118%;text-transform:uppercase;letter-spacing:.06em;color:var(--ink);margin:4px 0 6px}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{padding:11px 14px;border-bottom:1px solid var(--line);font:12px/1.5 var(--mono)}
+.hist li:last-child{border-bottom:0}
+.hist .line1{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.hist .muted,.muted{color:var(--muted)}
+.hist .reason{margin-top:4px;color:var(--slate);font-family:var(--sans);overflow-wrap:anywhere}
+.verdict{display:flex;gap:8px;align-items:flex-start;margin-top:10px;color:var(--slate)}
+footer{border-top:1px solid var(--line);color:var(--muted);font:12px/1.6 var(--mono);padding:18px 0 28px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:6px 18px}
+.skeleton{height:68px;border:1px solid var(--line);border-radius:8px;background:linear-gradient(90deg,var(--paper),var(--paper-2),var(--paper));background-size:200% 100%;animation:sh 1.4s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.skeleton{animation:none}}
+@media (max-width:560px){
+  .toolbar{grid-template-columns:minmax(0,1fr)}
+  .brand h1{font-size:22px}
+  .count{margin-left:0;width:100%}
+  .title{font-size:20px}
+}
+`;
+
+const SCRIPT = String.raw`(() => {
+"use strict";
+const $app = document.getElementById("app");
+const $stats = document.getElementById("stats");
+const KIND = { files: "GGUF", repo: "Repo snapshot", ollama: "Ollama" };
+const BLOCK_SECONDS = { 8453: 2, 84532: 2 };
+// The page may sit under a path prefix; derive the API base from where it was served.
+const BASE = location.pathname.replace(/\/m\/[^/]*\/?$/, "/").replace(/[^/]*$/, "");
+const ORIGIN_BASE = location.origin + BASE.replace(/\/$/, "");
+const state = { health: null, catalog: null, q: "", sort: "seeded", kind: "all", verified: false };
+
+// ── DOM helpers: text only, never HTML from data ────────────────────────────
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const k of Object.keys(attrs)) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of kids.flat()) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+
+async function getJson(path) {
+  const r = await fetch(BASE + path.replace(/^\//, ""), { headers: { accept: "application/json" } });
+  if (!r.ok) {
+    let msg = "HTTP " + r.status;
+    try { const j = await r.json(); if (j && typeof j.error === "string") msg = j.error; } catch {}
+    const e = new Error(msg); e.status = r.status; throw e;
+  }
+  return r.json();
+}
+
+// ── Formatting ──────────────────────────────────────────────────────────────
+function size(n) {
+  if (!Number.isFinite(n) || n < 0) return "?";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return (i === 0 ? n : n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0)) + " " + u[i];
+}
+function short(s, a, b) { s = String(s || ""); return s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s; }
+function lead(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n) + "\u2026" : s; }
+function displayPath(p) { const m = /^(blobs\/sha256-)([0-9a-f]{64})$/.exec(String(p)); return m ? m[1] + m[2].slice(0, 12) + "\u2026" : String(p); }
+function shortAddr(a) { return short(a, 6, 4); }
+function ago(seconds) {
+  if (!Number.isFinite(seconds)) return "";
+  const s = Math.max(0, seconds);
+  const t = [[31536000, "y"], [2592000, "mo"], [86400, "d"], [3600, "h"], [60, "min"]];
+  for (const [n, u] of t) if (s >= n) return Math.floor(s / n) + " " + u + " ago";
+  return "just now";
+}
+/** Age of a block, estimated from the synced block and the chain's block time (Base: 2 s). */
+function blockAge(block) {
+  const hl = state.health; const bt = hl && BLOCK_SECONDS[hl.chainId];
+  if (!bt || !Number.isFinite(block)) return null;
+  return (hl.syncedBlock - block) * bt;
+}
+function publishedText(block) {
+  const a = blockAge(block);
+  return a == null ? "block " + block : ago(a);
+}
+function splitName(name) {
+  name = String(name || "");
+  const i = name.lastIndexOf("/");
+  return i < 0 ? ["", name] : [name.slice(0, i + 1), name.slice(i + 1)];
+}
+function nameNode(name) {
+  const [author, rest] = splitName(name);
+  return [author ? h("span", { class: "author", text: author }) : null, rest];
+}
+function firstBlock(e) {
+  const ms = e.manifests || [];
+  return ms.length ? Math.min(...ms.map((m) => m.blockNumber)) : 0;
+}
+function lastBlock(e) {
+  const ms = e.manifests || [];
+  return ms.length ? Math.max(...ms.map((m) => m.blockNumber)) : 0;
+}
+
+function copyButton(value, label) {
+  const b = h("button", { class: "copy", type: "button", title: "Copy " + (label || "") }, "copy");
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    try { await navigator.clipboard.writeText(value); b.textContent = "copied"; b.classList.add("done"); }
+    catch { b.textContent = "select"; }
+    setTimeout(() => { b.textContent = "copy"; b.classList.remove("done"); }, 1400);
+  });
+  return b;
+}
+function addr(a) { return h("span", { class: "addr", title: a }, shortAddr(a), copyButton(a, "address")); }
+
+function badges(e) {
+  const out = [];
+  if (e.revoked) out.push(h("span", { class: "badge b-err", title: "Every manifest was withdrawn by its publisher" }, "Revoked"));
+  else if (e.upstreamVerified === true) out.push(h("span", { class: "badge b-ok", title: "Every file matches the declared upstream release" }, "Official upstream match"));
+  else if (e.upstreamVerified === false) out.push(h("span", { class: "badge b-err", title: "The declared upstream does not contain these files" }, "Upstream mismatch"));
+  else out.push(h("span", { class: "badge b-warn", title: "No upstream declared, or not checked yet" }, "Unverified"));
+  if (e.publishersDisagree) out.push(h("span", { class: "badge b-warn", title: "Manifests for these files disagree on the name or licence" }, "Publishers disagree"));
+  return h("span", { class: "badges" }, out);
+}
+
+// ── Header stats ────────────────────────────────────────────────────────────
+function stat(k, v, cls, title) { return h("div", { class: "stat" }, h("span", { class: "k", text: k }), h("span", { class: "v" + (cls ? " " + cls : ""), text: v, title: title || null })); }
+function renderStats() {
+  clear($stats);
+  const hl = state.health; const cat = state.catalog;
+  if (!hl) { $stats.append(stat("Indexer", "connecting…")); return; }
+  const chain = hl.chainId === 8453 ? "Base" : hl.chainId === 84532 ? "Base Sepolia" : "chain " + hl.chainId;
+  $stats.append(
+    stat("Status", hl.ok ? "online" : "degraded", hl.ok ? "ok" : ""),
+    stat("Chain", chain),
+    stat("Synced block", Number(hl.syncedBlock).toLocaleString("en-US")),
+    stat("Fingerprint", hl.fingerprint ? short(hl.fingerprint, 8, 4) : "n/a", "", hl.fingerprint || ""),
+    stat("Models", cat ? String(cat.filter((e) => !e.revoked).length) : "…"),
+    stat("Seeders online", typeof hl.seedersOnline === "number" ? String(hl.seedersOnline) : cat ? String(cat.filter((e) => e.seeders > 0).length) + " models seeded" : "…"),
+    stat("Registry", shortAddr(hl.registry), "", hl.registry),
+  );
+}
+
+// ── List ────────────────────────────────────────────────────────────────────
+function readQuery() {
+  const p = new URLSearchParams(location.search);
+  state.q = (p.get("q") || "").slice(0, 200);
+  state.sort = ["seeded", "recent", "name", "size"].includes(p.get("sort")) ? p.get("sort") : "seeded";
+  state.kind = ["files", "repo", "ollama"].includes(p.get("format")) ? p.get("format") : "all";
+  state.verified = p.get("verified") === "1";
+}
+function writeQuery() {
+  const p = new URLSearchParams();
+  if (state.q) p.set("q", state.q);
+  if (state.sort !== "seeded") p.set("sort", state.sort);
+  if (state.kind !== "all") p.set("format", state.kind);
+  if (state.verified) p.set("verified", "1");
+  const s = p.toString();
+  history.replaceState(null, "", BASE + (s ? "?" + s : ""));
+}
+function filtered() {
+  const q = state.q.trim().toLowerCase();
+  let list = (state.catalog || []).filter((e) => {
+    if (state.kind !== "all" && (e.kind || "ollama") !== state.kind) return false;
+    if (state.verified && !(e.upstreamVerified === true && !e.revoked)) return false;
+    if (!q) return true;
+    const hay = [e.name, e.filesId, e.license, e.upstream || "", ...(e.publishers || []), ...((e.manifests || []).map((m) => m.name))];
+    return hay.some((s) => String(s).toLowerCase().includes(q));
+  });
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+  const live = (e) => (e.revoked ? 1 : 0);
+  if (state.sort === "seeded") list.sort((a, b) => live(a) - live(b) || b.seeders - a.seeders || (b.upstreamVerified === true) - (a.upstreamVerified === true) || byName(a, b));
+  else if (state.sort === "recent") list.sort((a, b) => lastBlock(b) - lastBlock(a) || byName(a, b));
+  else if (state.sort === "name") list.sort(byName);
+  else if (state.sort === "size") list.sort((a, b) => b.totalSize - a.totalSize || byName(a, b));
+  return list;
+}
+function modelHref(filesId) { return BASE + "m/" + filesId; }
+
+function rowFor(e) {
+  const a = h("a", { class: "row", href: modelHref(e.filesId) },
+    h("div", { class: "name" }, nameNode(e.name)),
+    badges(e),
+    h("div", { class: "meta" },
+      h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
+      h("span", { text: size(e.totalSize) }),
+      h("span", { text: e.license, title: e.licenseRedistributable ? "Licence permits redistribution" : "Licence may restrict redistribution" }),
+      h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
+      h("span", { text: publishedText(lastBlock(e)), title: "Latest manifest at block " + lastBlock(e) }),
+    ),
+  );
+  a.addEventListener("click", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+    ev.preventDefault(); navigate(modelHref(e.filesId));
+  });
+  return a;
+}
+
+let $grid = null, $count = null;
+function renderList() {
+  document.title = "Halo Catalog";
+  clear($app);
+  const search = h("input", { class: "search", type: "search", placeholder: "Search models, licences, publishers, filesId…", value: state.q, "aria-label": "Search models", autocomplete: "off", spellcheck: "false" });
+  search.addEventListener("input", () => { state.q = search.value.slice(0, 200); writeQuery(); paintRows(); });
+  const sort = h("select", { "aria-label": "Sort" },
+    [["seeded", "Most seeded"], ["recent", "Recently published"], ["name", "Name"], ["size", "Size"]].map(([v, t]) => h("option", { value: v, selected: state.sort === v }, t)));
+  sort.addEventListener("change", () => { state.sort = sort.value; writeQuery(); paintRows(); });
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Format" });
+  for (const [v, t] of [["all", "All"], ["files", "GGUF"], ["repo", "Repo snapshot"], ["ollama", "Ollama"]]) {
+    const b = h("button", { type: "button", "aria-pressed": state.kind === v ? "true" : "false" }, t);
+    b.addEventListener("click", () => { state.kind = v; for (const x of seg.children) x.setAttribute("aria-pressed", x === b ? "true" : "false"); writeQuery(); paintRows(); });
+    seg.append(b);
+  }
+  const ver = h("input", { type: "checkbox", checked: state.verified });
+  ver.addEventListener("change", () => { state.verified = ver.checked; writeQuery(); paintRows(); });
+  $count = h("span", { class: "count" });
+  $grid = h("div", { class: "grid" });
+  $app.append(
+    h("div", { class: "toolbar" }, search, sort),
+    h("div", { class: "filters" }, seg, h("label", { class: "check" }, ver, "Upstream-verified only"), $count),
+    $grid,
+  );
+  paintRows();
+}
+function paintRows() {
+  if (!$grid) return;
+  clear($grid);
+  if (!state.catalog) {
+    if (state.catalogError) { $grid.append(h("div", { class: "empty err" }, "Could not load the catalog: " + state.catalogError)); $count.textContent = ""; return; }
+    for (let i = 0; i < 6; i++) $grid.append(h("div", { class: "skeleton" }));
+    $count.textContent = "loading…"; return;
+  }
+  const list = filtered();
+  $count.textContent = list.length + " of " + state.catalog.length + " models";
+  if (!list.length) { $grid.append(h("div", { class: "empty" }, state.catalog.length ? "No models match these filters." : "No models published on this registry yet.")); return; }
+  const frag = document.createDocumentFragment();
+  for (const e of list.slice(0, 500)) frag.append(rowFor(e));
+  $grid.append(frag);
+}
+
+// ── Model page ──────────────────────────────────────────────────────────────
+function upstreamLink(up) {
+  if (!up || !/^[\w.-]+\/[\w.-]+$/.test(up.repo)) return null;
+  const rev = /^[0-9a-f]{40}$/.test(up.revision || "") ? up.revision : null;
+  if (up.source === "huggingface") return { url: "https://huggingface.co/" + up.repo + (rev ? "/tree/" + rev : ""), label: "huggingface.co/" + up.repo, host: "Hugging Face" };
+  if (up.source === "modelscope") return { url: "https://modelscope.cn/models/" + up.repo + "/files" + (rev ? "?Revision=" + rev : ""), label: "modelscope.cn/" + up.repo, host: "ModelScope" };
+  return null;
+}
+function upstreamOf(body) {
+  const u = body && body.upstream; if (!u) return null;
+  return "source" in u ? { source: u.source, repo: u.repo, revision: u.revision } : { source: u.hub, repo: u.repo, revision: u.commit };
+}
+const MEDIA = {
+  "application/vnd.ollama.image.model": "weights",
+  "application/vnd.ollama.image.projector": "projector",
+  "application/vnd.ollama.image.template": "template",
+  "application/vnd.ollama.image.params": "params",
+  "application/vnd.ollama.image.license": "licence",
+  "application/vnd.ollama.image.system": "system",
+  "application/vnd.docker.container.image.v1+json": "config",
+};
+function fileRole(f) {
+  if (f.role) return f.role;
+  if (MEDIA[f.mediaType]) return MEDIA[f.mediaType];
+  return String(f.mediaType || "").replace(/^application\/(vnd\.)?/, "");
+}
+
+function card(title, sub, ...body) {
+  return h("section", { class: "card" }, h("h2", null, h("span", { text: title }), sub ? h("small", { text: sub }) : null), ...body);
+}
+
+async function renderModel(filesId) {
+  clear($app);
+  const back = h("a", { class: "back", href: BASE }, "← All models");
+  back.addEventListener("click", (ev) => { if (ev.metaKey || ev.ctrlKey) return; ev.preventDefault(); navigate(BASE); });
+  $app.append(back, h("div", { class: "skeleton" }));
+  if (!/^0x[0-9a-f]{64}$/.test(filesId)) { $app.lastChild.replaceWith(h("div", { class: "note" }, "That is not a model id (expected 0x followed by 64 hex characters).")); return; }
+  let d;
+  try { [d] = await Promise.all([getJson("models/" + filesId), healthReady]); }
+  catch (err) {
+    $app.lastChild.replaceWith(h("div", { class: "note" + (err.status === 404 ? "" : " err") }, err.status === 404 ? "This indexer has no model with that id. It lists only what is published on its registry." : "Could not load the model: " + err.message));
+    return;
+  }
+  if (currentRoute().id !== filesId) return; // navigated away meanwhile
+  const e = d.entry;
+  const named = (d.manifests || []).find((m) => m.manifestHash === e.manifestHash) || (d.manifests || [])[0];
+  const body = named ? named.body : null;
+  const files = body && Array.isArray(body.files) ? body.files : [];
+  const up = body ? upstreamOf(body) : null;
+  const link = upstreamLink(up);
+  const served = new Set(d.torrents || []);
+  document.title = e.name + " · Halo Catalog";
+
+  const top = h("div", null,
+    h("h1", { class: "title" }, nameNode(e.name)),
+    badges(e),
+    h("div", { class: "sub" },
+      h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
+      h("span", null, h("b", { text: size(e.totalSize) }), " · " + files.length + (files.length === 1 ? " file" : " files")),
+      h("span", null, "licence ", h("b", { text: e.license })),
+      h("span", { class: e.seeders > 0 ? "seeded" : "" }, e.seeders + (e.seeders === 1 ? " proven seeder" : " proven seeders")),
+      h("span", null, "published " + publishedText(firstBlock(e))),
+    ),
+  );
+
+  // Files
+  const rows = files.map((f) => h("tr", null,
+    h("td", { class: "path", text: displayPath(f.path), title: f.path }),
+    h("td", { class: "num", text: size(f.size) }),
+    h("td", { class: "nowrap", text: fileRole(f), title: f.mediaType }),
+    h("td", { class: "nowrap", title: f.sha256 }, lead(f.sha256, 10), copyButton(f.sha256, "SHA-256")),
+    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), served.has(f.torrent.infohash) ? h("span", { class: "muted", title: "This indexer serves the .torrent metadata (not the file)" }, " · .torrent") : null] : h("span", { class: "muted" }, "none")),
+  ));
+  const filesCard = card("Files", "SHA-256 signed by the publisher",
+    h("div", { class: "scroll" }, h("table", null,
+      h("thead", null, h("tr", null, ["Path", "Size", "Role", "SHA-256", "Infohash"].map((t, i) => h("th", { class: i === 1 ? "num" : null, text: t })))),
+      h("tbody", null, rows.length ? rows : h("tr", null, h("td", { colspan: "5", class: "muted", text: "No files listed." }))),
+    )));
+
+  // Manifests and revocations
+  const revs = d.revocations || [];
+  const hist = (e.manifests || []).slice().sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex).map((m) => {
+    const why = revs.filter((r) => r.body && Array.isArray(r.body.revokes) && r.body.revokes.includes(m.manifestHash) && String(r.body.publisher).toLowerCase() === String(m.publisher).toLowerCase());
+    return h("li", null,
+      h("div", { class: "line1" },
+        h("span", null, h("span", { class: "muted" }, "publisher "), addr(m.publisher)),
+        m.revoked ? h("span", { class: "badge b-err" }, "Revoked by publisher") : null,
+        m.manifestHash === e.manifestHash ? h("span", { class: "badge b-plain", title: "The catalog name and licence come from this manifest" }, "Names the model") : null,
+      ),
+      h("div", { class: "line1" },
+        h("span", null, h("span", { class: "muted" }, "name "), h("span", { text: m.name })),
+        h("span", null, h("span", { class: "muted" }, "licence "), h("span", { text: m.license })),
+        h("span", { class: "muted", text: "block " + m.blockNumber + " · " + publishedText(m.blockNumber) }),
+        m.attesters && m.attesters.length ? h("span", { class: "muted", title: m.attesters.join("\n") }, m.attesters.length + " attester" + (m.attesters.length === 1 ? "" : "s")) : null,
+      ),
+      h("div", { class: "line1 muted", title: m.manifestHash }, "manifest " + short(m.manifestHash, 10, 6), copyButton(m.manifestHash, "manifest hash")),
+      why.map((r) => h("div", { class: "reason" }, "Revocation reason: ", h("span", { text: r.body.reason || "(none given)" }))),
+    );
+  });
+  const histCard = card("Manifests", (e.manifests || []).length + " signed on-chain", h("ul", { class: "hist" }, hist));
+
+  // Sidebar: get it, upstream, seeders, identity
+  const pullCmd = "halo-share pull " + e.filesId + " --indexer " + ORIGIN_BASE;
+  const getCard = card("Get it", null, h("div", { class: "body get" },
+    h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the upstream repository; every file is checked against the signed SHA-256 before it is installed."),
+    h("div", { class: "step", text: "Halo Models app" }),
+    h("p", null, "Open the Halo Models app, go to Catalog and search for ", h("b", { text: e.name }), ", or paste the model id:"),
+    h("div", { class: "cmd" }, h("code", { text: e.filesId }), copyButton(e.filesId, "model id")),
+    h("div", { class: "step", text: "Command line" }),
+    h("div", { class: "cmd" }, h("code", { text: pullCmd }), copyButton(pullCmd, "command")),
+    e.revoked ? h("p", { class: "err" }, "Every manifest for these files was revoked by its publisher. Clients warn before installing it.") : null,
+  ));
+  const verdict = e.upstreamVerified === true ? ["b-ok", "Every file matches this upstream release, checked by this indexer. The app checks again on your machine."]
+    : e.upstreamVerified === false ? ["b-err", "This indexer fetched the upstream listing and the files do not match it."]
+    : ["b-warn", up ? "Not checked by this indexer yet (or the upstream could not be reached)." : "The publisher declared no upstream, so nothing official to compare against."];
+  const upCard = card("Upstream", link ? link.host : null, h("div", { class: "body" },
+    up ? h("dl", { class: "kv" },
+      h("dt", null, "repo"), h("dd", null, link ? h("a", { href: link.url, rel: "noopener noreferrer nofollow", target: "_blank", text: link.label }) : h("span", { text: up.repo })),
+      h("dt", null, "commit"), h("dd", { title: up.revision || "" }, up.revision ? lead(up.revision, 12) : "?"),
+    ) : null,
+    h("div", { class: "verdict" }, h("span", { class: "badge " + verdict[0] }, e.upstreamVerified === true ? "Match" : e.upstreamVerified === false ? "Mismatch" : "Unverified"), h("span", { text: verdict[1] })),
+  ));
+  const seeders = d.seeders || [];
+  const now = Date.now() / 1000;
+  const seedCard = card("Seeders", seeders.length ? e.seeders + " passed in the last 30 min" : null,
+    seeders.length ? h("ul", { class: "hist" }, seeders.slice(0, 50).map((s) => h("li", null, h("div", { class: "line1" },
+      addr(s.address),
+      s.passedAt ? h("span", { class: "seeded", text: "challenge passed " + ago(now - s.passedAt) }) : h("span", { class: "muted", text: "proven, not challenged yet" }),
+    )))) : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the upstream or the DHT."));
+  const idCard = card("Identity", null, h("div", { class: "body" }, h("dl", { class: "kv" },
+    h("dt", null, "filesId"), h("dd", { title: e.filesId }, short(e.filesId, 10, 6), copyButton(e.filesId, "filesId")),
+    h("dt", null, "manifest"), h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "manifest hash")),
+    h("dt", null, "publishers"), h("dd", null, (e.publishers || []).map((p) => h("div", null, addr(p)))),
+    h("dt", null, "attesters"), h("dd", { text: String((e.attesters || []).length), title: "Addresses are free: attester counts are shown, never used to rank" }),
+    h("dt", null, "licence"), h("dd", null, h("span", { text: e.license }), h("span", { class: "muted" }, e.licenseRedistributable ? " · permits redistribution" : " · check before sharing")),
+  )));
+
+  $app.lastChild.replaceWith(top, h("div", { class: "detail" },
+    h("div", null, filesCard, histCard),
+    h("aside", null, getCard, upCard, seedCard, idCard),
+  ));
+}
+
+// ── Routing ─────────────────────────────────────────────────────────────────
+function currentRoute() {
+  const rest = location.pathname.slice(BASE.length);
+  const m = /^m\/([^/]+)\/?$/.exec(rest);
+  return m ? { id: m[1].toLowerCase() } : { id: null };
+}
+function navigate(href) { history.pushState(null, "", href); render(); window.scrollTo(0, 0); }
+function render() {
+  const r = currentRoute();
+  if (r.id) { $grid = null; renderModel(r.id); }
+  else { readQuery(); renderList(); }
+}
+window.addEventListener("popstate", render);
+const $home = document.getElementById("home");
+$home.setAttribute("href", BASE);
+$home.addEventListener("click", (ev) => { if (ev.metaKey || ev.ctrlKey) return; ev.preventDefault(); navigate(BASE); });
+
+const healthReady = getJson("health").catch(() => null);
+renderStats();
+render();
+healthReady.then((hl) => { if (!hl) return; state.health = hl; renderStats(); if (!currentRoute().id) paintRows(); });
+healthReady.then((hl) => { if (!hl) { clear($stats); $stats.append(stat("Indexer", "unreachable", "err")); } });
+getJson("catalog").then((c) => { state.catalog = Array.isArray(c) ? c : []; renderStats(); paintRows(); })
+  .catch((err) => { state.catalogError = err.message; paintRows(); });
+})();`;
+
+function sha256b64(s: string): string {
+  return createHash("sha256").update(s, "utf8").digest("base64");
+}
+
+const HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Open-weight models published on Base and shared peer to peer. Listed by a Halo Models indexer.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Halo Catalog</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="${FONTS_CSS}">
+<style>${STYLE}</style>
+</head>
+<body>
+<div class="ruler" aria-hidden="true"></div>
+<header class="top"><div class="wrap">
+<div class="brand"><h1><a href="/" id="home">Halo Catalog</a></h1><span class="tag">Indexer</span></div>
+<p class="lede">Open-weight models published on Base and shared peer to peer. This server is one of many indexers: it lists what is on-chain and checks signatures and upstream hashes. Halo hosts no model files.</p>
+<div class="stats" id="stats" aria-live="polite"></div>
+</div></header>
+<main><div class="wrap" id="app"><noscript><p class="note">This page needs JavaScript to list the catalog. The same data is plain JSON at <a href="/catalog">/catalog</a>.</p></noscript></div></main>
+<footer><div class="wrap"><span>Halo Models indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span></div></footer>
+<script>${SCRIPT}</script>
+</body>
+</html>
+`;
+
+/** The page, its ETag and the headers it is served with. Built once: the document is static. */
+export const CATALOG_PAGE = (() => {
+  const body = Buffer.from(HTML, "utf8");
+  const csp = [
+    "default-src 'none'",
+    `script-src 'sha256-${sha256b64(SCRIPT)}'`,
+    `style-src 'sha256-${sha256b64(STYLE)}' https://fonts.googleapis.com`,
+    "font-src https://fonts.gstatic.com",
+    "connect-src 'self'",
+    "img-src 'self' data:",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"`;
+  return {
+    body,
+    etag,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": csp,
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "x-frame-options": "DENY",
+      "cache-control": "public, max-age=300",
+      vary: "Accept",
+      etag,
+    } as Record<string, string>,
+  };
+})();
+
+/** Does this request want the HTML page rather than JSON? Only when it asks for text/html explicitly. */
+export function wantsHtml(accept: string | undefined): boolean {
+  if (!accept) return false;
+  const parts = accept.toLowerCase().split(",").map((p) => p.trim());
+  const q = (type: string) => {
+    const p = parts.find((x) => x.split(";")[0]!.trim() === type);
+    if (!p) return -1;
+    const m = /;\s*q=([0-9.]+)/.exec(p);
+    return m ? Number(m[1]) : 1;
+  };
+  const html = q("text/html");
+  return html > 0 && html >= q("application/json");
+}

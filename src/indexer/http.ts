@@ -5,6 +5,7 @@ import { TORRENT_CONTENT_TYPE } from "../api.js";
 import type { SignedSeedClaim } from "../protocol.js";
 import { HttpError } from "./errors.js";
 import type { Indexer } from "./index.js";
+import { CATALOG_PAGE, wantsHtml } from "./page.js";
 import { catalog, filesBySha, modelDetail } from "./views.js";
 
 const MAX_JSON_BYTES = 64 * 1024;
@@ -155,6 +156,28 @@ function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boo
   });
 }
 
+const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/points", "/challenges?limit="];
+
+/** Distinct wallets with a proven endpoint whose latest challenge in the seeder window passed. */
+function seedersOnline(ix: Indexer): number {
+  const { proven, passed } = ix.seedState();
+  return new Set(proven.filter((c) => passed.has(`${c.address}|${c.endpoint}`)).map((c) => c.address.toLowerCase())).size;
+}
+
+/** The static catalog page, with its CSP and a conditional-GET short cut. */
+function sendPage(req: IncomingMessage, res: ServerResponse, head: boolean): void {
+  const { body, etag, headers } = CATALOG_PAGE;
+  const inm = req.headers["if-none-match"];
+  if (typeof inm === "string" && inm.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) {
+    const { "content-type": _ct, ...rest } = headers;
+    res.writeHead(304, rest);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, "content-length": body.length });
+  res.end(head ? undefined : body);
+}
+
 interface HttpContext {
   limiter: RateLimiter;
   proxySecret?: string;
@@ -185,6 +208,14 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
     return;
   }
 
+  // The public catalog page (HTML): "/" and "/m/<filesId>". Every other path stays JSON.
+  if ((method === "GET" || method === "HEAD") && (url.pathname === "/" || (parts[0] === "m" && parts.length === 2))) {
+    const accept = req.headers.accept;
+    if (url.pathname === "/" && !wantsHtml(accept) && /application\/json/i.test(accept ?? "")) {
+      return send(res, 200, { name: "halo-models indexer", catalogPage: "/", endpoints: API_INDEX }, "application/json", { vary: "Accept" });
+    }
+    return sendPage(req, res, method === "HEAD");
+  }
   if (method === "GET" && url.pathname === "/whoami") {
     return send(res, 200, { ip: callerIp });
   }
@@ -204,6 +235,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
       confirmations: ix.confirmations,
       fingerprint: fp.fingerprint,
       fingerprintBlock: fp.block,
+      seedersOnline: seedersOnline(ix),
     });
   }
   if (method === "GET" && url.pathname === "/fingerprint") {
@@ -223,9 +255,16 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   if (method === "GET" && parts[0] === "models" && parts.length === 2) {
     const filesId = parts[1]!.toLowerCase();
     if (!/^0x[0-9a-f]{64}$/.test(filesId)) throw new HttpError(400, "bad filesId");
+    // A browser opening an API link gets the model page; JSON clients (no Accept, */* or
+    // application/json) are unaffected.
+    if (wantsHtml(req.headers.accept)) {
+      res.writeHead(303, { location: `../m/${filesId}`, vary: "Accept", "content-length": 0 });
+      res.end();
+      return;
+    }
     const detail = modelDetail(ix.db, filesId, ix.seedState());
     if (!detail) throw new HttpError(404, "unknown model");
-    return send(res, 200, detail);
+    return send(res, 200, detail, "application/json", { vary: "Accept" });
   }
   if (method === "GET" && parts[0] === "torrents" && parts.length === 2) {
     const infohash = parts[1]!.toLowerCase();

@@ -6,10 +6,13 @@ import type { TorrentInfo } from "./torrent.js";
  * at any number of them (HALO_MODELS_INDEXERS=url1,url2). Nothing here is authoritative:
  * clients re-verify manifests and file hashes themselves.
  *
- *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, confirmations, fingerprint, fingerprintBlock }
+ *   GET  /                           → the catalog page (HTML) for browsers; "/m/<filesId>" is a model's page.
+ *                                      Only "Accept: application/json" (without text/html) gets a JSON index here.
+ *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, confirmations, fingerprint, fingerprintBlock, seedersOnline }
  *   GET  /fingerprint?block=<n>      → { block, fingerprint }  (n <= syncedBlock), to compare indexers at one block
  *   GET  /catalog?q=<text>           → CatalogEntry[]
- *   GET  /models/:filesId            → ModelDetail            (404 if unknown)
+ *   GET  /models/:filesId            → ModelDetail            (404 if unknown; a request that asks for
+ *                                      text/html is redirected to /m/:filesId, every other client gets JSON)
  *   GET  /files/:sha256              → FileMatch[]: every manifest that contains this file
  *   GET  /torrents/:infohash         → .torrent bytes (application/x-bittorrent)
  *   POST /torrents                   ← .torrent bytes; accepted only if a known manifest
@@ -92,6 +95,8 @@ export interface Health {
   /** Digest of manifests, revocations and attestations up to fingerprintBlock. Absent from older indexers. */
   fingerprint?: string;
   fingerprintBlock?: number;
+  /** Distinct seeder wallets whose latest challenge in the last 30 minutes passed. Absent from older indexers. */
+  seedersOnline?: number;
 }
 
 export interface SeederView {
