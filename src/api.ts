@@ -38,6 +38,10 @@ export interface ManifestSummary {
   revoked: boolean;
   /** Addresses that attested this exact manifest on-chain (the publisher is not repeated here). */
   attesters: string[];
+  /** Its declared upstream ("huggingface:org/repo@commit", "ollama:library/qwen@0.5b"), unchecked. Absent from older indexers. */
+  upstream?: string;
+  /** This indexer's witness verdict for that upstream (a hint). */
+  upstreamVerified?: boolean | null;
 }
 
 export interface CatalogEntry {
@@ -56,7 +60,7 @@ export interface CatalogEntry {
   attesters: string[];
   /** This indexer's own upstream check (a hint: clients check the upstream themselves). null = no upstream declared or not checked. */
   upstreamVerified: boolean | null;
-  /** The latest manifest's declared upstream ("huggingface:org/repo"), so clients know they can fall back to it. Absent from older indexers. */
+  /** A declared upstream ("huggingface:org/repo", "ollama:library/qwen"): the naming manifest's, else one a later manifest added. Absent from older indexers. */
   upstream?: string;
   /** Seeders covering all of this model's files whose endpoint is proven and whose latest challenge (in the last 30 min) passed. */
   seeders: number;

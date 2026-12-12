@@ -6,7 +6,7 @@ import { checkGgufWeights, httpPrefix, UnusableGgufError, type GgufCheckResult }
 import { sha256File } from "../hash.js";
 import { installIntoHfCache } from "../hfcache.js";
 import { cleanStaging, installGgufFiles, installOllamaAsFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
-import type { RepoUpstream, Upstream } from "../manifest.js";
+import type { GgufUpstream, RepoUpstream } from "../manifest.js";
 import { blobPath, checkLayerPolicy, installOllamaModel, MEDIA_MODEL, MEDIA_PROJECTOR } from "../ollama.js";
 import { SOURCE_NOTE } from "../repos.js";
 import { checkFileOnDisk } from "../safety.js";
@@ -72,8 +72,8 @@ export async function lookupSource(source: SourceKind, input: string, opts: Look
 
 /** What to call a model downloaded from a source when it is shared (and the upstream to record). */
 export type ShareHint =
-  | { kind: "ollama"; name: string }
-  | { kind: "files"; name: string; dir: string; fileNames: string[]; upstream?: Upstream }
+  | { kind: "ollama"; name: string; upstream?: GgufUpstream }
+  | { kind: "files"; name: string; dir: string; fileNames: string[]; upstream?: GgufUpstream }
   | { kind: "repo"; name: string; dir: string; upstream?: RepoUpstream }
   | { kind: "none"; reason: string };
 
@@ -245,7 +245,7 @@ async function install(
         where: option.installName,
         runCommand: `ollama run ${option.installName}`,
         files: got.map((g) => ({ path: g.file.path, sha256: g.sha256, size: g.size, diskPath: blobPath(target.root, `sha256:${g.sha256}`) })),
-        share: { kind: "ollama", name: option.installName },
+        share: { kind: "ollama", name: option.installName, ...(listing.ollamaUpstream ? { upstream: listing.ollamaUpstream } : {}) },
       };
     }
     // To a folder: the GGUF weights (and projector) under readable names, and a Modelfile with Ollama's template and settings.
@@ -262,7 +262,7 @@ async function install(
       where: dir,
       files: saved.files.map((f) => ({ path: f.fileName, sha256: f.sha256, size: f.size, diskPath: f.diskPath })),
       extras: saved.extras,
-      share: { kind: "files", name: option.installName, dir, fileNames: weightsAndProjectors.map((f) => f.fileName) },
+      share: { kind: "files", name: option.installName, dir, fileNames: weightsAndProjectors.map((f) => f.fileName), ...(listing.ollamaUpstream ? { upstream: listing.ollamaUpstream } : {}) },
     };
   }
 

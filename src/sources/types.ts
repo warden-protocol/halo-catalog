@@ -1,5 +1,5 @@
 import type { FetchImpl } from "../download.js";
-import type { RepoUpstream, Upstream } from "../manifest.js";
+import type { OllamaUpstream, RepoUpstream, Upstream } from "../manifest.js";
 import type { ModelRef } from "../ollama.js";
 import type { FileRole } from "../safety.js";
 
@@ -107,6 +107,8 @@ export interface SourceListing {
   ggufUpstream?: Upstream;
   /** Upstream to record when a snapshot from here is shared (kind "repo"). */
   repoUpstream?: RepoUpstream;
+  /** Upstream to record when an Ollama library model from here is shared (kind "ollama", or "files" when saved to a folder). */
+  ollamaUpstream?: OllamaUpstream;
   /** Request headers for downloads (a token) and the only origin they may be sent to. Never shown or logged. */
   auth?: { headers: Record<string, string>; origin: string };
 }

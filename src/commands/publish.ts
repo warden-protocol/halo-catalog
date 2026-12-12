@@ -11,6 +11,7 @@ import {
   buildOllamaManifest,
   buildRepoManifest,
   type GgufFileInput,
+  type GgufUpstream,
   type RepoFileInput,
   type RepoUpstream,
   licenseIsRedistributable,
@@ -26,7 +27,9 @@ import { loadSigner } from "../wallet.js";
 
 export interface PrepareOptions {
   license: string;
-  upstream?: Upstream;
+  upstream?: GgufUpstream;
+  /** Kind "ollama": record this name instead of the local Ollama name (re-publishing under an existing listing's name). */
+  nameAs?: string;
   /** Trust Ollama's blob names instead of re-hashing (torrent creation still reads every byte). */
   fast?: boolean;
   /** Announce URLs written into the .torrent files (outside the info dict; infohash unchanged). */
@@ -45,7 +48,7 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
   const publisher = await signer.getAddress();
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   // Pass 1 enforces the file policy (and hashes, unless --fast) before we spend time on torrents.
-  await buildOllamaManifest(root, name, publisher, { license: opts.license, upstream: opts.upstream, trustBlobNames: opts.fast, now });
+  await buildOllamaManifest(root, name, publisher, { license: opts.license, upstream: opts.upstream, nameAs: opts.nameAs, trustBlobNames: opts.fast, now });
   const { manifest } = await readOllamaManifest(root, parseModelName(name));
   const torrents = new Map<string, BlobTorrent>();
   for (const layer of [manifest.config, ...manifest.layers]) {
@@ -57,6 +60,7 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
   const body = await buildOllamaManifest(root, name, publisher, {
     license: opts.license,
     upstream: opts.upstream,
+    nameAs: opts.nameAs,
     trustBlobNames: true, // verified in pass 1
     torrents: refs,
     now,

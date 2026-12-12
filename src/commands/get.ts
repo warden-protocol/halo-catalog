@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { hfToken, parseHfRef } from "../hf.js";
 import { hfHubCache } from "../hfcache.js";
 import type { InstallTarget } from "../install.js";
+import { upstreamLabel, upstreamOf } from "../manifest.js";
 import { modelsRoot } from "../ollama.js";
 import { downloadOption, findOption, lookupSource, parseSourceSpec, SOURCE_LABELS, type GetOption, type InstallTargetKind } from "../sources/index.js";
 
@@ -81,7 +82,7 @@ export async function cmdGetFromSource(spec: string, flags: GetFlags): Promise<n
   for (const f of r.files) if (option.kind === "file") console.log(`  sha256 ${f.sha256}  ${f.path}`);
   const s = r.share;
   if (s.kind === "ollama") console.log(`share it with: halo-share publish ${s.name} --license <id> ...`);
-  else if (s.kind === "files") console.log(`share it with: halo-share publish --gguf ${join(s.dir, s.fileNames[0]!)} --license <id> ...${s.upstream ? ` (upstream ${s.upstream.repo}@${s.upstream.commit.slice(0, 12)} is recorded)` : ""}`);
+  else if (s.kind === "files") console.log(`share it with: halo-share publish --gguf ${join(s.dir, s.fileNames[0]!)} --license <id> ...${s.upstream ? ` (from ${upstreamLabel(upstreamOf(s)!)})` : ""}`);
   else if (s.kind === "repo") console.log(`share it with: halo-share publish --repo ${s.dir} --license <id> ...`);
   else console.log(s.reason);
   return 0;

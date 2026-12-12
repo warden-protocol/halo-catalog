@@ -60,18 +60,30 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
   const flags = rows.map((r) => r.upstream_verified);
   const upstreamVerified = flags.includes(1) ? true : flags.includes(0) ? false : null;
   const blobs = requiredBlobs(db, filesId);
-  const up = upstreamOf(namedManifest.body);
+  const upstreams = new Map(rows.map((r) => [r.manifest_hash, upstreamOf((JSON.parse(r.json) as SignedManifest).body)]));
+  // The upstream to fall back to: the naming manifest's, else one a later manifest added (one the
+  // witness confirmed first). It only says where the same files can be fetched; the name and
+  // licence still come from the naming manifest.
+  const up =
+    upstreams.get(named.manifest_hash) ??
+    live.filter((r) => r.upstream_verified === 1).map((r) => upstreams.get(r.manifest_hash)).find(Boolean) ??
+    live.map((r) => upstreams.get(r.manifest_hash)).find(Boolean) ??
+    null;
   const covering = seeds.proven.filter((c) => coversAll(c, blobs));
-  const manifests: ManifestSummary[] = rows.map((r) => ({
-    manifestHash: r.manifest_hash,
-    publisher: r.publisher,
-    name: r.name,
-    license: r.license,
-    blockNumber: r.block_number,
-    logIndex: r.log_index,
-    revoked: revoked.has(r.manifest_hash),
-    attesters: (byManifest.get(r.manifest_hash) ?? []).filter((a) => a !== r.publisher),
-  }));
+  const manifests: ManifestSummary[] = rows.map((r) => {
+    const u = upstreams.get(r.manifest_hash);
+    return {
+      manifestHash: r.manifest_hash,
+      publisher: r.publisher,
+      name: r.name,
+      license: r.license,
+      blockNumber: r.block_number,
+      logIndex: r.log_index,
+      revoked: revoked.has(r.manifest_hash),
+      attesters: (byManifest.get(r.manifest_hash) ?? []).filter((a) => a !== r.publisher),
+      ...(u ? { upstream: `${u.source}:${u.repo}@${u.revision}`, upstreamVerified: r.upstream_verified === null ? null : r.upstream_verified === 1 } : {}),
+    };
+  });
   const seeders = covering.filter((c) => seeds.passed.has(`${c.address}|${c.endpoint}`)).length;
   return {
     filesId: named.files_id,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FetchImpl } from "../download.js";
 import { ALLOWED_MEDIA_TYPES, DEFAULT_HOST, formatModelRef, MEDIA_MANIFEST_V2, MEDIA_MODEL, MEDIA_PROJECTOR, parseModelName, parseOllamaManifest, SMALL_LAYER_MAX_BYTES, type ModelRef } from "../ollama.js";
+import type { OllamaUpstream } from "../manifest.js";
 import type { LookupOptions, OllamaOption, RefusedFile, SourceListing } from "./types.js";
 
 /**
@@ -29,6 +30,16 @@ export function parseOllamaLibraryRef(input: string): ModelRef {
 
 export function ollamaManifestUrl(ref: ModelRef): string {
   return `${OLLAMA_REGISTRY}/v2/${ref.namespace}/${ref.model}/manifests/${ref.tag}`;
+}
+
+/** A registry manifest by "<namespace>/<model>" and a tag or a "sha256:<hex>" digest. */
+export function ollamaManifestUrlFor(repo: string, reference: string): string {
+  return `${OLLAMA_REGISTRY}/v2/${repo}/manifests/${reference}`;
+}
+
+/** The upstream a model pulled from the library records: its repo, the tag, and the manifest bytes' SHA-256. */
+export function ollamaLibraryUpstream(ref: Pick<ModelRef, "namespace" | "model" | "tag">, rawManifest: string): OllamaUpstream {
+  return { source: "ollama", repo: `${ref.namespace}/${ref.model}`, revision: ref.tag, manifestDigest: `sha256:${createHash("sha256").update(rawManifest).digest("hex")}` };
 }
 
 export function ollamaBlobUrl(ref: Pick<ModelRef, "namespace" | "model">, sha256: string): string {
@@ -90,5 +101,6 @@ export async function lookupOllamaLibrary(input: string | ModelRef, opts: Lookup
     options: option ? [option] : [],
     refused,
     incomplete: [],
+    ollamaUpstream: ollamaLibraryUpstream(ref, raw),
   };
 }

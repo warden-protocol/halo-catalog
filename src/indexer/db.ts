@@ -109,6 +109,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["seed_claims", "proof_error", "TEXT"],
   ["seed_claims", "proof_tried_at", "INTEGER"],
   ["challenges", "net", "TEXT"], // network prefix (/24 or /64) of the seeder, for the points cap
+  ["manifests", "witness_tried_at", "INTEGER"], // when the upstream witness last ran for a manifest it couldn't decide (NULL verdict)
 ];
 
 export const SCHEMA_VERSION = 2;
@@ -275,6 +276,25 @@ export class IndexerDb {
 
   filesBySha(sha256: string): FileMatchRow[] {
     return this.db.prepare("SELECT * FROM manifest_files WHERE sha256 = ? LIMIT 500").all(sha256) as unknown as FileMatchRow[];
+  }
+
+  /**
+   * Manifests that declare an upstream the witness couldn't decide yet (the upstream was down, or
+   * the indexer was started without the witness), not tried since `triedBefore`.
+   */
+  pendingWitness(triedBefore: number, limit = 20): ManifestRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM manifests WHERE upstream_verified IS NULL AND json LIKE '%"upstream":%'
+         AND (witness_tried_at IS NULL OR witness_tried_at < ?) ORDER BY block_number, log_index LIMIT ?`,
+      )
+      .all(triedBefore, limit) as unknown as ManifestRow[];
+  }
+
+  setWitness(manifestHash: string, verdict: boolean | null, triedAt: number): void {
+    this.db
+      .prepare("UPDATE manifests SET upstream_verified = ?, witness_tried_at = ? WHERE manifest_hash = ?")
+      .run(verdict === null ? null : verdict ? 1 : 0, triedAt, manifestHash.toLowerCase());
   }
 
   manifestRow(manifestHash: string): ManifestRow | undefined {

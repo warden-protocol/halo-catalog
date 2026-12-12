@@ -33,7 +33,13 @@ export async function upstreamSource(body: ModelManifestBody, opts: UpstreamOpti
   const remote = (url: string, f: { sha256: string; size: number; path: string }): RemoteFile => ({ url, size: f.size, sha256: f.sha256, name: f.path.split("/").at(-1)! });
 
   const up = upstreamOf(body);
-  if (up && /^[0-9a-f]{40}$/.test(up.revision) && /^[\w.-]+\/[\w.-]+$/.test(up.repo)) {
+  if (up?.source === "ollama" && body.kind !== "repo" && /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(up.repo)) {
+    // The library serves a repository's blobs by digest, whatever the tag points at now.
+    const [namespace, model] = up.repo.split("/") as [string, string];
+    for (const f of body.files) files.set(f.sha256, remote(ollamaBlobUrl({ namespace, model }, f.sha256), f));
+    return { files, label: "the Ollama library" };
+  }
+  if (up && up.source !== "ollama" && /^[0-9a-f]{40}$/.test(up.revision) && /^[\w.-]+\/[\w.-]+$/.test(up.repo)) {
     if (body.kind === "repo") {
       for (const f of body.files) {
         const url = up.source === "huggingface" ? hfResolveUrl(up.repo, up.revision, f.path) : modelScopeResolveUrl(up.repo, up.revision, f.path);

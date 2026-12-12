@@ -5,7 +5,7 @@ import { fetchFollow, type FetchImpl } from "./download.js";
 import { GgufTruncatedError, parseGgufBuffer, readGgufInfo } from "./gguf.js";
 import type { PrefixFetcher } from "./ggufcheck.js";
 import { hfAuthHeaders, HF_ORIGIN, hfResolveUrl, listHfTree } from "./hf.js";
-import { upstreamOf, type ModelManifestBody } from "./manifest.js";
+import { upstreamLabel, upstreamOf, type ModelManifestBody } from "./manifest.js";
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, MEDIA_MODEL, parseModelName, parseOllamaManifest } from "./ollama.js";
 import { listModelScopeFiles, modelScopeResolveUrl } from "./sources/modelscope.js";
 import { ollamaBlobUrl, ollamaManifestUrl } from "./sources/ollama.js";
@@ -186,6 +186,16 @@ export async function upstreamGgufUrl(
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 20_000);
   const up = upstreamOf(body);
   const weights = body.files.find((f) => f.mediaType === MEDIA_MODEL);
+  if (up?.source === "ollama") {
+    // The library's own weights layer, at the tag the manifest names.
+    const [namespace, model] = up.repo.split("/") as [string, string];
+    const res = await fetchImpl(ollamaManifestUrl({ host: DEFAULT_HOST, namespace, model, tag: up.revision }), { headers: { accept: MEDIA_MANIFEST_V2 }, signal });
+    if (!res.ok) return null;
+    const m = parseOllamaManifest(await res.text());
+    const layer = m.layers.find((l) => l.mediaType === MEDIA_MODEL);
+    if (!layer) return null;
+    return { url: ollamaBlobUrl({ namespace, model }, layer.digest.slice(7)), size: layer.size, label: upstreamLabel(up) };
+  }
   if (up && weights && body.kind !== "repo") {
     const name = weights.path.split("/").pop()!;
     if (up.source === "huggingface") {

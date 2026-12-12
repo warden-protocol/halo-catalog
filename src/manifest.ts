@@ -66,6 +66,23 @@ export interface Upstream {
   commit: string;
 }
 
+/**
+ * An Ollama library model as the upstream of kind "ollama" / "files" manifests: `repo` is
+ * "<namespace>/<model>" ("library/qwen"), `revision` the tag it was pulled at ("0.5b"), and
+ * `manifestDigest` the SHA-256 of the registry manifest bytes at that time ("sha256:<hex>").
+ * It sits inside the body, so manifestHash (and with it the signature) covers it. Older
+ * manifests never carry it and verify as before.
+ */
+export interface OllamaUpstream {
+  source: "ollama";
+  repo: string;
+  revision: string;
+  manifestDigest: string;
+}
+
+/** Any upstream a kind "ollama" / "files" manifest may declare. */
+export type GgufUpstream = Upstream | OllamaUpstream;
+
 /** Where a kind "repo" snapshot came from. `revision` is the pinned commit; `ref` the branch or tag it was resolved from. */
 export interface RepoUpstream {
   source: "huggingface" | "modelscope";
@@ -90,7 +107,7 @@ interface ManifestBodyBase {
 export interface OllamaManifestBody extends ManifestBodyBase {
   kind: "ollama";
   format: "gguf";
-  upstream?: Upstream;
+  upstream?: GgufUpstream;
   files: ManifestFile[];
   ollamaManifest: string; // the raw Ollama manifest JSON, byte for byte
 }
@@ -98,7 +115,7 @@ export interface OllamaManifestBody extends ManifestBodyBase {
 export interface FilesManifestBody extends ManifestBodyBase {
   kind: "files";
   format: "gguf";
-  upstream?: Upstream;
+  upstream?: GgufUpstream;
   files: ManifestFile[];
 }
 
@@ -116,12 +133,69 @@ export interface RepoManifestBody extends ManifestBodyBase {
 
 export type ModelManifestBody = OllamaManifestBody | FilesManifestBody | RepoManifestBody;
 
+export type UpstreamSourceKind = "huggingface" | "modelscope" | "ollama";
+
+/** An upstream of any kind, in one shape. `manifestDigest` is set for the Ollama library only. */
+export interface UpstreamInfo {
+  source: UpstreamSourceKind;
+  repo: string;
+  revision: string;
+  manifestDigest?: string;
+}
+
 /** The upstream of any kind, in one shape (null when none is declared). */
-export function upstreamOf(body: ModelManifestBody): { source: "huggingface" | "modelscope"; repo: string; revision: string } | null {
+export function upstreamOf(body: { upstream?: Upstream | RepoUpstream | OllamaUpstream }): UpstreamInfo | null {
   const up = body.upstream;
-  if (!up) return null;
-  if ("source" in up) return { source: up.source, repo: up.repo, revision: up.revision };
+  if (!up || typeof up !== "object") return null;
+  if ("source" in up) {
+    if (up.source === "ollama") return { source: "ollama", repo: up.repo, revision: up.revision, manifestDigest: (up as OllamaUpstream).manifestDigest };
+    return { source: up.source, repo: up.repo, revision: up.revision };
+  }
   return { source: up.hub, repo: up.repo, revision: up.commit };
+}
+
+/** "qwen:0.5b" for the library namespace, "user/model:tag" otherwise. */
+export function ollamaUpstreamName(up: Pick<UpstreamInfo, "repo" | "revision">): string {
+  const repo = up.repo.startsWith("library/") ? up.repo.slice("library/".length) : up.repo;
+  return `${repo}:${up.revision}`;
+}
+
+/** "Hugging Face org/repo @ abc1234", "ModelScope org/repo @ abc1234", "the Ollama library (qwen:0.5b)". */
+export function upstreamLabel(up: UpstreamInfo): string {
+  if (up.source === "ollama") return `the Ollama library (${ollamaUpstreamName(up)})`;
+  return `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}`;
+}
+
+/** A stable key for an upstream (dedupe, storage). */
+export function upstreamKey(up: UpstreamInfo): string {
+  return `${up.source}:${up.repo}@${up.revision}${up.manifestDigest ? `#${up.manifestDigest}` : ""}`;
+}
+
+const OLLAMA_PART = /^[A-Za-z0-9][\w.-]{0,127}$/;
+
+/** Structural rules for an Ollama library upstream. */
+export function checkOllamaUpstream(up: unknown): void {
+  const u = up as OllamaUpstream;
+  if (!u || typeof u !== "object" || u.source !== "ollama") throw new Error("bad upstream");
+  const parts = typeof u.repo === "string" ? u.repo.split("/") : [];
+  if (parts.length !== 2 || !parts.every((p) => OLLAMA_PART.test(p))) throw new Error("bad upstream repo");
+  if (typeof u.revision !== "string" || !OLLAMA_PART.test(u.revision)) throw new Error("bad upstream tag");
+  if (typeof u.manifestDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(u.manifestDigest)) throw new Error("upstream manifestDigest must be sha256:<64 hex>");
+  const extra = Object.keys(u).filter((k) => !["source", "repo", "revision", "manifestDigest"].includes(k));
+  if (extra.length) throw new Error(`unexpected upstream field ${extra[0]}`);
+}
+
+/** The same upstream as a kind "repo" manifest names it (Hugging Face / ModelScope only). */
+export function toRepoUpstream(up: UpstreamInfo | null | undefined): RepoUpstream | undefined {
+  if (!up || up.source === "ollama") return undefined;
+  return { source: up.source, repo: up.repo, revision: up.revision };
+}
+
+/** The same upstream as a kind "ollama" / "files" manifest names it. */
+export function toGgufUpstream(up: UpstreamInfo | null | undefined): GgufUpstream | undefined {
+  if (!up) return undefined;
+  if (up.source === "ollama") return { source: "ollama", repo: up.repo, revision: up.revision, manifestDigest: up.manifestDigest ?? "" };
+  return { hub: up.source, repo: up.repo, commit: up.revision };
 }
 
 export interface SignedManifest {
@@ -214,7 +288,9 @@ export async function signManifest(body: ModelManifestBody, signer: Signer): Pro
 
 export interface BuildOptions {
   license: string;
-  upstream?: Upstream;
+  upstream?: GgufUpstream;
+  /** Kind "ollama": the name to record instead of the local Ollama name (re-publishing under an existing listing's name). */
+  nameAs?: string;
   /** Trust Ollama's content-addressed blob names instead of re-hashing every file. */
   trustBlobNames?: boolean;
   now?: number;
@@ -253,7 +329,7 @@ export async function buildOllamaManifest(
   return {
     version: MANIFEST_VERSION,
     kind: "ollama",
-    name: formatModelRef(ref),
+    name: formatModelRef(opts.nameAs ? parseModelName(opts.nameAs) : ref),
     format: "gguf",
     license: opts.license,
     ...(opts.upstream ? { upstream: opts.upstream } : {}),
@@ -390,6 +466,9 @@ export function verifyManifest(m: SignedManifest): string {
     checkRepoPolicy(b);
   }
 
+  // The Ollama library as upstream (kinds "ollama" and "files") must be well formed. Older
+  // upstream shapes ({hub, repo, commit}) were never checked here and still aren't.
+  if (b.kind !== "repo" && b.upstream && typeof b.upstream === "object" && (b.upstream as { source?: unknown }).source === "ollama") checkOllamaUpstream(b.upstream);
   if (computeFilesId(b.files) !== b.filesId) throw new Error("filesId does not match files");
   if (computeManifestHash(b) !== m.manifestHash) throw new Error("manifestHash does not match body");
   const recovered = getAddress(verifyTypedData(EIP712_DOMAIN, eip712TypesFor(b.kind), typedValue(b, m.manifestHash), m.signature));

@@ -74,6 +74,8 @@ export const PROOF_VALID_SECONDS = 60 * 60;
 /** A failed proof is retried no sooner than this. */
 const PROOF_RETRY_SECONDS = 2 * 60;
 const MAX_PROOFS_IN_FLIGHT = 8;
+/** An undecided upstream witness is retried no sooner than this. */
+export const REWITNESS_SECONDS = 10 * 60;
 const MAX_PROOFS_QUEUED = 256;
 
 /** round(10 * (1 + 1/n)): seeding a scarce blob (few live seeders) is worth more. */
@@ -162,6 +164,28 @@ export class Indexer {
     this.db.setMeta("cursor", String(head));
   }
 
+  /**
+   * Run the upstream witness again for manifests it couldn't decide (the upstream was unreachable
+   * when they arrived, or this indexer ran without the witness then), at most every 10 minutes
+   * each. Only the hint changes; nothing derived from the chain (or the fingerprint) does.
+   */
+  async rewitness(limit = 20): Promise<number> {
+    if (!this.config.hfWitness) return 0;
+    let decided = 0;
+    for (const row of this.db.pendingWitness(this.now() - REWITNESS_SECONDS, limit)) {
+      let verdict: boolean | null = null;
+      try {
+        const m = JSON.parse(row.json) as SignedManifest;
+        verdict = await checkUpstream(m.body, this.config.fetchImpl ?? fetch);
+      } catch {
+        verdict = null;
+      }
+      this.db.setWitness(row.manifest_hash, verdict, this.now());
+      if (verdict !== null) decided++;
+    }
+    return decided;
+  }
+
   /** Fingerprint of everything derived from the chain up to `block` (default: the synced block). */
   fingerprint(block = this.syncedBlock()): { block: number; fingerprint: string } {
     return { block, fingerprint: this.db.fingerprint(block) };
@@ -199,6 +223,7 @@ export class Indexer {
       upstreamVerified = await checkUpstream(m.body, this.config.fetchImpl ?? fetch);
     }
     this.db.insertManifest(m, ev.blockNumber, ev.logIndex, upstreamVerified);
+    if (this.config.hfWitness && m.body.upstream) this.db.setWitness(m.manifestHash, upstreamVerified, this.now());
     // The signer of a manifest vouches for it: count them as an attester.
     this.db.insertAttestation(m.body.filesId, m.manifestHash, publisher, ev.blockNumber);
   }
@@ -436,7 +461,10 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
       return running;
     };
   };
-  const syncOnce = serial(() => ix.sync(), "sync");
+  const syncOnce = serial(async () => {
+    await ix.sync();
+    await ix.rewitness();
+  }, "sync");
   const challengeOnce = serial(() => ix.challengeRound(), "challenge round");
 
   const loop = (fn: () => Promise<void>, ms: number) => {

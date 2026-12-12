@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { fetchFollow } from "../download.js";
-import { upstreamOf, type ModelManifestBody } from "../manifest.js";
+import { upstreamOf, type ModelManifestBody, type UpstreamInfo } from "../manifest.js";
+import { MEDIA_MANIFEST_V2, parseOllamaManifest } from "../ollama.js";
 import { listModelScopeFiles } from "../sources/modelscope.js";
+import { ollamaManifestUrlFor } from "../sources/ollama.js";
 
 export const WEIGHTS_MEDIA_TYPE = "application/vnd.ollama.image.model";
 export const HF_API = "https://huggingface.co/api/models";
@@ -21,6 +23,9 @@ export const WITNESS_DOWNLOAD_BUDGET = 32 * 1024 * 1024;
  *   kind "repo":   EVERY file must be in the repo AT ITS PATH with the same size and SHA-256.
  *                  Hugging Face lists LFS files' SHA-256; small non-LFS files are fetched
  *                  (within a size budget) and hashed. ModelScope lists every file's SHA-256.
+ *   The Ollama library ({source: "ollama", repo, revision: tag, manifestDigest}): the registry
+ *   manifest is fetched (by digest when the registry serves that, else by tag); kind "ollama"
+ *   must have exactly its layers (digest and size), kind "files" only files that are layers.
  *   true  → every hash matches
  *   false → the listing was fetched and something doesn't match
  *   null  → no upstream declared, or the check could not be completed
@@ -28,6 +33,7 @@ export const WITNESS_DOWNLOAD_BUDGET = 32 * 1024 * 1024;
 export async function checkUpstream(body: ModelManifestBody, fetchImpl: FetchImpl, timeoutMs = 10_000): Promise<boolean | null> {
   const up = upstreamOf(body);
   if (!up) return null;
+  if (up.source === "ollama") return checkOllamaRegistry(body, up, fetchImpl, timeoutMs).catch(() => null);
   if (!/^[\w.-]+\/[\w.-]+$/.test(up.repo) || !/^[0-9a-f]{40}$/.test(up.revision)) return null;
   try {
     if (up.source === "modelscope") return await checkModelScope(body, up.repo, up.revision, fetchImpl, timeoutMs);
@@ -118,4 +124,47 @@ async function checkModelScope(body: ModelManifestBody, repo: string, commit: st
   const wanted = body.kind === "files" ? body.files.map((f) => f.sha256) : body.files.filter((f) => f.mediaType === WEIGHTS_MEDIA_TYPE).slice(0, 1).map((f) => f.sha256);
   if (wanted.length === 0) return null;
   return wanted.every((h) => hashes.has(h));
+}
+
+const MAX_OLLAMA_MANIFEST = 1024 * 1024;
+
+async function fetchOllamaManifest(url: string, fetchImpl: FetchImpl, timeoutMs: number): Promise<string | null> {
+  const res = await fetchImpl(url, { headers: { accept: MEDIA_MANIFEST_V2 }, signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const text = await res.text();
+  return text.length > MAX_OLLAMA_MANIFEST ? null : text;
+}
+
+/**
+ * The Ollama library as upstream. The registry manifest pinned by `manifestDigest` is asked for
+ * by digest first; the public registry only serves tags, so then by tag. When the bytes hash to
+ * the pinned digest the layers decide (true / false). When the tag has moved on since, a layer
+ * match still confirms the files (true), but a mismatch can't tell an old release from a fake one
+ * (null).
+ */
+export async function checkOllamaRegistry(body: ModelManifestBody, up: UpstreamInfo, fetchImpl: FetchImpl, timeoutMs = 10_000): Promise<boolean | null> {
+  if (body.kind === "repo" || !up.manifestDigest || !/^sha256:[0-9a-f]{64}$/.test(up.manifestDigest)) return null;
+  if (!/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(up.repo) || !/^[A-Za-z0-9][\w.-]{0,127}$/.test(up.revision)) return null;
+  let raw = await fetchOllamaManifest(ollamaManifestUrlFor(up.repo, up.manifestDigest), fetchImpl, timeoutMs).catch(() => null);
+  let pinned = raw !== null && `sha256:${createHash("sha256").update(raw).digest("hex")}` === up.manifestDigest;
+  if (!pinned) {
+    raw = await fetchOllamaManifest(ollamaManifestUrlFor(up.repo, up.revision), fetchImpl, timeoutMs);
+    if (raw === null) return null;
+    pinned = `sha256:${createHash("sha256").update(raw).digest("hex")}` === up.manifestDigest;
+  }
+  let layers: Array<{ digest: string; size: number }>;
+  try {
+    const m = parseOllamaManifest(raw!);
+    layers = [m.config, ...m.layers];
+  } catch {
+    return pinned ? false : null;
+  }
+  const bySha = new Map(layers.map((l) => [l.digest.replace(/^sha256:/, ""), l.size]));
+  const filesMatch = body.files.every((f) => bySha.get(f.sha256) === f.size);
+  const match = body.kind === "ollama" ? filesMatch && bySha.size === body.files.length : filesMatch && body.files.length > 0;
+  if (match) return true;
+  return pinned ? false : null;
 }

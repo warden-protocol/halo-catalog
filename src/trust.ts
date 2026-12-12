@@ -4,7 +4,7 @@ import type { FetchImpl } from "./download.js";
 import { hfAuthHeaders, HF_ORIGIN } from "./hf.js";
 import { checkUpstream } from "./indexer/witness.js";
 import { lookalikeWarning } from "./lookalike.js";
-import { revokes, upstreamOf, verifyManifest, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "./manifest.js";
+import { revokes, upstreamLabel, upstreamOf, verifyManifest, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "./manifest.js";
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, parseModelName, parseOllamaManifest } from "./ollama.js";
 import { ollamaManifestUrl } from "./sources/ollama.js";
 
@@ -116,6 +116,21 @@ export function canonicalManifest(set: VerifiedSet, trusted: TrustMap, attesters
   return complete[0] ?? pool[0]!;
 }
 
+/**
+ * The manifest whose declared upstream is checked for a model: the canonical one when it names
+ * an upstream (or is an Ollama library model, checked against the library by name), else the
+ * earliest manifest still standing that names one. Only the files are being compared, so a later
+ * manifest that adds the official source can make the files verified; the name and licence still
+ * come from the canonical manifest, never from it.
+ */
+export function upstreamManifest(set: VerifiedSet, canonical: SignedManifest | null): SignedManifest | null {
+  if (!canonical) return null;
+  const checkable = (m: SignedManifest) => !!upstreamOf(m.body) || (m.body.kind === "ollama" && parseModelName(m.body.name).host === DEFAULT_HOST);
+  if (upstreamOf(canonical.body)) return canonical;
+  const live = set.manifests.filter((m) => !set.revoked.has(m.manifestHash.toLowerCase()));
+  return live.find((m) => !!upstreamOf(m.body)) ?? (checkable(canonical) ? canonical : null);
+}
+
 export function attestersByHash(entry: CatalogEntry): Map<string, string[]> {
   return new Map((entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.attesters]));
 }
@@ -192,13 +207,13 @@ export async function checkUpstreamMatch(body: ModelManifestBody, opts: Upstream
   const up = upstreamOf(body);
   if (up) {
     const match = await checkUpstream(body, fetchImpl, opts.timeoutMs ?? 15_000);
-    const where = `${up.source === "modelscope" ? "ModelScope" : "Hugging Face"} ${up.repo} @ ${up.revision.slice(0, 7)}`;
+    const where = upstreamLabel(up);
     return {
       match,
       source: where,
       detail:
         match === true
-          ? `Every file matches ${where}.`
+          ? `Every ${up.source === "ollama" ? "layer" : "file"} matches ${where}.`
           : match === false
             ? `The files are not the ones at ${where}.`
             : `Couldn't check against ${where} right now.`,
