@@ -51,7 +51,10 @@ export function parseHfRef(input: string): HfRef {
   let s = input.trim();
   let revision = "main";
   let file: string | undefined;
-  s = s.replace(/^https?:\/\//i, "").replace(/^(www\.)?(huggingface\.co|hf\.co)\//i, "");
+  s = s.replace(/^https?:\/\//i, "").replace(/^(www\.)?(huggingface\.co|hf\.co)\//i, "").replace(/^models\//, "");
+  const query = /\?([^#]*)/.exec(s)?.[1];
+  const qRev = query ? new URLSearchParams(query).get("revision") : null;
+  if (qRev) revision = qRev;
   s = s.replace(/[?#].*$/, "").replace(/\/+$/, "");
   const at = s.indexOf("@");
   if (at > 0) {
@@ -60,7 +63,7 @@ export function parseHfRef(input: string): HfRef {
   }
   const parts = s.split("/");
   if (parts.length >= 4 && (parts[2] === "tree" || parts[2] === "blob" || parts[2] === "resolve")) {
-    revision = decodeURIComponent(parts[3]!);
+    revision = qRev ?? decodeURIComponent(parts[3]!);
     if (parts[2] !== "tree" && parts.length > 4) file = parts.slice(4).map(decodeURIComponent).join("/");
     s = `${parts[0]}/${parts[1]}`;
   } else if (parts.length !== 2) {

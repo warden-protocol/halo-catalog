@@ -279,3 +279,4 @@ export function findOption(listing: SourceListing, want: string | undefined): Ge
     listing.options.find((o) => o.label.toLowerCase().includes(w))
   );
 }
+export { adviseGguf, hfRefFromPaste, hfSearchUrl, parseHfSearch, quantGroup, searchHf, type HfSearchResult, type VariantAdvice } from "./hfsearch.js";

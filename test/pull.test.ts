@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import type { CatalogEntry, ModelDetail, SeederView } from "../src/api.js";
 import { IndexerClient } from "../src/client.js";
-import { prepareFilesModel, prepareModel } from "../src/commands/publish.js";
+import { prepareFilesModel, prepareModel, prepareRepoModel } from "../src/commands/publish.js";
+import { gitBlobOid } from "../src/download.js";
+import { installIntoHfCache } from "../src/hfcache.js";
+import { hashRepoFiles, scanRepoFolder } from "../src/repos.js";
+import { sha256, tinyRepoFiles } from "./repo-fixture.js";
 import { HashCache, hashModelFiles, scanGgufFolder } from "../src/folders.js";
 import { writeGguf } from "./gguf-fixture.js";
 import { pullModel } from "../src/commands/pull.js";
@@ -254,6 +258,123 @@ test("pull: a plain GGUF from a folder is seeded in place, downloaded, verified 
     await reseedEngine.stop();
     await consumerEngine.stop();
     await seederEngine.stop();
+    await idx.stop();
+  }
+});
+
+test("pull: a safetensors repo snapshot in the HF cache is found, published, seeded in place, and pulled into the HF cache or a folder", async () => {
+  const COMMIT = "c".repeat(40);
+  const files = tinyRepoFiles(3);
+  // An HF cache snapshot as huggingface_hub writes it (LFS blobs by SHA-256, small files by git blob id).
+  const hub = await mkdtemp(join(tmpdir(), "halo-pull-hub-"));
+  const lfs = (p: string) => p.endsWith(".safetensors");
+  const snapFiles = await installIntoHfCache(
+    hub,
+    "org/Tiny-Instruct",
+    COMMIT,
+    await Promise.all(
+      Object.entries(files).map(async ([path, b]) => {
+        const src = join(await mkdtemp(join(tmpdir(), "halo-src-")), "f");
+        await writeFile(src, b);
+        return { path, size: b.length, sha256: sha256(b), lfs: lfs(path), src };
+      }),
+    ),
+    { ref: "main" },
+  );
+  await writeFile(join(snapFiles, "pytorch_model.bin"), "pickle bytes"); // left out, with a reason
+  const scan = await scanRepoFolder(hub);
+  assert.equal(scan.models.length, 1);
+  const m = scan.models[0]!;
+  assert.equal(m.name, "org/Tiny-Instruct");
+  assert.deepEqual(m.upstream, { source: "huggingface", repo: "org/Tiny-Instruct", revision: COMMIT, ref: "main" });
+  assert.equal(m.files.find((f) => f.path === "model.safetensors")!.sha256, sha256(files["model.safetensors"]!), "known from the blob name");
+  assert.deepEqual(m.refused.map((r) => r.path), ["pytorch_model.bin"]);
+
+  const cache = new HashCache(null);
+  const linkDir = await mkdtemp(join(tmpdir(), "halo-pull-links-"));
+  const inputs = await hashRepoFiles(m, cache);
+  const prepared = await prepareRepoModel(inputs, publisher, { name: m.name, license: "Apache-2.0", upstream: m.upstream, linkDir, now: 1_800_000_000 });
+  assert.equal(prepared.signed.body.kind, "repo");
+  assert.equal(prepared.torrents.size, Object.keys(files).length, "one torrent per distinct file");
+  const torrents = new Map([...prepared.torrents.values()].map((t) => [t.infohash, t.torrent]));
+  const idx = await fakeIndexer(prepared.signed, torrents);
+  const seederEngine = new WebTorrentEngine();
+  const consumerEngine = new WebTorrentEngine();
+  try {
+    await Promise.all([seederEngine.ready(), consumerEngine.ready()]);
+    const indexer = new IndexerClient([idx.url]);
+    const emptyOllama = await mkdtemp(join(tmpdir(), "halo-pull-noollama-"));
+    const seeder = await startSeeder({ root: emptyOllama, indexer, engine: seederEngine, signer: seederWallet, claimIntervalMs: 0, folders: { models: [], repos: scan.models, hashCache: cache, linkDir } });
+    assert.deepEqual(seeder.models.map((s) => s.kind), ["repo"]);
+
+    // Default target for a repo with a Hugging Face upstream: the HF cache, same layout as huggingface_hub.
+    const hub2 = await mkdtemp(join(tmpdir(), "halo-pull-hub2-"));
+    const r = await pullModel({ root: emptyOllama, query: "org/Tiny-Instruct", indexer, engine: consumerEngine, hfCache: hub2, timeoutMs: 30_000, upstreamFallback: false });
+    assert.equal(r.install.target, "hf-cache");
+    assert.equal(r.downloaded.length, Object.keys(files).length);
+    const snap = join(hub2, "models--org--Tiny-Instruct", "snapshots", COMMIT);
+    assert.equal(r.install.where, snap);
+    for (const [p, b] of Object.entries(files)) assert.deepEqual(await readFile(join(snap, p)), b, p);
+    assert.equal(await readFile(join(hub2, "models--org--Tiny-Instruct", "refs", "main"), "utf8"), COMMIT);
+    assert.equal(await readlink(join(snap, "config.json")), `../../blobs/${gitBlobOid(files["config.json"]!)}`);
+
+    // Into a folder: a sub-folder named after the repo, with the upstream noted for resharing.
+    const folder = await mkdtemp(join(tmpdir(), "halo-pull-repofolder-"));
+    const f = await pullModel({ root: emptyOllama, query: prepared.signed.body.filesId, indexer, engine: consumerEngine, target: { kind: "folder", dir: folder }, timeoutMs: 30_000, upstreamFallback: false });
+    assert.equal(f.install.where, join(folder, "Tiny-Instruct"));
+    const rescan = await scanRepoFolder(folder);
+    assert.deepEqual(rescan.models.map((x) => [x.name, x.upstream?.revision]), [["org/Tiny-Instruct", COMMIT]]);
+    // Ollama can't load a safetensors repo directly.
+    await assert.rejects(pullModel({ root: emptyOllama, query: "org/Tiny-Instruct", indexer, engine: consumerEngine, target: { kind: "ollama", root: emptyOllama } }), /Ollama can't load it/);
+  } finally {
+    await consumerEngine.stop();
+    await seederEngine.stop();
+    await idx.stop();
+  }
+});
+
+test("pull: with nobody seeding, files come straight from the upstream, still checked against the signed SHA-256", async () => {
+  const COMMIT = "d".repeat(40);
+  const files = tinyRepoFiles(5);
+  const dir = await mkdtemp(join(tmpdir(), "halo-up-src-"));
+  for (const [p, b] of Object.entries(files)) await writeFile(join(dir, p), b);
+  const linkDir = await mkdtemp(join(tmpdir(), "halo-pull-links-"));
+  const prepared = await prepareRepoModel(
+    Object.entries(files).map(([path, b]) => ({ path, diskPath: join(dir, path), size: b.length })),
+    publisher,
+    { name: "org/Up-Model", license: "MIT", upstream: { source: "huggingface", repo: "org/Up-Model", revision: COMMIT }, linkDir },
+  );
+  const torrents = new Map([...prepared.torrents.values()].map((t) => [t.infohash, t.torrent]));
+  const idx = await fakeIndexer(prepared.signed, torrents);
+  const served: string[] = [];
+  let corrupt = false;
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input);
+    const prefix = `https://huggingface.co/org/Up-Model/resolve/${COMMIT}/`;
+    if (!url.startsWith(prefix)) return new Response("no", { status: 404 });
+    const p = decodeURIComponent(url.slice(prefix.length));
+    served.push(p);
+    let b = files[p]!;
+    if (corrupt && p === "model.safetensors") b = Buffer.concat([b.subarray(0, -1), Buffer.from([0])]);
+    return new Response(new Uint8Array(b));
+  }) as typeof fetch;
+  const engine = new WebTorrentEngine();
+  try {
+    await engine.ready();
+    const indexer = new IndexerClient([idx.url]);
+    const folder = await mkdtemp(join(tmpdir(), "halo-up-dst-"));
+    const r = await pullModel({ root: folder, query: "org/Up-Model", indexer, engine, target: { kind: "folder", dir: folder }, fetchImpl, stallMs: 300, timeoutMs: 5_000 });
+    assert.equal(r.downloaded.length, 0);
+    assert.equal(r.fromUpstream.length, Object.keys(files).length);
+    assert.deepEqual(served.sort(), Object.keys(files).sort());
+    assert.deepEqual(await readFile(join(folder, "Up-Model", "model.safetensors")), files["model.safetensors"]);
+
+    // A bad upstream byte is refused like a bad peer byte.
+    corrupt = true;
+    const folder2 = await mkdtemp(join(tmpdir(), "halo-up-dst-"));
+    await assert.rejects(pullModel({ root: folder2, query: "org/Up-Model", indexer, engine, target: { kind: "folder", dir: folder2 }, fetchImpl, stallMs: 300, timeoutMs: 5_000 }), /fingerprint/);
+  } finally {
+    await engine.stop();
     await idx.stop();
   }
 });
