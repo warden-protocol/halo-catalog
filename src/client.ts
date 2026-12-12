@@ -210,8 +210,17 @@ export class IndexerClient implements IndexerApi {
     return this.json(base, `/fingerprint?block=${block}`);
   }
 
+  /** The optional developer tally. Indexers serve it only when started with --points; a 404 reads as empty. */
   async points(): Promise<PointsRow[]> {
-    return (await this.first((b) => this.json<PointsRow[]>(b, "/points"))) ?? [];
+    const rows = await this.first(async (b) => {
+      try {
+        return await this.json<PointsRow[]>(b, "/points");
+      } catch (err) {
+        if (err instanceof IndexerError && err.status === 404) return null;
+        throw err;
+      }
+    });
+    return rows ?? [];
   }
 
   async challenges(limit?: number): Promise<PublicChallenge[]> {

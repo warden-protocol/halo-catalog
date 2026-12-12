@@ -7,7 +7,7 @@
  *   A and B seed in place from their Ollama blob dirs and post signed seed claims
  *   consumer C pulls it: verify signature + every SHA-256 → installed in Ollama layout
  *   A goes offline; consumer D still pulls it from B alone
- *   both indexers run piece challenges independently and award points
+ *   both indexers run piece challenges independently: B passes, offline A fails
  *
  * Usage: npm run mesh   (needs anvil from Foundry: ~/.foundry/bin/anvil)
  */
@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CatalogEntry, PointsRow } from "../src/api.js";
+import type { CatalogEntry, PublicChallenge } from "../src/api.js";
 import { verifyFilesOnDisk, type SignedManifest } from "../src/manifest.js";
 import { blobPath, listLocalModels, manifestPath, parseModelName } from "../src/ollama.js";
 import { Wallet } from "ethers";
@@ -175,8 +175,15 @@ async function main() {
   step("Both indexers ran piece challenges independently");
   await sleep(7000);
   for (const [i, u] of ix.entries()) {
-    const pts = await getJson<PointsRow[]>(`${u}/points`);
-    console.log(`  indexer-${i + 1}: ${pts.map((p) => `${p.address.slice(0, 8)}… ${p.points} pts (${p.passed} passed, ${p.failed} failed)`).join(" | ") || "no points yet"}`);
+    const results = await getJson<PublicChallenge[]>(`${u}/challenges?limit=500`);
+    const by = new Map<string, { passed: number; failed: number }>();
+    for (const r of results) {
+      const t = by.get(r.address) ?? { passed: 0, failed: 0 };
+      if (r.ok) t.passed++;
+      else t.failed++;
+      by.set(r.address, t);
+    }
+    console.log(`  indexer-${i + 1}: ${[...by].map(([address, t]) => `${address.slice(0, 8)}… ${t.passed} passed, ${t.failed} failed`).join(" | ") || "no challenges yet"}`);
   }
 
   console.log("\n\x1b[1;32m✔ mesh demo passed\x1b[0m");

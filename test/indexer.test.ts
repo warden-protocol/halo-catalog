@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry, ChallengeArgs, ChallengeResult, ModelDetail, PointsRow } from "../src/api.js";
-import { startIndexer } from "../src/indexer/index.js";
+import { startIndexer, type IndexerConfig } from "../src/indexer/index.js";
+import { IndexerClient } from "../src/client.js";
 import {
   buildOllamaManifest,
   computeManifestHash,
@@ -143,7 +144,7 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
     await publishManifest(registry, relayer, upGood.signed);
     await publishManifest(registry, relayer, upBad.signed);
 
-    ix = await startIndexer({
+    const config: IndexerConfig = {
       rpcUrl: anvil.rpcUrl,
       registry,
       fromBlock: 0,
@@ -157,10 +158,12 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       confirmations: 0,
       allowPrivateEndpoints: true,
       hfWitness: true,
+      points: true, // the developer tally, off by default (see indexer-security.test.ts)
       fetchImpl: fetchStub,
       now: () => nowS,
       log: (m) => logs.push(m),
-    });
+    };
+    ix = await startIndexer(config);
     await ix.syncOnce();
     const base = ix.url;
     const filesId = main.signed.body.filesId;
@@ -294,7 +297,7 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.deepEqual(new Set(d.torrents), new Set(mainHashes));
     });
 
-    await t.test("challenges: seeders count once they pass; points have a scarcity bonus and an hourly cap per wallet and per network", async () => {
+    await t.test("challenges: seeders count once they pass; the optional tally has a scarcity bonus and an hourly cap per wallet and per network", async () => {
       await ix!.challengeOnce();
       assert.equal(challengeCalls.length, 1);
       assert.equal(challengeCalls[0]!.endpoint, "10.0.0.1:6881");
@@ -374,6 +377,18 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       await ix!.challengeOnce();
       const after = (await getJson<PointsRow[]>(`${base}/points`)).reduce((n, p) => n + p.points, 0);
       assert.equal(after - before, 30); // two seeders, n=2 → 15 each
+
+      // Without the developer option (the default) nothing is tallied and /points is an unknown path.
+      // (With it, this round would have added another 30.)
+      const callsBefore = challengeCalls.length;
+      config.points = false;
+      await ix!.challengeOnce();
+      assert.equal(challengeCalls.length, callsBefore + 2, "challenges still run");
+      assert.equal((await fetch(`${base}/points`)).status, 404);
+      assert.deepEqual(await new IndexerClient([base]).points(), [], "the client reads the 404 as no tally");
+      config.points = true;
+      assert.equal((await getJson<PointsRow[]>(`${base}/points`)).reduce((n, p) => n + p.points, 0), after, "the round run without the option added nothing");
+      assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 2, "seeders are still counted from challenges");
     });
 
     await t.test("seed claims expire; an expired endpoint is only listed again for the wallet that proves it", async () => {

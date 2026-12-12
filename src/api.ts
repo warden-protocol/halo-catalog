@@ -22,11 +22,12 @@ import type { TorrentInfo } from "./torrent.js";
  *                                      The endpoint is dialled and must prove it belongs to the
  *                                      claiming wallet (BEP 10 "halo_proof") before it is listed.
  * Writes and probes are rate limited per caller IP (HTTP 429 with retry-after).
- *   GET  /points                     → PointsRow[]
  *   GET  /challenges?limit=<n>       → PublicChallenge[] (most recent first)
+ *   GET  /points                     → PointsRow[]; 404 unless the indexer runs with the
+ *                                      developer option --points (off by default)
  *
  * Privacy: no public response pairs a seeder's wallet address with its network endpoint.
- * Model details list endpoints (to dial) without addresses; points and challenge results list
+ * Model details list endpoints (to dial) without addresses; challenge results list
  * addresses without endpoints, infohashes or exact times that would let anyone join the two.
  */
 
@@ -189,6 +190,7 @@ export interface ModelDetail {
   torrents: string[]; // infohashes whose .torrent file this indexer can serve
 }
 
+/** A row of the optional developer tally at /points (off by default). */
 export interface PointsRow {
   address: string;
   points: number;

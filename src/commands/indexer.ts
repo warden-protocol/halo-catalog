@@ -20,6 +20,9 @@ Options:
   --hf-witness                Check declared Hugging Face upstreams
   --challenge-interval <ms>   Piece challenge interval, 0 disables (default 300000)
   --confirmations <n>         Stay this many blocks behind the head (default 10)
+  --points                    Developer option, off by default: tally passed challenges per wallet
+                              and serve the tally at GET /points (or HALO_INDEXER_POINTS=1).
+                              Without it /points answers 404.
   --allow-private-endpoints   Dial seed claims on private / loopback addresses (local test mesh only)
   --proxy-secret-file <path>  Shared secret of a trusted gateway in front of this indexer (or
                               HALO_INDEXER_PROXY_SECRET). Requests carrying x-halo-proxy-secret
@@ -49,6 +52,7 @@ export async function cmdIndexer(args: string[]): Promise<number> {
       "challenge-interval": { type: "string" },
       confirmations: { type: "string" },
       "allow-private-endpoints": { type: "boolean", default: false },
+      points: { type: "boolean", default: false },
       "proxy-secret-file": { type: "string" },
       help: { type: "boolean", default: false },
     },
@@ -80,6 +84,7 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     prove: proveEndpoint,
     confirmations: int(values.confirmations, "confirmations", 10),
     allowPrivateEndpoints: values["allow-private-endpoints"],
+    points: values.points || process.env.HALO_INDEXER_POINTS === "1",
     ...(proxySecret ? { proxySecret } : {}),
     // Sync and challenge failures go to stderr with a timestamp, so a rate-limited RPC is visible.
     log: (m) => console.error(`${new Date().toISOString()} [indexer] ${m}`),

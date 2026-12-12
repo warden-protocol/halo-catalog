@@ -219,6 +219,13 @@ test("indexer http: writes are rate limited per caller", { skip: !HAS_ANVIL && "
     assert.equal(limited.status, 429);
     assert.ok(Number(limited.headers.get("retry-after")) > 0);
     assert.equal((await fetch(`${ix.url}/health`)).status, 200, "reads have their own budget");
+
+    // A default indexer has no /points: not served, not in the API index, not on the catalog page.
+    assert.equal((await fetch(`${ix.url}/points`)).status, 404);
+    const index = (await (await fetch(`${ix.url}/`, { headers: { accept: "application/json" } })).json()) as { endpoints: string[] };
+    assert.ok(index.endpoints.includes("/challenges?limit=") && !index.endpoints.some((e) => /point/i.test(e)), JSON.stringify(index.endpoints));
+    const page = await (await fetch(`${ix.url}/`, { headers: { accept: "text/html" } })).text();
+    assert.ok(!/\bpoints?\b|leaderboard|reward|\bearn/i.test(page), "the catalog page never mentions a tally");
   } finally {
     await ix?.stop();
     anvil.stop();

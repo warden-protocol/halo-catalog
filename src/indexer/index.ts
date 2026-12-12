@@ -46,6 +46,11 @@ export interface IndexerConfig {
   challengeTimeoutMs?: number;
   /** Ask Hugging Face whether the declared upstream really contains the weights. */
   hfWitness?: boolean;
+  /**
+   * Developer option, off by default: keep a per-wallet tally of passed challenges and serve it
+   * at GET /points. When off, nothing is tallied and /points answers 404.
+   */
+  points?: boolean;
   fetchImpl?: FetchImpl;
   /** Clock in unix seconds (tests). */
   now?: () => number;
@@ -460,7 +465,7 @@ export class Indexer {
     return true;
   }
 
-  // ---- challenges & points -----------------------------------------------------------
+  // ---- challenges -------------------------------------------------------------------
 
   async challengeRound(): Promise<void> {
     const fn = this.config.challenge;
@@ -489,11 +494,11 @@ export class Indexer {
         // Trust only our own view of what was asked, not fields echoed by the challenger.
         const at = this.now();
         const row = { ...result, endpoint: claim.endpoint, infohash, pieceIndex, address: claim.address, at };
-        // Points are capped per wallet and per network: a hundred wallets behind one home
-        // connection (or one /64) earn what one does.
         const net = netPrefix(claim.proven_ip ?? "") ?? `endpoint:${claim.endpoint}`;
+        // The optional tally (config.points) is capped per wallet and per network: a hundred
+        // wallets behind one home connection (or one /64) get what one does.
         let awarded = 0;
-        if (row.ok) {
+        if (row.ok && this.config.points) {
           const used = Math.max(this.db.awardedSince(claim.address, at - 3600), this.db.awardedToNetSince(net, at - 3600));
           awarded = Math.max(0, Math.min(challengePoints(seedersPer.get(infohash) ?? 1), POINTS_CAP_PER_HOUR - used));
         }

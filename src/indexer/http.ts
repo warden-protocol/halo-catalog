@@ -156,7 +156,7 @@ function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boo
   });
 }
 
-const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/points", "/challenges?limit="];
+const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/challenges?limit="];
 
 /** Distinct wallets with a proven endpoint whose latest challenge in the seeder window passed. */
 function seedersOnline(ix: Indexer): number {
@@ -212,7 +212,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   if ((method === "GET" || method === "HEAD") && (url.pathname === "/" || (parts[0] === "m" && parts.length === 2))) {
     const accept = req.headers.accept;
     if (url.pathname === "/" && !wantsHtml(accept) && /application\/json/i.test(accept ?? "")) {
-      return send(res, 200, { name: "halo-models indexer", catalogPage: "/", endpoints: API_INDEX }, "application/json", { vary: "Accept" });
+      return send(res, 200, { name: "halo-models indexer", catalogPage: "/", endpoints: ix.config.points ? [...API_INDEX, "/points"] : API_INDEX }, "application/json", { vary: "Accept" });
     }
     return sendPage(req, res, method === "HEAD");
   }
@@ -287,7 +287,8 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
     }
     return send(res, 200, ix.addSeedClaim(claim, callerIp));
   }
-  if (method === "GET" && url.pathname === "/points") {
+  // Off unless the indexer was started with the developer option; otherwise it is just an unknown path.
+  if (method === "GET" && url.pathname === "/points" && ix.config.points) {
     return send(res, 200, ix.db.points());
   }
   if (method === "GET" && url.pathname === "/challenges") {
