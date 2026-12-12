@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { ChallengeResult } from "../api.js";
+import type { ChallengeResult, PublicChallenge } from "../api.js";
 import { canonicalHash } from "../hash.js";
 import type { SignedManifest, SignedRevocation } from "../manifest.js";
 
@@ -623,6 +623,20 @@ export class IndexerDb {
     this.db
       .prepare("INSERT INTO challenges (address, endpoint, infohash, piece_index, ok, ms, error, at, awarded, net) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(r.address, r.endpoint, r.infohash, r.pieceIndex, r.ok ? 1 : 0, Math.round(r.ms), r.error ?? null, r.at, awarded, net);
+  }
+
+  /**
+   * Recent results as the public API lists them: wallet, verdict, time and latency only. The
+   * endpoint, infohash, piece and error text (which can quote an address) stay internal, so
+   * nobody can join a wallet to the endpoint it seeds from.
+   */
+  publicChallenges(limit: number): PublicChallenge[] {
+    return (this.db.prepare("SELECT address, ok, at, ms FROM challenges ORDER BY id DESC LIMIT ?").all(limit) as { address: string; ok: number; at: number; ms: number }[]).map((r) => ({
+      address: r.address,
+      ok: r.ok === 1,
+      at: r.at,
+      ms: r.ms,
+    }));
   }
 
   recentChallenges(limit: number): ChallengeResult[] {

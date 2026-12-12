@@ -288,8 +288,9 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.equal(e.seeders, 0);
       assert.equal(e.claimedSeeders, 1);
       const d = await getJson<ModelDetail>(`${base}/models/${filesId}`);
-      assert.deepEqual(d.seeders.map((x) => x.address), [seederA.address]);
-      assert.equal(d.seeders[0]!.passedAt, null);
+      assert.deepEqual(d.seeders.map((x) => x.endpoint), ["10.0.0.1:6881"]);
+      assert.equal(d.seeders[0]!.passed, false);
+      assert.equal(d.seeders[0]!.address, undefined, "endpoints are listed without the seeder's wallet");
       assert.deepEqual(new Set(d.torrents), new Set(mainHashes));
     });
 
@@ -327,9 +328,41 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       assert.ok(b.passed >= 8);
       assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 2);
 
-      const recent = await getJson<ChallengeResult[]>(`${base}/challenges?limit=3`);
+      const recent = await getJson<Array<Record<string, unknown>>>(`${base}/challenges?limit=3`);
       assert.equal(recent.length, 3);
       assert.ok(recent.every((c) => typeof c.at === "number" && typeof c.address === "string"));
+      for (const c of recent) assert.deepEqual(Object.keys(c).sort(), ["address", "at", "ms", "ok"], "no endpoint, infohash or error text");
+
+      // Privacy: no public response pairs a seeder's wallet with its endpoint.
+      const seedersNow = [
+        [seederA.address, "10.0.0.1:6881"],
+        [seederB.address, "10.0.0.2:6881"],
+      ] as const;
+      const someSha = main.signed.body.files[0]!.sha256;
+      const ADDRESS_RE = /0x[0-9a-fA-F]{40}/;
+      const IP_PORT_RE = /\b\d{1,3}(\.\d{1,3}){3}:\d{2,5}\b|\[[0-9a-f:]+\]:\d{2,5}/i;
+      const objectsOf = (v: unknown, out: Array<Record<string, unknown>> = []) => {
+        if (Array.isArray(v)) for (const x of v) objectsOf(x, out);
+        else if (v && typeof v === "object") {
+          out.push(v as Record<string, unknown>);
+          for (const x of Object.values(v)) objectsOf(x, out);
+        }
+        return out;
+      };
+      const routes = ["/health", "/catalog", `/models/${filesId}`, "/points", "/challenges?limit=500", `/files/${someSha}`, `/fingerprint?block=1`];
+      let sawEndpoint = false;
+      for (const path of routes) {
+        const text = await (await fetch(`${base}${path}`)).text();
+        for (const [address, endpoint] of seedersNow) {
+          assert.ok(!(text.toLowerCase().includes(address.toLowerCase()) && text.includes(endpoint)), `${path} pairs ${address} with ${endpoint}`);
+        }
+        if (text.includes("10.0.0.1:6881")) sawEndpoint = true;
+        for (const o of objectsOf(JSON.parse(text))) {
+          const vals = Object.values(o).filter((x): x is string => typeof x === "string");
+          assert.ok(!(vals.some((x) => ADDRESS_RE.test(x)) && vals.some((x) => IP_PORT_RE.test(x))), `${path}: an object holds both an address and an ip:port: ${JSON.stringify(o)}`);
+        }
+      }
+      assert.ok(sawEndpoint, "downloaders still get the endpoints to dial");
 
       // An hour later the cap resets (claims re-posted, proofs still fresh).
       nowS += 3601;

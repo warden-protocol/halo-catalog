@@ -293,7 +293,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   if (method === "GET" && url.pathname === "/challenges") {
     const n = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(n) ? Math.min(500, Math.max(1, Math.floor(n))) : 50;
-    return send(res, 200, ix.db.recentChallenges(limit));
+    return send(res, 200, ix.db.publicChallenges(limit));
   }
   throw new HttpError(404, "not found");
 }

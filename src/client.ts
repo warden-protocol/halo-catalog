@@ -3,7 +3,7 @@ import type { SignedSeedClaim } from "./protocol.js";
 import {
   TORRENT_CONTENT_TYPE,
   type CatalogEntry,
-  type ChallengeResult,
+  type PublicChallenge,
   type FileMatch,
   type Health,
   type ModelDetail,
@@ -47,7 +47,7 @@ export interface IndexerApi {
   postTorrent(torrent: Buffer): Promise<Array<PostResult<{ infohash: string }>>>;
   postSeeds(claim: SignedSeedClaim): Promise<Array<PostResult<{ accepted: string[]; rejected: string[] }>>>;
   points(): Promise<PointsRow[]>;
-  challenges(limit?: number): Promise<ChallengeResult[]>;
+  challenges(limit?: number): Promise<PublicChallenge[]>;
   /** Manifests containing a file, merged from every indexer. */
   files(sha256: string): Promise<FileMatch[]>;
 }
@@ -214,9 +214,9 @@ export class IndexerClient implements IndexerApi {
     return (await this.first((b) => this.json<PointsRow[]>(b, "/points"))) ?? [];
   }
 
-  async challenges(limit?: number): Promise<ChallengeResult[]> {
+  async challenges(limit?: number): Promise<PublicChallenge[]> {
     const path = limit ? `/challenges?limit=${limit}` : "/challenges";
-    return (await this.first((b) => this.json<ChallengeResult[]>(b, path))) ?? [];
+    return (await this.first((b) => this.json<PublicChallenge[]>(b, path))) ?? [];
   }
 }
 
@@ -293,10 +293,15 @@ export function mergeDetails(details: ModelDetail[]): ModelDetail {
   for (const d of details) {
     for (const m of d.manifests) if (!manifests.has(m.manifestHash)) manifests.set(m.manifestHash, m);
     for (const r of d.revocations ?? []) if (!revocations.has(r.manifestHash)) revocations.set(r.manifestHash, r);
+    // By endpoint (newer indexers don't say whose it is); an older indexer's address is dropped.
     for (const s of d.seeders) {
-      const k = `${s.address}|${s.endpoint}`;
-      const prev = seeders.get(k);
-      if (!prev || prev.lastSeen < s.lastSeen) seeders.set(k, s);
+      const prev = seeders.get(s.endpoint);
+      const passed = s.passed ?? (typeof s.passedAt === "number" && s.passedAt > 0);
+      seeders.set(s.endpoint, {
+        endpoint: s.endpoint,
+        infohashes: union(prev?.infohashes ?? [], s.infohashes),
+        passed: (prev?.passed ?? false) || passed,
+      });
     }
     torrents = union(torrents, d.torrents);
   }

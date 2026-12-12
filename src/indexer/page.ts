@@ -66,12 +66,14 @@ header.top{border-bottom:1px solid var(--line)}
 .cta-note{color:var(--muted);font-size:13px}
 .btn-open{width:100%;justify-content:center;margin:2px 0 8px}
 .small-note{color:var(--muted);font-size:13px;margin:0 0 6px}
+.seed-note{margin:10px 0 0}
 .about-indexer{margin:2px 0 0;color:var(--muted);font-size:13px;max-width:80ch}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));column-gap:18px;border-top:1px solid var(--line)}
 .stat{padding:10px 0 12px;min-width:0}
 .stat .k{display:block;font:500 11.5px/1.4 var(--sans);color:var(--muted)}
 .stat .v{display:block;font:500 14px/1.4 var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat .v.ok{color:var(--ok)}
+.stat .v a .icon{width:12px;height:12px;vertical-align:-1px}
 main{padding:20px 0 64px}
 .toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:12px}
 .search{width:100%;height:38px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:0 12px;outline:none}
@@ -358,6 +360,12 @@ function badges(e) {
 
 // ── Header stats ────────────────────────────────────────────────────────────
 function stat(k, v, cls, title) { return h("div", { class: "stat" }, h("span", { class: "k", text: k }), h("span", { class: "v" + (cls ? " " + cls : ""), text: v, title: title || null })); }
+/** The registry contract, linked to its Basescan page when the chain has one (plain text otherwise). */
+function registryStat(hl) {
+  const url = addressUrl(hl.chainId, hl.registry);
+  const v = h("span", { class: "v", title: String(hl.registry || "") }, url ? extLink(url, shortAddr(hl.registry), "View the registry contract on " + chainName(hl.chainId)) : shortAddr(hl.registry));
+  return h("div", { class: "stat", "data-stat": "registry" }, h("span", { class: "k", text: "Registry" }), v);
+}
 function renderStats() {
   clear($stats);
   const hl = state.health; const cat = state.catalog;
@@ -371,7 +379,7 @@ function renderStats() {
     stat("Fingerprint", hl.fingerprint ? short(hl.fingerprint, 8, 4) : "n/a", "", hl.fingerprint || ""),
     stat("Models", cat ? String(cat.filter((e) => !e.revoked).length) : "…"),
     stat("Seeders online", typeof hl.seedersOnline === "number" ? String(hl.seedersOnline) : cat ? String(cat.filter((e) => e.seeders > 0).length) + " models seeded" : "…"),
-    stat("Registry", shortAddr(hl.registry), "", hl.registry),
+    registryStat(hl),
   );
 }
 
@@ -665,13 +673,15 @@ async function renderModel(filesId) {
     ) : null,
     h("div", { class: "verdict" }, h("span", { class: "badge " + verdict[0] }, e.upstreamVerified === true ? "Match" : e.upstreamVerified === false ? "Mismatch" : "Unverified"), h("span", { text: verdict[1] })),
   ));
+  // Counts and freshness only: no wallet addresses or endpoints on the page.
   const seeders = d.seeders || [];
-  const now = Date.now() / 1000;
-  const seedCard = card("Seeders", { cls: "c-seed", sub: seeders.length ? e.seeders + " passed in the last 30 min" : null },
-    seeders.length ? h("ul", { class: "hist" }, seeders.slice(0, 50).map((s) => h("li", null, h("div", { class: "line1" },
-      addr(s.address),
-      s.passedAt ? h("span", { class: "seeded", text: "challenge passed " + ago(now - s.passedAt) }) : h("span", { class: "muted", text: "proven, not challenged yet" }),
-    )))) : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the upstream or the DHT."));
+  const fresh = seeders.filter((s) => s.passed === true || (typeof s.passedAt === "number" && s.passedAt > 0)).length;
+  const seedCard = card("Seeders", { cls: "c-seed", sub: null },
+    seeders.length ? h("div", { class: "body" }, h("dl", { class: "kv" },
+      h("dt", null, "passed a check"), h("dd", { class: fresh ? "seeded" : "", text: fresh + (fresh === 1 ? " seeder" : " seeders") + " in the last 30 min" }),
+      h("dt", null, "proven"), h("dd", { text: seeders.length + (seeders.length === 1 ? " endpoint" : " endpoints") + " proven to belong to their seeder" }),
+    ), h("p", { class: "small-note seed-note" }, "The app and the CLI get the endpoints to connect to; who runs them isn't shown."))
+    : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the upstream or the DHT."));
   const proof = proofOf(e);
   const FILES_ID_HELP = "Fingerprint of this exact set of files (same files, same ID)";
   const LISTING_HELP = "Fingerprint of the signed listing (name, licence, files, source); the publisher signs this";

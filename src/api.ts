@@ -23,7 +23,11 @@ import type { TorrentInfo } from "./torrent.js";
  *                                      claiming wallet (BEP 10 "halo_proof") before it is listed.
  * Writes and probes are rate limited per caller IP (HTTP 429 with retry-after).
  *   GET  /points                     → PointsRow[]
- *   GET  /challenges?limit=<n>       → ChallengeResult[] (most recent first)
+ *   GET  /challenges?limit=<n>       → PublicChallenge[] (most recent first)
+ *
+ * Privacy: no public response pairs a seeder's wallet address with its network endpoint.
+ * Model details list endpoints (to dial) without addresses; points and challenge results list
+ * addresses without endpoints, infohashes or exact times that would let anyone join the two.
  */
 
 /**
@@ -136,12 +140,20 @@ export interface Health {
   seedersOnline?: number;
 }
 
+/**
+ * A proven endpoint to dial for a model. Never carries the seeder's wallet address (newer
+ * indexers), so endpoints and wallets can't be joined from the public API.
+ */
 export interface SeederView {
-  address: string;
   endpoint: string;
-  lastSeen: number;
   infohashes: string[];
-  /** Unix seconds of the latest passed challenge (last 30 min), or null if not challenged yet. Absent from older indexers. */
+  /** Its latest piece challenge in the last 30 minutes passed (coarse freshness, no timestamp). */
+  passed?: boolean;
+  /** Older indexers only: the claiming wallet. No longer published. */
+  address?: string;
+  /** Older indexers only: the claim's timestamp. */
+  lastSeen?: number;
+  /** Older indexers only: when the latest challenge passed. */
   passedAt?: number | null;
 }
 
@@ -182,6 +194,15 @@ export interface PointsRow {
   points: number;
   passed: number;
   failed: number;
+}
+
+/** A challenge result as /challenges publishes it: who, whether it passed, when. No endpoint, IP or infohash. */
+export interface PublicChallenge {
+  address: string;
+  ok: boolean;
+  /** Unix seconds. */
+  at: number;
+  ms: number;
 }
 
 export interface ChallengeResult {

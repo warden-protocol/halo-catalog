@@ -147,17 +147,21 @@ export function modelDetail(db: IndexerDb, filesId: string, seeds: SeedState): M
   const blobs = requiredBlobs(db, filesId);
   const allHashes = new Set([...blobs.values()].flatMap((s) => [...s]));
   // Only proven endpoints are handed out: the indexer never sends downloaders to an address
-  // whose owner didn't prove they run a seeder there.
-  const seeders: SeederView[] = seeds.proven
-    .filter((c) => c.infohashes.some((h) => allHashes.has(h)))
-    .map((c) => ({
-      address: c.address,
-      endpoint: c.endpoint,
-      lastSeen: c.timestamp,
-      infohashes: c.infohashes.filter((h) => allHashes.has(h)),
-      passedAt: seeds.passed.get(`${c.address}|${c.endpoint}`) ?? null,
-    }))
-    .sort((a, b) => (b.passedAt ?? 0) - (a.passedAt ?? 0));
+  // whose owner didn't prove they run a seeder there. The wallet stays out of it (and so do
+  // exact times, which /challenges could be matched against): an endpoint is never paired
+  // with an address in public. One row per endpoint.
+  const byEndpoint = new Map<string, SeederView>();
+  for (const c of seeds.proven) {
+    const infohashes = c.infohashes.filter((h) => allHashes.has(h));
+    if (!infohashes.length) continue;
+    const passed = seeds.passed.has(`${c.address}|${c.endpoint}`);
+    const have = byEndpoint.get(c.endpoint);
+    if (have) {
+      have.infohashes = [...new Set([...have.infohashes, ...infohashes])];
+      have.passed = have.passed || passed;
+    } else byEndpoint.set(c.endpoint, { endpoint: c.endpoint, infohashes, passed });
+  }
+  const seeders = [...byEndpoint.values()].sort((a, b) => Number(b.passed) - Number(a.passed) || a.endpoint.localeCompare(b.endpoint));
   return { entry, manifests, revocations, onChain: onChainFor(db, filesId), seeders, torrents: db.storedTorrents([...allHashes]) };
 }
 

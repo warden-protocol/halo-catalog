@@ -189,6 +189,16 @@ test("catalog page: on-chain proof links are built only from valid hashes, for B
   assert.match(script, /h\("a", \{ href: url, target: "_blank", rel: "noopener noreferrer"/);
   assert.doesNotThrow(() => new vm.Script(script));
 
+  // Every address on the page goes through these helpers: the registry stat and publishers link to Basescan; a malformed value stays plain text.
+  const REGISTRY = "0xdBe0C0cfC0c2f0e8aE6c6aF0ea0e2b1E5c0d1B1a";
+  assert.equal(links.addressUrl(8453, REGISTRY), `https://basescan.org/address/${REGISTRY}`);
+  assert.equal(links.addressUrl(84532, REGISTRY), `https://sepolia.basescan.org/address/${REGISTRY}`);
+  assert.equal(links.addressUrl(8453, REGISTRY.slice(0, -1)), null, "malformed registry: plain text");
+  assert.equal(links.addressUrl(31337, REGISTRY), null, "not Base: plain text");
+  assert.match(script, /function registryStat\(hl\) \{\n  const url = addressUrl\(hl\.chainId, hl\.registry\);\n  const v = h\("span", \{ class: "v", title: String\(hl\.registry \|\| ""\) \}, url \? extLink\(url, shortAddr\(hl\.registry\)/);
+  assert.match(script, /function addr\(a\) \{\n  const url = addressUrl\(chainId\(\), a\);\n  return h\("span", \{ class: "addr", title: a \}, url \? extLink\(url, shortAddr\(a\)/);
+  assert.ok(!/stat\("Registry"/.test(script), "the registry stat is not plain text any more");
+
   // The hostile value only travels as JSON (where the page's isTxHash refuses it), never in the HTML.
   for (const path of ["/", `/m/${filesId}`]) {
     const page = await (await fetch(`${base}${path}`, { headers: HTML })).text();
