@@ -3,14 +3,34 @@ import { dirname, join } from "node:path";
 import { isAddress } from "ethers";
 import type { EngineChoice, Settings } from "../shared/api.js";
 
+// Build-time defaults for a tester round, injected by scripts/build.cjs (esbuild `define`)
+// from HALO_MODELS_DEFAULT_{INDEXERS,REGISTRY,RPC} present when the app is built. They are
+// undefined in unbundled runs (tests, tsx), hence the typeof guards.
+declare const __HALO_DEFAULT_INDEXERS__: string | undefined;
+declare const __HALO_DEFAULT_REGISTRY__: string | undefined;
+declare const __HALO_DEFAULT_RPC__: string | undefined;
+
+const built = {
+  indexers: typeof __HALO_DEFAULT_INDEXERS__ === "string" ? __HALO_DEFAULT_INDEXERS__ : "",
+  registry: typeof __HALO_DEFAULT_REGISTRY__ === "string" ? __HALO_DEFAULT_REGISTRY__ : "",
+  rpc: typeof __HALO_DEFAULT_RPC__ === "string" ? __HALO_DEFAULT_RPC__ : "",
+};
+
+/** mainnet.base.org rate-limits eth_getLogs ("request limit reached"), so default to a public node that doesn't. */
+export const FALLBACK_RPC = "https://base-rpc.publicnode.com";
+
+/** Precedence: runtime env > build-time default > fallback. Saved settings override all of these. */
+function pick(runtime: string | undefined, buildTime: string, fallback: string): string {
+  return runtime?.trim() || buildTime.trim() || fallback;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
-  // Comma-separated list baked in at build time for a tester round, or set in Settings.
-  indexers: (process.env.HALO_MODELS_INDEXERS ?? "")
+  indexers: pick(process.env.HALO_MODELS_INDEXERS, built.indexers, "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
-  rpcUrl: process.env.HALO_MODELS_RPC ?? "https://mainnet.base.org",
-  registry: process.env.HALO_MODELS_REGISTRY ?? "",
+  rpcUrl: pick(process.env.HALO_MODELS_RPC, built.rpc, FALLBACK_RPC),
+  registry: pick(process.env.HALO_MODELS_REGISTRY, built.registry, ""),
   engine: { kind: "builtin" },
   listenPort: 6881,
   advertiseHost: "",

@@ -122,7 +122,7 @@ async function run(win) {
   assert.deepEqual(activity.points, { points: 0, passed: 0, failed: 0 });
   const settings = await js("window.haloModels.getSettings()");
   assert.deepEqual(settings.indexers, [indexerUrl]);
-  assert.equal(settings.rpcUrl, "https://mainnet.base.org");
+  assert.match(settings.rpcUrl, /^https?:\/\//); // fallback, or a build-time default
   const bad = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, rpcUrl: 'ftp://nope' })).then(() => 'saved', (e) => e.message)");
   assert.match(bad, /should start with http/);
   await js("document.querySelector('[data-tab=settings]').click()");

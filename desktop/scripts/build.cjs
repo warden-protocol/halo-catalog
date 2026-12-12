@@ -16,6 +16,16 @@ for (const d of ["main", "preload", "renderer"]) mkdirSync(path.join(dist, d), {
 // per-arch native prebuilds). Everything else, including ../src, is bundled.
 const external = ["electron", ...Object.keys(pkg.dependencies)];
 
+// Defaults for a tester round, taken from the environment at BUILD time (never committed):
+//   HALO_MODELS_DEFAULT_INDEXERS (comma list), HALO_MODELS_DEFAULT_REGISTRY, HALO_MODELS_DEFAULT_RPC
+// Runtime env (HALO_MODELS_INDEXERS / _REGISTRY / _RPC) still wins; saved settings win over both.
+const buildDefaults = {
+  __HALO_DEFAULT_INDEXERS__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_INDEXERS ?? ""),
+  __HALO_DEFAULT_REGISTRY__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_REGISTRY ?? ""),
+  __HALO_DEFAULT_RPC__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_RPC ?? ""),
+};
+for (const [k, v] of Object.entries(buildDefaults)) if (v !== '""') console.log(`build default ${k.replace(/__/g, "").toLowerCase()} set`);
+
 esbuild.buildSync({
   absWorkingDir: root,
   entryPoints: ["src/main/index.ts"],
@@ -25,6 +35,7 @@ esbuild.buildSync({
   format: "esm",
   target: "node22",
   external,
+  define: buildDefaults,
   // Bundled CJS-style code may still call require().
   banner: { js: 'import { createRequire as __hmCreateRequire } from "node:module"; const require = __hmCreateRequire(import.meta.url);' },
   sourcemap: false,

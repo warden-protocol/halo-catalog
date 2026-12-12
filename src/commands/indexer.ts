@@ -64,6 +64,8 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     hfWitness: values["hf-witness"],
     challenge: challengeIntervalMs > 0 ? challengePiece : null,
     challengeIntervalMs,
+    // Sync and challenge failures go to stderr with a timestamp, so a rate-limited RPC is visible.
+    log: (m) => console.error(`${new Date().toISOString()} [indexer] ${m}`),
   });
   console.log(`indexer listening on ${ix.url} (registry ${registry})`);
 

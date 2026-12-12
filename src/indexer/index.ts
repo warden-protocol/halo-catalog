@@ -1,4 +1,4 @@
-import { getAddress, JsonRpcProvider, Network } from "ethers";
+import { FetchRequest, getAddress, JsonRpcProvider, Network } from "ethers";
 import type { ChallengeFn, ChallengeResult } from "../api.js";
 import { verifyManifest, type SignedManifest } from "../manifest.js";
 import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from "../protocol.js";
@@ -84,7 +84,12 @@ export class Indexer {
 
   async connect(): Promise<void> {
     this.chainId = await fetchChainId(this.config.rpcUrl);
-    this.provider = new JsonRpcProvider(this.config.rpcUrl, Network.from(this.chainId), { staticNetwork: true });
+    // ethers retries throttled (HTTP 429) requests up to 12 times with backoff by default,
+    // which hides a rate-limited RPC for minutes. Fail fast so the sync loop reports it.
+    const req = new FetchRequest(this.config.rpcUrl);
+    req.setThrottleParams({ maxAttempts: 2 });
+    req.timeout = 60_000;
+    this.provider = new JsonRpcProvider(req, Network.from(this.chainId), { staticNetwork: true });
   }
 
   close(): void {
@@ -219,6 +224,7 @@ export class Indexer {
         } catch (err) {
           result = { ok: false, endpoint: claim.endpoint, infohash, pieceIndex, ms: Date.now() - started, error: (err as Error).message };
         }
+        if (!result.ok) this.log(`challenge failed: ${claim.address} at ${claim.endpoint}, piece ${pieceIndex} of ${infohash}: ${result.error ?? "no data"}`);
         // Trust only our own view of what was asked, not fields echoed by the challenger.
         const at = this.now();
         const row = { ...result, endpoint: claim.endpoint, infohash, pieceIndex, address: claim.address, at };
@@ -231,6 +237,15 @@ export class Indexer {
       }),
     );
   }
+}
+
+/** ethers errors often hide the RPC's own message (e.g. "request limit reached") in info/error. */
+export function describeError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const e = err as Error & { shortMessage?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
+  const inner = e.info?.error?.message ?? e.error?.message;
+  const head = e.shortMessage ?? e.message;
+  return inner && !head.includes(inner) ? `${head} (${inner})` : head;
 }
 
 /** Start an indexer: chain sync loop, challenge loop, and the HTTP API from src/api.ts. */
@@ -249,13 +264,21 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
   // Serialize each loop so a slow pass never overlaps the next one.
   const serial = (fn: () => Promise<void>, label: string) => {
     let running: Promise<void> = Promise.resolve();
+    // Report every new failure, repeat an unchanged one at most once a minute, and say when it recovers.
+    let lastError: { msg: string; at: number } | null = null;
     return () => {
       running = running.then(async () => {
         if (stopped) return;
         try {
           await fn();
+          if (lastError) ix.log(`${label} recovered`);
+          lastError = null;
         } catch (err) {
-          ix.log(`${label} failed: ${(err as Error).message}`);
+          const msg = describeError(err);
+          if (!lastError || lastError.msg !== msg || Date.now() - lastError.at > 60_000) {
+            ix.log(`${label} failed: ${msg}`);
+            lastError = { msg, at: Date.now() };
+          }
         }
       });
       return running;
