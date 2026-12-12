@@ -194,6 +194,8 @@ export async function listHfTree(ref: HfRef, fetchImpl: FetchImpl = fetch, signa
     entries.push(...r.body);
     url = r.next;
   }
+  // Gated repos hide the LFS fingerprints ("**********") until you're logged in and accepted the licence.
+  if (entries.some((e) => typeof e?.lfs?.oid === "string" && /^\*+$/.test(e.lfs.oid))) throw new HfError(hfAuthHint(token), 401);
   return { commit, entries };
 }
 

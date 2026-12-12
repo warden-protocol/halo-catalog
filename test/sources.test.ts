@@ -375,3 +375,18 @@ test("hf cache + folder scan: refs are only moved on a fresh download; plain mod
   assert.match(scan.models[0]!.incomplete ?? "", /model-00002-of-00002/);
   assert.deepEqual(scan.models[0]!.refused.map((r) => r.path), ["train.py"]);
 });
+
+test("hf: a gated repo listed without a token (fingerprints masked) asks for a token instead of offering nothing", async () => {
+  const repo = "org/Gated-Masked";
+  const hf = router((url) => {
+    if (url === `https://huggingface.co/api/models/${repo}/revision/main`) return json({ id: repo, sha: COMMIT });
+    if (url === `https://huggingface.co/api/models/${repo}/tree/${COMMIT}?recursive=true`) {
+      return json([
+        { type: "file", path: "config.json", oid: "3".repeat(40), size: 10 },
+        { type: "file", path: "model.safetensors", oid: "5".repeat(40), size: 134, lfs: { oid: "**********", size: 2_000_000, pointerSize: 134 } },
+      ]);
+    }
+    return undefined;
+  });
+  await assert.rejects(lookupHuggingFace(repo, { fetchImpl: hf.fetchImpl, hfToken: "" }), /token/);
+});
