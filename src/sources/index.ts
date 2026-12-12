@@ -1,11 +1,11 @@
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadVerified, type FetchImpl } from "../download.js";
-import { ollamaSafe, splitGgufName } from "../gguf.js";
+import { splitGgufName } from "../gguf.js";
 import { checkGgufWeights, httpPrefix, type GgufCheckResult } from "../ggufcheck.js";
 import { sha256File } from "../hash.js";
 import { installIntoHfCache } from "../hfcache.js";
-import { cleanStaging, installGgufFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
+import { cleanStaging, installGgufFiles, installOllamaAsFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
 import type { RepoUpstream, Upstream } from "../manifest.js";
 import { blobPath, checkLayerPolicy, installOllamaModel, MEDIA_MODEL, MEDIA_PROJECTOR } from "../ollama.js";
 import { SOURCE_NOTE } from "../repos.js";
@@ -80,6 +80,8 @@ export type ShareHint =
 export interface GetResult extends InstallResult {
   /** Final location of every file, with its verified SHA-256. */
   files: Array<{ path: string; sha256: string; size: number; diskPath: string }>;
+  /** Other files written next to them (an Ollama model's Modelfile and chat template). */
+  extras?: string[];
   share: ShareHint;
 }
 
@@ -206,28 +208,21 @@ async function install(
         share: { kind: "ollama", name: option.installName },
       };
     }
-    // To a folder: keep the GGUF weights (and projector) under readable names; drop Ollama's own layers.
-    const weights = got.filter((g) => g.file.mediaType === MEDIA_MODEL);
-    const projectors = got.filter((g) => g.file.mediaType === MEDIA_PROJECTOR);
-    for (const g of got) if (!weights.includes(g) && !projectors.includes(g) && !g.reused) await unlink(g.path).catch(() => undefined);
-    const stem = `${ollamaSafe(option.ref.model)}-${ollamaSafe(option.ref.tag)}`;
-    const files: VerifiedGgufFile[] = [
-      ...weights.map((g, i) => ({
-        fileName: weights.length > 1 ? `${stem}-${String(i + 1).padStart(5, "0")}-of-${String(weights.length).padStart(5, "0")}.gguf` : `${stem}.gguf`,
-        sha256: g.sha256,
-        size: g.size,
-        mediaType: MEDIA_MODEL,
-        path: g.path,
-        keepSource: g.reused,
-      })),
-      ...projectors.map((g, i) => ({ fileName: `mmproj-${stem}${projectors.length > 1 ? `-${i + 1}` : ""}.gguf`, sha256: g.sha256, size: g.size, mediaType: MEDIA_PROJECTOR, path: g.path, keepSource: g.reused })),
-    ];
-    const r = await installGgufFiles(files, option.installName, target);
+    // To a folder: the GGUF weights (and projector) under readable names, and a Modelfile with Ollama's template and settings.
     const dir = (target as { dir: string }).dir;
+    const saved = await installOllamaAsFiles(
+      option.ref,
+      option.installName,
+      got.map((g) => ({ mediaType: g.file.mediaType, sha256: g.sha256, size: g.size, path: g.path, keepSource: g.reused })),
+      dir,
+    );
+    const weightsAndProjectors = saved.files.filter((f) => f.mediaType === MEDIA_MODEL || f.mediaType === MEDIA_PROJECTOR);
     return {
-      ...r,
-      files: files.map((f) => ({ path: f.fileName, sha256: f.sha256, size: f.size, diskPath: join(dir, f.fileName) })),
-      share: { kind: "files", name: option.installName, dir, fileNames: files.map((f) => f.fileName) },
+      target: "folder",
+      where: dir,
+      files: saved.files.map((f) => ({ path: f.fileName, sha256: f.sha256, size: f.size, diskPath: f.diskPath })),
+      extras: saved.extras,
+      share: { kind: "files", name: option.installName, dir, fileNames: weightsAndProjectors.map((f) => f.fileName) },
     };
   }
 

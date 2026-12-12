@@ -1,8 +1,9 @@
-import { copyFile, mkdir, readdir, rename, rmdir, stat, unlink } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sha256File } from "./hash.js";
 import { GGUF_FILE_NAME } from "./manifest.js";
-import { installGgufIntoOllama, type OllamaGgufConfig } from "./ollama.js";
+import { ollamaSafe } from "./gguf.js";
+import { installGgufIntoOllama, MEDIA_MODEL, MEDIA_PROJECTOR, type OllamaGgufConfig } from "./ollama.js";
 import { checkRelativePath } from "./safety.js";
 
 /**
@@ -122,4 +123,115 @@ export async function installGgufFiles(files: VerifiedGgufFile[], name: string, 
     });
   }
   return { target: "folder", where: target.dir };
+}
+
+// ── An Ollama model as plain files ─────────────────────────────────────────
+
+/** One verified layer of an Ollama model, on disk. */
+export interface OllamaLayerFile {
+  mediaType: string;
+  sha256: string;
+  size: number;
+  path: string;
+  /** The file belongs somewhere else (an Ollama blob we reuse): copy it, never move it. */
+  keepSource?: boolean;
+}
+
+const MEDIA_ADAPTER = "application/vnd.ollama.image.adapter";
+const MEDIA_TEMPLATE = "application/vnd.ollama.image.template";
+const MEDIA_SYSTEM = "application/vnd.ollama.image.system";
+const MEDIA_PARAMS = "application/vnd.ollama.image.params";
+const MEDIA_LICENSE = "application/vnd.ollama.image.license";
+const MEDIA_MESSAGES = "application/vnd.ollama.image.messages";
+
+/** The file stem an Ollama model is saved under: "llama3.2-3b" for llama3.2:3b. */
+export function ollamaFileStem(model: string, tag: string): string {
+  return `${ollamaSafe(model)}-${ollamaSafe(tag)}`;
+}
+
+/** A Modelfile value in triple quotes (Ollama's multi-line form). */
+function quoted(text: string): string {
+  return `"""${text.replace(/"""/g, '\\"\\"\\"')}"""`;
+}
+
+function paramLine(key: string, v: unknown): string {
+  const value = typeof v === "string" ? JSON.stringify(v) : String(v);
+  return `PARAMETER ${key} ${value}`;
+}
+
+/**
+ * Save an Ollama model (Ollama library or shared) as files any app can open: the GGUF weights
+ * and projector under readable names, plus a Modelfile that keeps Ollama's chat template,
+ * system prompt, parameters and licence, so nothing is lost and `ollama create <name> -f
+ * Modelfile` rebuilds the same model later. The chat template is also written on its own
+ * (<stem>.template) for other tools. Ollama itself isn't needed. Small layers are read from
+ * disk (they are capped at 1 MiB by the layer policy); the config layer is Ollama's own and is
+ * dropped.
+ */
+export async function installOllamaAsFiles(
+  ref: { model: string; tag: string },
+  ollamaName: string,
+  layers: OllamaLayerFile[],
+  dir: string,
+): Promise<{ where: string; files: Array<VerifiedGgufFile & { diskPath: string }>; extras: string[] }> {
+  const stem = ollamaFileStem(ref.model, ref.tag);
+  const weights = layers.filter((l) => l.mediaType === MEDIA_MODEL);
+  const projectors = layers.filter((l) => l.mediaType === MEDIA_PROJECTOR);
+  const adapters = layers.filter((l) => l.mediaType === MEDIA_ADAPTER);
+  if (!weights.length) throw new Error("the model has no GGUF weights");
+  const name = (i: number, n: number, base: string) => (n > 1 ? `${base}-${String(i + 1).padStart(5, "0")}-of-${String(n).padStart(5, "0")}.gguf` : `${base}.gguf`);
+  const ggufs: VerifiedGgufFile[] = [
+    ...weights.map((l, i) => ({ fileName: name(i, weights.length, stem), sha256: l.sha256, size: l.size, mediaType: MEDIA_MODEL, path: l.path, keepSource: l.keepSource })),
+    ...projectors.map((l, i) => ({ fileName: `mmproj-${stem}${projectors.length > 1 ? `-${i + 1}` : ""}.gguf`, sha256: l.sha256, size: l.size, mediaType: MEDIA_PROJECTOR, path: l.path, keepSource: l.keepSource })),
+    ...adapters.map((l, i) => ({ fileName: `adapter-${stem}${adapters.length > 1 ? `-${i + 1}` : ""}.gguf`, sha256: l.sha256, size: l.size, mediaType: MEDIA_ADAPTER, path: l.path, keepSource: l.keepSource })),
+  ];
+  const text = async (mediaType: string) => {
+    const l = layers.find((x) => x.mediaType === mediaType);
+    return l ? (await readFile(l.path, "utf8")).slice(0, 1024 * 1024) : null;
+  };
+  const template = await text(MEDIA_TEMPLATE);
+  const system = await text(MEDIA_SYSTEM);
+  const license = await text(MEDIA_LICENSE);
+  const paramsRaw = await text(MEDIA_PARAMS);
+  const messagesRaw = await text(MEDIA_MESSAGES);
+
+  await installGgufFiles(ggufs, ollamaName, { kind: "folder", dir });
+  // The small layers came from staging (or are someone else's blobs): their content now lives in the Modelfile.
+  for (const l of layers) if (!ggufs.some((g) => g.sha256 === l.sha256) && !l.keepSource) await unlink(l.path).catch(() => undefined);
+
+  const lines = [`# ${ollamaName}, saved by Halo Catalog. To use it in Ollama: ollama create ${ollamaName} -f Modelfile`, `FROM ./${ggufs[0]!.fileName}`];
+  for (const g of ggufs.filter((x) => x.mediaType === MEDIA_PROJECTOR)) lines.push(`FROM ./${g.fileName}`);
+  for (const g of ggufs.filter((x) => x.mediaType === MEDIA_ADAPTER)) lines.push(`ADAPTER ./${g.fileName}`);
+  if (template !== null) lines.push(`TEMPLATE ${quoted(template)}`);
+  if (system !== null) lines.push(`SYSTEM ${quoted(system)}`);
+  if (paramsRaw !== null) {
+    try {
+      for (const [k, v] of Object.entries(JSON.parse(paramsRaw) as Record<string, unknown>)) {
+        if (!/^[a-z_]+$/i.test(k)) continue;
+        for (const item of Array.isArray(v) ? v : [v]) lines.push(paramLine(k, item));
+      }
+    } catch {
+      // Unreadable params are left out; the model still loads.
+    }
+  }
+  if (messagesRaw !== null) {
+    try {
+      for (const m of JSON.parse(messagesRaw) as Array<{ role?: unknown; content?: unknown }>) {
+        if (typeof m?.role === "string" && typeof m.content === "string" && /^[a-z]+$/.test(m.role)) lines.push(`MESSAGE ${m.role} ${quoted(m.content)}`);
+      }
+    } catch {
+      // Same: optional.
+    }
+  }
+  if (license !== null) lines.push(`LICENSE ${quoted(license)}`);
+  const extras: string[] = [];
+  const put = async (file: string, content: string) => {
+    const dest = join(dir, file);
+    await writeFile(`${dest}.halo-tmp`, content);
+    await rename(`${dest}.halo-tmp`, dest);
+    extras.push(file);
+  };
+  await put("Modelfile", `${lines.join("\n")}\n`);
+  if (template !== null) await put(`${stem}.template`, template);
+  return { where: dir, files: ggufs.map((g) => ({ ...g, diskPath: join(dir, g.fileName) })), extras };
 }

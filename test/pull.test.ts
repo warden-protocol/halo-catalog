@@ -149,6 +149,14 @@ test("pull: seeder announces via the indexer, consumer downloads, verifies and i
     // pulling again by filesId is a no-op download
     const again = await pullModel({ root: target, query: prepared.signed.body.filesId, indexer, engine: consumerEngine });
     assert.equal(again.downloaded.length, 0);
+
+    // Without Ollama: into a folder as a GGUF file plus a Modelfile with Ollama's template.
+    const folder = await mkdtemp(join(tmpdir(), "halo-pull-ollama-folder-"));
+    const f = await pullModel({ root: await mkdtemp(join(tmpdir(), "halo-pull-empty-")), query: "tiny:1b", indexer, engine: consumerEngine, target: { kind: "folder", dir: folder }, timeoutMs: 30_000, upstreamFallback: false });
+    assert.equal(f.install.target, "folder");
+    assert.deepEqual((await readdir(folder)).filter((n) => !n.startsWith(".")).sort(), ["Modelfile", "tiny-1b.gguf", "tiny-1b.template"]);
+    assert.deepEqual(await readFile(join(folder, "tiny-1b.gguf")), op.weightsBuf);
+    assert.match(await readFile(join(folder, "Modelfile"), "utf8"), /^FROM \.\/tiny-1b\.gguf\nTEMPLATE """\{\{ \.Prompt \}\}"""$/m);
   } finally {
     await consumerEngine.stop();
     await seederEngine.stop();

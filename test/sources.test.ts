@@ -289,11 +289,36 @@ test("ollama library: resolves the manifest, downloads blobs by digest, installs
   assert.deepEqual((await listLocalModels(root)).map((m) => m.name), ["tiny:1b"]);
   assert.equal(await readFile(manifestPath(root, parseModelName("tiny:1b")), "utf8"), o.kind === "ollama" ? o.rawManifest : "", "manifest written byte for byte");
 
+  // To a folder, without Ollama: the GGUF under a readable name, plus a Modelfile keeping the template, parameters and licence.
+  const full = fakeRegistry("tiny", "1b", weights, [
+    { mediaType: "application/vnd.ollama.image.params", buf: Buffer.from(JSON.stringify({ stop: ["<|im_end|>", "<|end|>"], temperature: 0.6 })) },
+    { mediaType: "application/vnd.ollama.image.license", buf: Buffer.from("Tiny licence text") },
+    { mediaType: "application/vnd.ollama.image.system", buf: Buffer.from("You are tiny.") },
+  ]);
+  const lf = await lookupOllamaLibrary("tiny:1b", { fetchImpl: full.fetchImpl });
   const folder = await mkdtemp(join(tmpdir(), "halo-ollibf-"));
-  const f = await downloadOption(l, o, { kind: "folder", dir: folder }, { fetchImpl: reg.fetchImpl });
-  assert.deepEqual((await readdir(folder)).filter((n) => !n.startsWith(".")), ["tiny-1b.gguf"]);
+  const f = await downloadOption(lf, lf.options[0]!, { kind: "folder", dir: folder }, { fetchImpl: full.fetchImpl });
+  assert.deepEqual((await readdir(folder)).filter((n) => !n.startsWith(".")).sort(), ["Modelfile", "tiny-1b.gguf", "tiny-1b.template"]);
   assert.deepEqual(await readFile(join(folder, "tiny-1b.gguf")), weights);
+  assert.equal(await readFile(join(folder, "tiny-1b.template"), "utf8"), "{{ .Prompt }}");
+  assert.equal(
+    await readFile(join(folder, "Modelfile"), "utf8"),
+    [
+      "# tiny:1b, saved by Halo Catalog. To use it in Ollama: ollama create tiny:1b -f Modelfile",
+      "FROM ./tiny-1b.gguf",
+      'TEMPLATE """{{ .Prompt }}"""',
+      'SYSTEM """You are tiny."""',
+      'PARAMETER stop "<|im_end|>"',
+      'PARAMETER stop "<|end|>"',
+      "PARAMETER temperature 0.6",
+      'LICENSE """Tiny licence text"""',
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(f.extras, ["Modelfile", "tiny-1b.template"]);
   assert.equal(f.share.kind, "files");
+  assert.deepEqual(f.share.kind === "files" && f.share.fileNames, ["tiny-1b.gguf"]);
+  assert.deepEqual(await readdir(join(folder, ".halo-downloads")).catch(() => []), [], "small layers don't linger in staging");
 
   // A layer type outside the policy: nothing offered, with the reason.
   const odd = fakeRegistry("odd", "latest", weights, [{ mediaType: "application/x-shellscript", buf: Buffer.from("rm -rf /") }]);

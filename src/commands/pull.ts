@@ -9,7 +9,7 @@ import { createEngine, listFlag, WebTorrentEngine, type TorrentEngine } from "..
 import { sha256File } from "../hash.js";
 import { downloadVerified } from "../download.js";
 import { guessLfs, hfHubCache, hfRepoFolderName, installIntoHfCache } from "../hfcache.js";
-import { cleanStaging, installGgufFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
+import { cleanStaging, installGgufFiles, installOllamaAsFiles, installRepoFolder, repoFolderName, stagingDir, type InstallResult, type InstallTarget, type VerifiedGgufFile } from "../install.js";
 import { checkManifestFileOnDisk, licenseIsRedistributable, upstreamOf, verifyManifest, type ManifestFile, type ManifestKind, type SignedManifest } from "../manifest.js";
 import { blobPath, DEFAULT_HOST, formatModelRef, installOllamaModel, MEDIA_MODEL, modelsRoot, parseModelName } from "../ollama.js";
 import { checkGgufWeights, filePrefix, httpPrefix, type PrefixFetcher } from "../ggufcheck.js";
@@ -156,7 +156,7 @@ export function defaultTarget(b: SignedManifest["body"], root: string, hfCache: 
 }
 
 function checkTarget(b: SignedManifest["body"], target: InstallTarget): void {
-  if (b.kind === "ollama" && target.kind !== "ollama") throw new Error(`${b.name} is an Ollama model; it can only be installed into Ollama`);
+  if (b.kind === "ollama" && target.kind === "hf-cache") throw new Error(`${b.name} is an Ollama model: install it into Ollama or save it to a folder (as a GGUF file with a Modelfile)`);
   if (b.kind === "files" && target.kind === "hf-cache") throw new Error(`${b.name} is a GGUF model: install it into Ollama or save it to a folder`);
   if (b.kind === "repo" && target.kind === "ollama") throw new Error(`${b.name} is a ${b.format} model repository: save it to the Hugging Face cache or a folder (Ollama can't load it directly)`);
   if (b.kind === "repo" && target.kind === "hf-cache" && b.upstream?.source !== "huggingface") {
@@ -350,7 +350,19 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
   }
 
   let install: InstallResult;
-  if (b.kind === "ollama") {
+  if (b.kind === "ollama" && target.kind === "folder") {
+    // Without Ollama: the GGUF weights under a readable name, and a Modelfile with Ollama's template and settings.
+    const saved = await installOllamaAsFiles(
+      parseModelName(b.name),
+      b.name,
+      b.files.map((f) => {
+        const digest = `sha256:${f.sha256}`;
+        return { mediaType: f.mediaType, sha256: f.sha256, size: f.size, path: sources.get(digest)!, keepSource: reused.has(digest) };
+      }),
+      target.dir,
+    );
+    install = { target: "folder", where: saved.where };
+  } else if (b.kind === "ollama") {
     await installOllamaModel(opts.root, parseModelName(b.name), b.ollamaManifest, sources, { move: true });
     install = { target: "ollama", where: b.name, runCommand: `ollama run ${b.name}` };
   } else if (b.kind === "files") {
