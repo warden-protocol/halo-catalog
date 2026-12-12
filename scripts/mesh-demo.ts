@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { CatalogEntry, PointsRow } from "../src/api.js";
 import { verifyFilesOnDisk, type SignedManifest } from "../src/manifest.js";
 import { blobPath, listLocalModels, manifestPath, parseModelName } from "../src/ollama.js";
+import { Wallet } from "ethers";
 import { ANVIL_BIN, ANVIL_KEYS, HAS_ANVIL } from "../test/anvil.js";
 
 const MODEL = "demo-tiny:1b";
@@ -117,7 +118,7 @@ async function main() {
   step("Start two independent indexers");
   ix.forEach((url, i) =>
     cli(
-      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", url.split(":").pop()!, "--poll", "500", "--challenge-interval", "3000"],
+      ["indexer", "--rpc", rpc, "--registry", registry, "--db", ":memory:", "--port", url.split(":").pop()!, "--poll", "500", "--challenge-interval", "3000", "--confirmations", "0", "--allow-private-endpoints"],
       {},
       { background: true, tag: `indexer-${i + 1}` },
     ),
@@ -141,17 +142,20 @@ async function main() {
   await cli(["attest", filesId, manifestHash, "--rpc", rpc, "--registry", registry], key(2), { tag: "attest-B" }).done;
 
   step("A and B seed in place and post signed seed claims");
-  const seedA = cli(["seed", "--indexer", ix.join(","), "--port", String(base + 10), "--advertise", "127.0.0.1"], { ...key(1), OLLAMA_MODELS: rootA }, { background: true, tag: "seed-A" });
-  cli(["seed", "--indexer", ix.join(","), "--port", String(base + 11), "--advertise", "127.0.0.1"], { ...key(2), OLLAMA_MODELS: rootB }, { background: true, tag: "seed-B" });
-  const entry = await waitFor("2 seeders in catalog", async () => {
+  const seedA = cli(["seed", "--indexer", ix.join(","), "--port", String(base + 10), "--advertise", "127.0.0.1", "--no-dht"], { ...key(1), OLLAMA_MODELS: rootA }, { background: true, tag: "seed-A" });
+  cli(["seed", "--indexer", ix.join(","), "--port", String(base + 11), "--advertise", "127.0.0.1", "--no-dht"], { ...key(2), OLLAMA_MODELS: rootB }, { background: true, tag: "seed-B" });
+  // Each indexer dials both endpoints and checks they answer with A's and B's wallets, then
+  // challenges them; only then are they counted.
+  const entry = await waitFor("2 proven, challenged seeders in catalog", async () => {
     const cat = await getJson<CatalogEntry[]>(`${ix[1]}/catalog`);
     const e = cat.find((x) => x.filesId === filesId);
     return e && e.seeders >= 2 && e.attesters.length >= 2 ? e : undefined;
   });
   console.log(`  catalog (indexer-2): ${entry.name}  licence ${entry.license}  attesters ${entry.attesters.length}  seeders ${entry.seeders}`);
 
-  step("C pulls the model by name: verify signature + every SHA-256, then install");
-  await cli(["pull", MODEL, "--indexer", ix[1]!, "--port", String(base + 12), "--timeout", "120"], { OLLAMA_MODELS: rootC }, { tag: "pull-C" }).done;
+  step("C trusts A's address, pulls the model by name: verify signature + every SHA-256, then install");
+  const publisherA = new Wallet(ANVIL_KEYS[1]!).address;
+  await cli(["pull", MODEL, "--indexer", ix[1]!, "--port", String(base + 12), "--timeout", "120", "--no-dht", "--trusted", `${publisherA}:Operator A`], { OLLAMA_MODELS: rootC }, { tag: "pull-C" }).done;
   const manifests = (await getJson<{ manifests: SignedManifest[] }>(`${ix[0]}/models/${filesId}`)).manifests;
   const badC = await verifyFilesOnDisk(manifests[0]!, rootC);
   if (badC.length) throw new Error(`C has bad files: ${badC}`);
@@ -160,7 +164,8 @@ async function main() {
   step("A goes offline; D still pulls it, from B alone");
   seedA.child.kill("SIGINT");
   await sleep(1000);
-  await cli(["pull", filesId, "--indexer", ix[0]!, "--port", String(base + 13), "--timeout", "120"], { OLLAMA_MODELS: rootD }, { tag: "pull-D" }).done;
+  // D trusts nobody: not interactive, so it must say so explicitly.
+  await cli(["pull", filesId, "--indexer", ix[0]!, "--port", String(base + 13), "--timeout", "120", "--no-dht", "--allow-unverified"], { OLLAMA_MODELS: rootD }, { tag: "pull-D" }).done;
   const badD = await verifyFilesOnDisk(manifests[0]!, rootD);
   if (badD.length) throw new Error(`D has bad files: ${badD}`);
   console.log(`  D now has: ${(await listLocalModels(rootD)).map((m) => m.name).join(", ")} — all files verified`);
