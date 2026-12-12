@@ -33,8 +33,8 @@ Halo Models lets you share the AI models you already have with other testers, do
   - **Direct link:** paste an https link to a `.gguf` or `.safetensors` file. If the website lists the SHA-256, paste that too.
   Then choose where it goes: **Ollama**, the **Hugging Face cache** (used by transformers, MLX, vLLM and LM Studio) or **a folder**. When it's done, you can share it straight away.
   - Gated models (Llama, Gemma and others) need a Hugging Face token: accept the licence on huggingface.co, then paste a read token in **Settings → Hugging Face**.
-- **Discover.** Models other testers share. Click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
-- **Activity.** Shows what you're sharing and your points. Now and then the network asks you for a random piece of a model you share. Each answer earns points.
+- **Discover.** Models other testers share. **Verified** models come first: someone you trust published them (add publishers in **Settings → Trusted publishers**), or the app checked that their files are exactly the official release on Hugging Face, ModelScope or the Ollama library. Everything else is under **Unverified**: you can still download it, but the app asks first, because anyone can publish anything. **Details** shows who published a model and its chat template. Click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
+- **Activity.** Shows what you're sharing and your points. Now and then the network asks you for a random piece of a model you share. Each answer earns points. Points are capped per internet connection, so several wallets on one connection earn what one does.
 - **Closing the window** doesn't stop sharing. Halo Models stays in the menu bar (the ring icon at the top of the screen). To stop completely, choose **Quit Halo Models** from that menu.
 
 ## Good to know

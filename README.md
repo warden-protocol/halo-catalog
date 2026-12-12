@@ -6,7 +6,7 @@ This runs on its own test mesh and is **separate from production Halo**: nothing
 
 ## Status
 
-Everything below is built and tested: 87 unit and integration tests, plus `npm run mesh`, which runs the full flow end to end with real processes.
+Everything below is built and tested: 109 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
 
 | Piece | Where |
 |---|---|
@@ -123,7 +123,35 @@ There is one single-file torrent per blob, named `sha256-<hex>`. Pointing a torr
 2. **qBittorrent**, over its Web API. qBittorrent is built on libtorrent and supports BitTorrent v2.
 3. **Built-in fallback** (WebTorrent), for users who don't run a torrent client.
 
-Seeding challenges use the standard BitTorrent protocol. The challenger asks the seeder's advertised `ip:port` for a random piece and checks it against the piece hash in the torrent file. This works whichever client the seeder runs.
+Seeding challenges use the standard BitTorrent protocol. The challenger asks the seeder's advertised `ip:port` for a random piece and checks it against the piece hash in the torrent file. This works whichever client the seeder runs. Proving that an endpoint belongs to a wallet needs a BEP 10 extension (below), which only the built-in engine speaks: with Transmission, peers still find you through its DHT, but indexers don't count you as seeding and you earn no points.
+
+**DHT.** The built-in engine joins the mainline DHT (on by default; `--no-dht`, `HALO_MODELS_DHT=0` or the app's Settings turn it off), using the same port number over UDP. Torrents are public, so peers are found with every indexer offline, and a blob can be fetched knowing only its infohash: the metadata comes from peers (BEP 9) and must describe exactly the signed file. `pull --manifest <signed.json>` installs from a manifest file with no indexer at all.
+
+## Trust, verification and abuse resistance
+
+There is no delisting at the protocol level: the registry has no owner, and indexers are dumb, verifiable mirrors. Trust is decided by the app on the user's machine (`src/trust.ts`):
+
+- **Verified** means an address the user trusts published or attested the model (and hasn't revoked it), or this machine itself confirmed that every file is byte-identical to the upstream release the manifest names: Hugging Face (LFS SHA-256 at the signed commit; small files fetched and hashed), ModelScope (its listed SHA-256), or, for an Ollama library model, the library's manifest digests. Results are cached. The indexer's own upstream flag is only a hint. Attester counts are shown but never decide anything, because addresses cost nothing.
+- **Trusted publishers** are a list of addresses with names: in the app's Settings, `HALO_MODELS_TRUSTED` at run time, or `HALO_MODELS_DEFAULT_TRUSTED` (comma-separated `address[:label]`) when the app is built. The repo ships none. The CLI takes `--trusted` or `HALO_MODELS_TRUSTED`.
+- **Unverified** models stay visible (a collapsed section in Discover) and installable, after a confirmation that explains what the signature does and doesn't prove. The CLI asks, or needs `--allow-unverified` when it isn't interactive.
+- **Names and licences can't be taken over**: a model is named by the first trusted publisher's manifest for its files, else by the earliest manifest in chain order (block, log index), never the newest. When manifests for the same files disagree, the app and the indexer say so.
+- **Look-alikes**: names and upstream orgs within one or two edits of a known lab, quantizer or model family, or equal after folding look-alike characters (I/l/1, 0/o, rn/m, vv/w), get a warning (`src/lookalike.ts`, which shares its org list with Hugging Face search).
+- **Revocations** are manifests of kind `"revoke"` with their own EIP-712 primary type, `ModelRevocation(bytes32 manifestHash, bytes32 filesId, string kind, bytes32[] revokes, string reason)`, published with the existing `publish()` call (no contract change). They apply only to manifests signed by the same publisher. Indexers mark those manifests revoked and serve the signed revocations so clients check them; the app shows "Revoked by publisher" and never counts them as verified. `halo-share revoke <filesId> <manifestHash>[,...]`.
+- **Find by hash**: `GET /files/<sha256>` lists every manifest that contains a file; `halo-share find <file|sha256>` and the app's "Check where it comes from" verify each answer and report "Matches official release …" or "No known source".
+- **Chat templates**: the model details show the GGUF's `tokenizer.chat_template`, read from the local copy or from the first pieces of the torrent (each checked against the torrent's piece hashes), and compare it with the upstream release's template (fetched with an HTTP range request), highlighting a difference.
+- **Ollama versions**: installing a GGUF into Ollama warns when Ollama is older than 0.30 (0.35 for split models).
+
+Indexers:
+
+- **Endpoint ownership.** A seed claim no longer reserves an endpoint for whoever posts first. The indexer dials the claimed endpoint and, over the BitTorrent connection, asks for a wallet signature over a fresh nonce (BEP 10 extension `halo_proof`, `src/proof.ts`; message `halo-models endpoint proof\n<JCS {type, version, address, infohash, nonce}>`). Only that wallet's claim is listed or challenged, and it replaces everyone else's claims there. Unproven endpoints are never handed to downloaders, so the indexer can't be used to send clients to someone else's address. Host names are resolved first, and private or loopback addresses are not dialled unless `--allow-private-endpoints` is set (a local test mesh).
+- **Seeders** are counted only when their latest challenge in the last 30 minutes passed (`seeders`); proven but unchallenged ones are reported as `claimedSeeders`.
+- **Points** are capped per hour per wallet and per network of the proven endpoint (/24 for IPv4, /64 for IPv6).
+- **Ordering**: upstream-verified first, then challenge-passed seeders, then name. Each catalog entry lists every manifest with its attesters and revoked flag, so clients apply their own trust.
+- **Rate limits**: per-IP token buckets for writes (`POST /seeds`, `POST /torrents`), probes (`/reach`) and reads, answering 429 with `retry-after`; at most 4 endpoints per wallet and 16 live claims per posting IP; bodies capped at 64 KiB (JSON) and 2 MiB (torrents).
+- **Caller IP**: from the socket; from `CF-Connecting-IP` / `X-Forwarded-For` only when the request comes from loopback (a local tunnel); or, behind a gateway such as a Cloudflare Worker, from `x-halo-client-ip` only when the request also carries `x-halo-proxy-secret` equal to the secret in `--proxy-secret-file <path>` (or `HALO_INDEXER_PROXY_SECRET`), compared in constant time. Without the secret both headers are ignored. Headers are never logged.
+- **Confirmations**: the indexer trails the chain head by `--confirmations` blocks (default 10).
+- **Fingerprints**: `/health` reports `fingerprint` (SHA-256 over the sorted manifest, revocation and attestation hashes up to `fingerprintBlock`, the synced block), and `GET /fingerprint?block=N` gives it at an earlier block. The app compares its indexers at the lowest block they all reached and warns when they disagree; their catalogs are merged by manifest.
+- **Database**: an existing indexer database is migrated in place on start (new columns, the file index filled from stored manifests); no resync is needed. Old seed claims start unproven and are proven again when seeders re-post them (every 5 minutes).
 
 ## Usage
 
@@ -148,7 +176,11 @@ npm run cli -- get modelscope:Qwen/Qwen2.5-0.5B-Instruct --to ~/models
 npm run cli -- get https://example.org/model-Q4_K_M.gguf --sha256 <hex>
 npm run cli -- get hf:org/repo --list                              # what would be downloaded, and what is refused and why
 npm run cli -- publish --repo ~/.cache/huggingface/hub/models--org--name/snapshots/<commit> --license apache-2.0 ...
-npm run cli -- pull org/name --indexer <url> [--hf-cache | --to <folder>] [--no-upstream]
+npm run cli -- pull org/name --indexer <url> [--hf-cache | --to <folder>] [--no-upstream] [--trusted 0x…:Name] [--allow-unverified]
+npm run cli -- pull --manifest signed.json                         # no indexer needed: peers from the DHT, or the upstream
+npm run cli -- find ~/models/model-Q4_K_M.gguf --indexer <url>      # where does this file come from?
+npm run cli -- revoke <filesId> <manifestHash> --rpc <url> --registry <addr> --reason "wrong licence"
+npm run cli -- indexer --rpc <url> --registry <addr> [--confirmations 10] [--proxy-secret-file <path>]
 ```
 
 `get <spec>` is `pull --from <spec>`; targets are `--ollama`, `--hf-cache` or `--to <folder>` (default: Ollama for GGUF, the Hugging Face cache for Hugging Face snapshots). `--upstream` for `publish` also accepts `modelscope:org/repo@<commit>`.
