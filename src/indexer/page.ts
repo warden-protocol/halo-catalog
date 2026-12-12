@@ -15,6 +15,8 @@ import { createHash } from "node:crypto";
  * to fetch a model with the app or the CLI, never to a download.
  */
 
+const LOGO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSIwIDAgNTEyIDUxMiI+CiAgPHRpdGxlPkhBTE8gdG9rZW4gbWFyazwvdGl0bGU+CgogIDxkZWZzPjxjbGlwUGF0aCBpZD0iaGFsby1jbGlwIj48Y2lyY2xlIGN4PSIyNTYuMCIgY3k9IjI1Ni4wIiByPSIyNTYuMCIvPjwvY2xpcFBhdGg+PC9kZWZzPgogIDxjaXJjbGUgY3g9IjI1Ni4wIiBjeT0iMjU2LjAiIHI9IjI1Ni4wIiBmaWxsPSIjMDgwOTBGIi8+CiAgPGcgY2xpcC1wYXRoPSJ1cmwoI2hhbG8tY2xpcCkiIHNoYXBlLXJlbmRlcmluZz0iY3Jpc3BFZGdlcyI+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSIyMjcuODQiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMjUuNjAiIGZpbGw9IiNGRkZGRkYiLz4KICAgIDxyZWN0IHg9IjAuMDAiIHk9IjI1My40NCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIxNS4zNiIgZmlsbD0iI0ZGRTg3OCIvPgogICAgPHJlY3QgeD0iMC4wMCIgeT0iMjY4LjgwIiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkZDODAwIi8+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSIzMDUuNjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRjg0MDAiLz4KICAgIDxyZWN0IHg9IjAuMDAiIHk9IjM0Mi41MyIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0YwMzQyOCIvPgogICAgPHJlY3QgeD0iMC4wMCIgeT0iMzc5LjM5IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRDYxRjhBIi8+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSI0MTYuMjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiM5NjJDQ0QiLz4KICAgIDxyZWN0IHg9IjAuMDAiIHk9IjQ1My4xMiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzNDNDBFMSIvPgogICAgPHJlY3QgeD0iMC4wMCIgeT0iNDg5Ljk4IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMUM4MkYyIi8+CiAgICA8cmVjdCB4PSIwLjAwIiB5PSI1MjYuODUiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMwMEI0RTYiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iMTk4LjY2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjI1LjYwIiBmaWxsPSIjRkZGRkZGIi8+CiAgICA8cmVjdCB4PSIxMDIuNDAiIHk9IjIyNC4yNiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIxNS4zNiIgZmlsbD0iI0ZGRTg3OCIvPgogICAgPHJlY3QgeD0iMTAyLjQwIiB5PSIyMzkuNjIiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRkM4MDAiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iMjc2LjQ4IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkY4NDAwIi8+CiAgICA8cmVjdCB4PSIxMDIuNDAiIHk9IjMxMy4zNCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0YwMzQyOCIvPgogICAgPHJlY3QgeD0iMTAyLjQwIiB5PSIzNTAuMjEiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNENjFGOEEiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iMzg3LjA3IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjOTYyQ0NEIi8+CiAgICA8cmVjdCB4PSIxMDIuNDAiIHk9IjQyMy45NCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzNDNDBFMSIvPgogICAgPHJlY3QgeD0iMTAyLjQwIiB5PSI0NjAuODAiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMxQzgyRjIiLz4KICAgIDxyZWN0IHg9IjEwMi40MCIgeT0iNDk3LjY2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMDBCNEU2Ii8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjE3NC4wOCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIyNS42MCIgZmlsbD0iI0ZGRkZGRiIvPgogICAgPHJlY3QgeD0iMjA0LjgwIiB5PSIxOTkuNjgiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMTUuMzYiIGZpbGw9IiNGRkU4NzgiLz4KICAgIDxyZWN0IHg9IjIwNC44MCIgeT0iMjE1LjA0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkZDODAwIi8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjI1MS45MCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0ZGODQwMCIvPgogICAgPHJlY3QgeD0iMjA0LjgwIiB5PSIyODguNzciIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGMDM0MjgiLz4KICAgIDxyZWN0IHg9IjIwNC44MCIgeT0iMzI1LjYzIiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRDYxRjhBIi8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjM2Mi41MCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzk2MkNDRCIvPgogICAgPHJlY3QgeD0iMjA0LjgwIiB5PSIzOTkuMzYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMzQzQwRTEiLz4KICAgIDxyZWN0IHg9IjIwNC44MCIgeT0iNDM2LjIyIiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMUM4MkYyIi8+CiAgICA8cmVjdCB4PSIyMDQuODAiIHk9IjQ3My4wOSIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzAwQjRFNiIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSIxOTguNjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMjUuNjAiIGZpbGw9IiNGRkZGRkYiLz4KICAgIDxyZWN0IHg9IjMwNy4yMCIgeT0iMjI0LjI2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjE1LjM2IiBmaWxsPSIjRkZFODc4Ii8+CiAgICA8cmVjdCB4PSIzMDcuMjAiIHk9IjIzOS42MiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0ZGQzgwMCIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSIyNzYuNDgiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRjg0MDAiLz4KICAgIDxyZWN0IHg9IjMwNy4yMCIgeT0iMzEzLjM0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRjAzNDI4Ii8+CiAgICA8cmVjdCB4PSIzMDcuMjAiIHk9IjM1MC4yMSIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0Q2MUY4QSIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSIzODcuMDciIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiM5NjJDQ0QiLz4KICAgIDxyZWN0IHg9IjMwNy4yMCIgeT0iNDIzLjk0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjM0M0MEUxIi8+CiAgICA8cmVjdCB4PSIzMDcuMjAiIHk9IjQ2MC44MCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzFDODJGMiIvPgogICAgPHJlY3QgeD0iMzA3LjIwIiB5PSI0OTcuNjYiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMwMEI0RTYiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iMjI3Ljg0IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjI1LjYwIiBmaWxsPSIjRkZGRkZGIi8+CiAgICA8cmVjdCB4PSI0MDkuNjAiIHk9IjI1My40NCIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIxNS4zNiIgZmlsbD0iI0ZGRTg3OCIvPgogICAgPHJlY3QgeD0iNDA5LjYwIiB5PSIyNjguODAiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNGRkM4MDAiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iMzA1LjY2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjRkY4NDAwIi8+CiAgICA8cmVjdCB4PSI0MDkuNjAiIHk9IjM0Mi41MyIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iI0YwMzQyOCIvPgogICAgPHJlY3QgeD0iNDA5LjYwIiB5PSIzNzkuMzkiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiNENjFGOEEiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iNDE2LjI2IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjOTYyQ0NEIi8+CiAgICA8cmVjdCB4PSI0MDkuNjAiIHk9IjQ1My4xMiIgd2lkdGg9IjEwMi40MCIgaGVpZ2h0PSIzNi44NiIgZmlsbD0iIzNDNDBFMSIvPgogICAgPHJlY3QgeD0iNDA5LjYwIiB5PSI0ODkuOTgiIHdpZHRoPSIxMDIuNDAiIGhlaWdodD0iMzYuODYiIGZpbGw9IiMxQzgyRjIiLz4KICAgIDxyZWN0IHg9IjQwOS42MCIgeT0iNTI2Ljg1IiB3aWR0aD0iMTAyLjQwIiBoZWlnaHQ9IjM2Ljg2IiBmaWxsPSIjMDBCNEU2Ii8+CiAgPC9nPgogIDxjaXJjbGUgY3g9IjI1Ni4wIiBjeT0iMjU2LjAiIHI9IjI0MC4xMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDBCNEU2IiBzdHJva2Utd2lkdGg9IjMxLjc0Ii8+Cjwvc3ZnPg==";
+
 const FONTS_CSS = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Azeret+Mono:wght@400;500;600&display=swap";
 
 const STYLE = String.raw`
@@ -22,6 +24,7 @@ const STYLE = String.raw`
   --paper:#ffffff;--paper-2:#f7f8fa;--line:#e3e7ee;--ink:#08090f;--slate:#4a5162;--muted:#7a8193;
   --blue:#1c64f2;--blue-soft:#e8effe;--ok:#0a7a4b;--ok-soft:#e6f4ed;--warn:#9a5b00;--warn-soft:#fbf1e1;
   --err:#c4261c;--err-soft:#fbe9e7;
+  --ease-out:cubic-bezier(.23,1,.32,1);
   --display:"Archivo",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:"Azeret Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
@@ -42,14 +45,15 @@ button,input,select{font:inherit;color:inherit}
 .ruler{height:3px;opacity:.45;background:linear-gradient(90deg,#ffe878,#ffc800,#ff8400,#f03428,#d61f8a,#962ccd,#3c40e1,#1c82f2,#00b4e6)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 16px}
 header.top{border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:22px 0 6px}
+.brand{display:flex;align-items:center;gap:12px;padding:22px 0 8px}
+.brand a.home{display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none}
+.brand img{width:40px;height:40px;flex:none;border-radius:50%}
 .brand h1{margin:0;font:800 26px/1.1 var(--display);font-stretch:125%;letter-spacing:-.01em}
-.brand h1 a{color:inherit;text-decoration:none}
-.brand .tag{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:3px;padding:4px 6px;text-transform:uppercase;letter-spacing:.06em}
+.brand .subtitle{display:block;margin-top:3px;font:500 12px/1.2 var(--mono);color:var(--muted)}
 .lede{margin:0 0 16px;color:var(--slate);max-width:820px}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));column-gap:18px;border-top:1px solid var(--line)}
 .stat{padding:10px 0 12px;min-width:0}
-.stat .k{display:block;font:500 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.stat .k{display:block;font:500 11.5px/1.4 var(--sans);color:var(--muted)}
 .stat .v{display:block;font:500 14px/1.4 var(--mono);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat .v.ok{color:var(--ok)}
 main{padding:20px 0 64px}
@@ -59,7 +63,7 @@ main{padding:20px 0 64px}
 select{height:38px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:0 8px}
 .filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:16px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-.seg button{border:0;background:var(--paper);padding:6px 11px;cursor:pointer;color:var(--slate);border-right:1px solid var(--line)}
+.seg button{border:0;background:var(--paper);padding:6px 11px;cursor:pointer;color:var(--slate);border-right:1px solid var(--line);transition:background-color 150ms ease,color 150ms ease}
 .seg button:last-child{border-right:0}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
 .check{display:inline-flex;gap:7px;align-items:center;color:var(--slate);cursor:pointer;user-select:none}
@@ -68,7 +72,10 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media (max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
 .row{display:block;border:1px solid var(--line);border-radius:8px;padding:12px 14px;color:inherit;background:var(--paper);min-width:0}
-.row:hover{text-decoration:none;border-color:var(--slate)}
+.row{transition:border-color 150ms ease,transform 160ms var(--ease-out)}
+.row:active{transform:scale(.99)}
+.row:hover{text-decoration:none}
+@media (hover:hover) and (pointer:fine){.row:hover{border-color:var(--slate)}}
 .row .name{font:500 14px/1.35 var(--mono);overflow-wrap:anywhere}
 .author{color:var(--muted)}
 .row .meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font:12px/1.4 var(--mono);color:var(--slate)}
@@ -84,7 +91,7 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .seeded{color:var(--ok)}
 .empty,.note{color:var(--slate);border:1px dashed var(--line);border-radius:8px;padding:28px;text-align:center}
 .err{color:var(--err)}
-.back{display:inline-block;margin-bottom:14px;font:500 12px/1 var(--mono)}
+.back{display:inline-flex;align-items:center;gap:4px;margin-bottom:14px;font:500 13px/1 var(--sans)}
 .title{font:700 24px/1.2 var(--display);font-stretch:112%;margin:0;overflow-wrap:anywhere}
 .title .author{font-weight:500}
 .sub{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0 0;color:var(--slate);font:12.5px/1.5 var(--mono)}
@@ -97,7 +104,7 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .more summary:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .more[open] summary{border-bottom:1px solid var(--line)}
 .card{border:1px solid var(--line);border-radius:8px;background:var(--paper);margin-bottom:16px;min-width:0}
-.card h2{margin:0;padding:11px 14px;border-bottom:1px solid var(--line);font:600 12px/1.3 var(--display);font-stretch:118%;text-transform:uppercase;letter-spacing:.06em;color:var(--slate);display:flex;justify-content:space-between;gap:8px}
+.card h2{margin:0;padding:11px 14px;border-bottom:1px solid var(--line);font:650 14px/1.3 var(--display);font-stretch:110%;color:var(--ink);display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .card h2 small{font:500 11px/1.3 var(--mono);text-transform:none;letter-spacing:0;color:var(--muted)}
 .card .body{padding:12px 14px}
 .scroll{overflow-x:auto}
@@ -114,9 +121,12 @@ td.nowrap{white-space:nowrap}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;font:12px/1.45 var(--mono)}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;overflow-wrap:anywhere;color:var(--ink)}
-.copy{border:1px solid var(--line);background:var(--paper);border-radius:4px;padding:1px 6px;margin-left:6px;font:500 10.5px/1.6 var(--mono);color:var(--slate);cursor:pointer;vertical-align:1px}
-.copy:hover{border-color:var(--slate);color:var(--ink)}
+.copy{display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);background:var(--paper);border-radius:6px;padding:0;margin-left:6px;color:var(--slate);cursor:pointer;vertical-align:middle;transition:transform 160ms var(--ease-out),border-color 150ms ease,color 150ms ease}
+.copy svg{width:13px;height:13px}
+.copy:active{transform:scale(.94)}
 .copy.done{color:var(--ok);border-color:var(--ok)}
+@media (hover:hover) and (pointer:fine){.copy:hover{border-color:var(--slate);color:var(--ink)}}
+.icon{width:14px;height:14px;flex:none;vertical-align:-2px}
 .addr{white-space:nowrap}
 .get p{margin:0 0 10px;color:var(--slate)}
 .cmd{display:flex;align-items:flex-start;gap:8px;background:var(--paper-2);border:1px solid var(--line);border-radius:6px;padding:9px 10px;font:12px/1.5 var(--mono);margin:0 0 12px}
@@ -135,10 +145,14 @@ footer{border-top:1px solid var(--line);color:var(--muted);font:12px/1.6 var(--m
 footer .wrap{display:flex;flex-wrap:wrap;gap:6px 18px}
 .skeleton{height:68px;border:1px solid var(--line);border-radius:8px;background:linear-gradient(90deg,var(--paper),var(--paper-2),var(--paper));background-size:200% 100%;animation:sh 1.4s linear infinite}
 @keyframes sh{to{background-position:-200% 0}}
-@media (prefers-reduced-motion:reduce){.skeleton{animation:none}}
+.enter{animation:enter 200ms var(--ease-out) both}
+@keyframes enter{from{opacity:0;transform:translateY(6px)}}
+@media (prefers-reduced-motion:reduce){.skeleton{animation:none}.enter{animation:fade 150ms ease both}.row,.copy{transition:border-color 150ms ease,color 150ms ease}.row:active,.copy:active{transform:none}}
+@keyframes fade{from{opacity:0}}
 @media (max-width:560px){
   .toolbar{grid-template-columns:minmax(0,1fr)}
   .brand h1{font-size:22px}
+  .brand img{width:34px;height:34px}
   .count{margin-left:0;width:100%}
   .title{font-size:20px}
 }
@@ -229,13 +243,29 @@ function lastBlock(e) {
   return ms.length ? Math.max(...ms.map((m) => m.blockNumber)) : 0;
 }
 
+// A few drawn icons (static path data only): one stroke weight, currentColor.
+const ICONS = {
+  copy: ["M9 9h10v10H9z", "M5 15V5h10"],
+  check: ["M5 12.5l4.5 4.5L19 7.5"],
+  back: ["M14.5 6l-6 6 6 6"],
+};
+function icon(name, cls) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", cls || "icon");
+  for (const d of ICONS[name]) { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); svg.append(p); }
+  return svg;
+}
 function copyButton(value, label) {
-  const b = h("button", { class: "copy", type: "button", title: "Copy " + (label || "") }, "copy");
+  const name = "Copy " + (label || "");
+  const b = h("button", { class: "copy", type: "button", title: name, "aria-label": name }, icon("copy", ""));
   b.addEventListener("click", async (ev) => {
     ev.preventDefault(); ev.stopPropagation();
-    try { await navigator.clipboard.writeText(value); b.textContent = "copied"; b.classList.add("done"); }
-    catch { b.textContent = "select"; }
-    setTimeout(() => { b.textContent = "copy"; b.classList.remove("done"); }, 1400);
+    try { await navigator.clipboard.writeText(value); b.replaceChildren(icon("check", "")); b.classList.add("done"); b.setAttribute("aria-label", "Copied"); }
+    catch { b.title = "Copying isn't allowed here; select the text instead"; }
+    setTimeout(() => { b.replaceChildren(icon("copy", "")); b.classList.remove("done"); b.setAttribute("aria-label", name); }, 1400);
   });
   return b;
 }
@@ -258,6 +288,7 @@ function renderStats() {
   const hl = state.health; const cat = state.catalog;
   if (!hl) { $stats.append(stat("Indexer", "connecting…")); return; }
   const chain = hl.chainId === 8453 ? "Base" : hl.chainId === 84532 ? "Base Sepolia" : "chain " + hl.chainId;
+  const $sub = document.getElementById("subtitle"); if ($sub) $sub.textContent = "Indexer on " + chain;
   $stats.append(
     stat("Status", hl.ok ? "online" : "degraded", hl.ok ? "ok" : ""),
     stat("Chain", chain),
@@ -401,7 +432,7 @@ function card(title, sub, ...body) {
 
 async function renderModel(filesId) {
   clear($app);
-  const back = h("a", { class: "back", href: BASE }, "← All models");
+  const back = h("a", { class: "back", href: BASE }, icon("back"), "All models");
   back.addEventListener("click", (ev) => { if (ev.metaKey || ev.ctrlKey) return; ev.preventDefault(); navigate(BASE); });
   $app.append(back, h("div", { class: "skeleton" }));
   if (!/^0x[0-9a-f]{64}$/.test(filesId)) { $app.lastChild.replaceWith(h("div", { class: "note" }, "That is not a model id (expected 0x followed by 64 hex characters).")); return; }
@@ -516,7 +547,8 @@ async function renderModel(filesId) {
     h("dt", null, "licence"), h("dd", null, h("span", { text: e.license }), h("span", { class: "muted" }, e.licenseRedistributable ? " · permits redistribution" : " · check before sharing")),
   )));
 
-  $app.lastChild.replaceWith(top, h("div", { class: "detail" },
+  top.classList.add("enter");
+  $app.lastChild.replaceWith(top, h("div", { class: "detail enter" },
     h("div", null, filesCard, histCard),
     h("aside", null, getCard, upCard, seedCard, idCard),
   ));
@@ -561,6 +593,7 @@ const HTML = `<!doctype html>
 <meta name="description" content="Open-weight models published on Base and shared peer to peer. Listed by a Halo Catalog indexer.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Halo Catalog</title>
+<link rel="icon" href="${LOGO}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${FONTS_CSS}">
@@ -569,7 +602,7 @@ const HTML = `<!doctype html>
 <body>
 <div class="ruler" aria-hidden="true"></div>
 <header class="top"><div class="wrap">
-<div class="brand"><h1><a href="/" id="home">Halo Catalog</a></h1><span class="tag">Indexer</span></div>
+<div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Halo Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
 <p class="lede">Open-weight models published on Base and shared peer to peer. This server is one of many indexers: it lists what is on-chain and checks signatures and upstream hashes. Halo hosts no model files.</p>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>
