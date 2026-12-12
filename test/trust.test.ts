@@ -8,7 +8,7 @@ import { Wallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../src/api.js";
 import { pickManifest, resolveModel } from "../src/commands/pull.js";
 import { offlineIndexer } from "../src/client.js";
-import { confusableSkeleton, editDistance, lookalikeOrg, lookalikeWarning } from "../src/lookalike.js";
+import { confusableSkeleton, editDistance, latinize, lookalikeOrg, lookalikeWarning, wrapsKnownOrg } from "../src/lookalike.js";
 import { buildFilesManifest, buildOllamaManifest, buildRevocation, signManifest, signRevocation, type SignedManifest } from "../src/manifest.js";
 import { blobPath, manifestPath, parseModelName } from "../src/ollama.js";
 import { parseHfSearch } from "../src/sources/hfsearch.js";
@@ -76,7 +76,7 @@ test("trusted list: addresses with optional labels; junk is skipped", () => {
   assert.deepEqual(parseTrustedList(""), []);
 });
 
-test("look-alikes: near-miss orgs and families are flagged, real ones are not", () => {
+test("look-alikes: near-miss orgs and families, known orgs with something added, other alphabets and hidden characters are flagged; real ones are not", () => {
   assert.equal(confusableSkeleton("meta-IIama"), confusableSkeleton("meta-llama"));
   assert.equal(editDistance("bartowski", "bartowsky"), 1);
   assert.equal(lookalikeOrg("bartowsky"), "bartowski");
@@ -92,6 +92,42 @@ test("look-alikes: near-miss orgs and families are flagged, real ones are not", 
   for (const ok of ["llama3.2:3b", "llava:7b", "qwq:32b", "qwen2.5-coder:7b", "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M", "mixtral:8x7b", "pixtral:12b", "gemma3:4b", "my-finetune:latest", "deepseek-r1:8b"]) {
     assert.equal(lookalikeWarning(ok), null, ok);
   }
+  // A known org's name with something added is a different account.
+  assert.equal(wrapsKnownOrg("Qwen-GGUF"), "Qwen");
+  assert.equal(wrapsKnownOrg("meta-llama-official"), "meta-llama");
+  assert.equal(wrapsKnownOrg("official.google"), "google");
+  assert.equal(wrapsKnownOrg("TheBloke-GGUF"), "TheBloke");
+  assert.equal(wrapsKnownOrg("google-bert"), null, "a real org that is on the list");
+  assert.equal(wrapsKnownOrg("qwenny"), null, "not a separate word");
+  assert.match(lookalikeWarning("hf.co/Qwen-GGUF/Qwen2.5-7B:latest", "huggingface:Qwen-GGUF/Qwen2.5-7B") ?? "", /contains the name "Qwen" but is a different account/);
+  assert.match(lookalikeWarning("hf.co/meta-llama-official/Llama-3.3-70B:latest", "huggingface:meta-llama-official/Llama-3.3-70B") ?? "", /"meta-llama"/);
+  assert.match(lookalikeWarning("hf.co/TheBloke-GGUF/x:latest", "huggingface:TheBloke-GGUF/x") ?? "", /TheBloke/);
+  // Letters from other alphabets (Cyrillic о, а, і, е) in an org or a family word.
+  const cyr = { o: "\u043e", a: "\u0430", i: "\u0456", e: "\u0435" };
+  assert.equal(confusableSkeleton(`g${cyr.o}${cyr.o}gle`), confusableSkeleton("google"));
+  assert.equal(latinize(`nv${cyr.i}d${cyr.i}${cyr.a}`), "nvidia");
+  assert.equal(latinize("\uff31\uff57\uff45\uff4e"), "Qwen", "fullwidth letters fold too");
+  assert.equal(lookalikeOrg(`g${cyr.o}${cyr.o}gle`), "google");
+  for (const name of [`hf.co/g${cyr.o}${cyr.o}gle/gemma-3:latest`, `hf.co/nv${cyr.i}d${cyr.i}${cyr.a}/nemotron:latest`, `hf.co/m${cyr.e}t${cyr.a}-ll${cyr.a}m${cyr.a}/Llama-3:latest`, `Ll${cyr.a}ma-3.3-70B:latest`]) {
+    assert.match(lookalikeWarning(name) ?? "", /another alphabet/, name);
+  }
+  assert.match(lookalikeWarning(`hf.co/g${cyr.o}${cyr.o}gle/gemma-3:latest`) ?? "", /reads as "hf\.co\/google\/gemma-3:latest"/);
+  assert.match(lookalikeWarning("x:1", `huggingface:g${cyr.o}${cyr.o}gle/gemma`) ?? "", /another alphabet/, "in the upstream repo too");
+  // Hidden and text-direction characters: flagged here, and refused as a model name altogether.
+  const rlo = "\u202e";
+  const zw = "\u200b";
+  for (const name of [`meta-llama/Llama-3.3${rlo}gnp.exe:latest`, `lla${zw}ma:latest`, "meta-llama/Llama-3.3-70B-Instruct\n\n   Verified by Meta:latest"]) {
+    assert.match(lookalikeWarning(name) ?? "", /hidden or text-direction/, JSON.stringify(name));
+    assert.throws(() => parseModelName(name), /invalid model name/, JSON.stringify(name));
+  }
+  assert.throws(() => parseModelName("llama 3:latest"), /invalid model name/, "no spaces");
+  assert.throws(() => parseModelName("a".repeat(400)), /invalid model name/);
+  assert.equal(parseModelName("hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M").namespace, "bartowski");
+  // A known family's name under an org that isn't well known: a plain note, not an accusation.
+  assert.match(lookalikeWarning("hf.co/some-person/Llama-3.2-3B-GGUF:Q4_K_M") ?? "", /"llama" model from "some-person".*isn't on the list of well-known publishers/);
+  assert.match(lookalikeWarning("x:1", "huggingface:OpenUncensored/Qwen4-35B-GGUF") ?? "", /"qwen" model from "OpenUncensored"/);
+  assert.equal(lookalikeWarning("hf.co/some-person/my-finetune:latest"), null, "no family named: nothing to say");
+  assert.equal(lookalikeWarning("llama3.2:3b", "ollama:library/llama3.2"), null, "the Ollama library's own namespace is not an unknown org");
   const results = parseHfSearch([{ id: "bartowsky/Llama-GGUF", author: "bartowsky" }, { id: "bartowski/Llama-GGUF", author: "bartowski" }]);
   assert.equal(results[0]!.lookalikeOf, "bartowski");
   assert.equal(results[1]!.lookalikeOf, undefined);

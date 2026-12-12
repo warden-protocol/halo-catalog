@@ -69,12 +69,14 @@ export function modelsRoot(): string {
 
 /** Parse "llama3.2", "llama3.2:3b", "user/model:tag" or "host/ns/model:tag". */
 export function parseModelName(name: string): ModelRef {
+  if (typeof name !== "string" || name.length > 300) throw new Error("invalid model name");
   const colon = name.lastIndexOf(":");
   const slashAfterColon = colon >= 0 && name.indexOf("/", colon) >= 0;
   const [path, tag] = colon >= 0 && !slashAfterColon ? [name.slice(0, colon), name.slice(colon + 1)] : [name, "latest"];
   const parts = path.split("/");
   for (const p of [...parts, tag]) {
-    if (!p || p === "." || p === ".." || /[\\\0]/.test(p)) throw new Error(`invalid model name: ${name}`);
+    // No backslashes, control characters (newlines included), spaces, or invisible and text-direction characters.
+    if (!p || p === "." || p === ".." || /[\\\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\s]/.test(p)) throw new Error(`invalid model name: ${JSON.stringify(name.slice(0, 80))}`);
   }
   if (parts.length === 1) return { host: DEFAULT_HOST, namespace: DEFAULT_NAMESPACE, model: parts[0]!, tag };
   if (parts.length === 2) return { host: DEFAULT_HOST, namespace: parts[0]!, model: parts[1]!, tag };

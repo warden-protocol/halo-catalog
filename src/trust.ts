@@ -329,7 +329,7 @@ export function assess(detail: ModelDetail, filesId: string, trusted: TrustMap, 
     upstream,
     revoked,
     publishersDisagree: names.size > 1,
-    lookalike: manifest ? lookalikeWarning(manifest.body.name, up?.repo) : null,
+    lookalike: manifest ? lookalikeWarning(manifest.body.name, up ? `${up.source}:${up.repo}` : null) : null,
     manifest,
   };
 }
