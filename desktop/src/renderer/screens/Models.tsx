@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { BalanceInfo, LocalModel, ModelSource, OllamaStatus, SourceView, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Toggle } from "../ui.js";
 import { ReachPanel, useReach } from "../reach.js";
+import { exactTime, TxLink } from "./catalogParts.js";
 
 export const LICENSES = [
   "llama3.3",
@@ -104,6 +105,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                     </span>
                   </div>
                 )}
+                <ChainLine m={m} />
                 <AddSourceLine m={m} onAdd={() => setAdding(m.id)} />
                 <SourceCheck id={m.id} />
               </div>
@@ -233,6 +235,26 @@ function sourceLabel(source: ModelSource): string {
   if (source === "huggingface") return "From Hugging Face";
   if (source === "folder") return "Model file";
   return "Ollama";
+}
+
+/** The transaction that proves it was published from here: just sent, or listed by the indexer. */
+function ChainLine({ m }: { m: LocalModel }) {
+  if (m.sentTx) {
+    return (
+      <div className="row-sub small" data-sent-tx={m.sentTx.txHash}>
+        <span className="ok">{m.sentTx.kind === "source" ? "Source published on Base." : "Published on Base."}</span>
+        <TxLink tx={m.sentTx} />
+        <span className="muted"> The indexer lists it in about a minute.</span>
+      </div>
+    );
+  }
+  if (!m.proof) return null;
+  return (
+    <div className="row-sub small muted" data-proof={m.proof.txHash}>
+      You published it on Base{exactTime(m.proof.blockTime) ? ` · ${exactTime(m.proof.blockTime)}` : ""}
+      <TxLink tx={m.proof} />
+    </div>
+  );
 }
 
 function StatusLine({ m }: { m: LocalModel }) {

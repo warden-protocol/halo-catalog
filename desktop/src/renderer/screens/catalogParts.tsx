@@ -1,6 +1,7 @@
 // Pieces shared by the Halo Catalog list and a model's page.
-import type { CatalogItem, DownloadStatus, MemoryFit, TrustLevel } from "../../shared/api.js";
-import { formatBytes, shortAddress, timeAgo } from "../ui.js";
+import type { CatalogItem, ChainTxView, DownloadStatus, MemoryFit, ProofView, TrustLevel } from "../../shared/api.js";
+import { useEffect, useState } from "react";
+import { api, CopyButton, formatBytes, shortAddress, timeAgo } from "../ui.js";
 
 export type Format = CatalogItem["format"];
 
@@ -147,4 +148,115 @@ export function phaseLabel(d: DownloadStatus): string {
 
 export function isRunning(d: DownloadStatus | undefined): boolean {
   return !!d && d.phase !== "done" && d.phase !== "error";
+}
+
+// ── On-chain proof ──────────────────────────────────────────────────────────
+
+/** Exact local date and time of a block ("12 Dec 2026, 14:02:11 CET"), or null. */
+export function exactTime(unixSeconds: number | null | undefined): string | null {
+  if (typeof unixSeconds !== "number" || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return null;
+  return new Date(unixSeconds * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+}
+
+export function shortHash(h: string): string {
+  return h.length > 14 ? `${h.slice(0, 6)}…${h.slice(-4)}` : h;
+}
+
+/** Open a Basescan page through the main process (which refuses anything but a Basescan tx or address page). */
+export function openExplorer(url: string | null): void {
+  if (url) void api().openExplorer(url).catch(() => undefined);
+}
+
+/** "Transaction 0x1234…abcd  Copy  View on Base". */
+export function TxLink({ tx, label = "Transaction" }: { tx: ChainTxView; label?: string | null }) {
+  return (
+    <span className="tx-link" data-tx={tx.txHash}>
+      {label && <span className="muted">{label} </span>}
+      <code title={tx.txHash}>{shortHash(tx.txHash)}</code>
+      <CopyButton text={tx.txHash} label="Copy" />
+      {tx.url && (
+        <button type="button" className="link small" data-action="open-explorer" title={tx.url} onClick={() => openExplorer(tx.url)}>
+          View on Base
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** When it happened on-chain: the exact block time, else the block number. */
+export function ChainTime({ tx }: { tx: ChainTxView }) {
+  const t = exactTime(tx.blockTime);
+  if (t) return <span title={tx.blockNumber !== null ? `Block ${tx.blockNumber.toLocaleString("en-US")}` : undefined}>{t}</span>;
+  return tx.blockNumber !== null ? <span className="muted">block {tx.blockNumber.toLocaleString("en-US")}</span> : null;
+}
+
+/** "On-chain proof · Published on Base · <exact time> · Transaction 0x… · View on Base". */
+export function ProofLine({ proof, lead = "Published on Base" }: { proof: ProofView; lead?: string }) {
+  return (
+    <div className="proof-line small" data-proof={proof.txHash}>
+      <strong>On-chain proof</strong>
+      <span>{lead}</span>
+      <ChainTime tx={proof} />
+      <TxLink tx={proof} />
+    </div>
+  );
+}
+
+/** A Basescan page on Base or Base Sepolia, built only from a valid hash or address (the main process checks again). */
+export function explorerUrl(chainId: number | null, kind: "tx" | "address", value: string | null | undefined): string | null {
+  const base = chainId === 8453 ? "https://basescan.org" : chainId === 84532 ? "https://sepolia.basescan.org" : null;
+  if (!base || typeof value !== "string" || !(kind === "tx" ? /^0x[0-9a-fA-F]{64}$/ : /^0x[0-9a-fA-F]{40}$/).test(value)) return null;
+  return `${base}/${kind}/${kind === "tx" ? value.toLowerCase() : value}`;
+}
+
+let chainOnce: Promise<number | null> | null = null;
+/** The chain for Basescan links (asked once per session; null until known or when not Base). */
+export function useChainId(): number | null {
+  const [id, setId] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    chainOnce ??= api()
+      .chainId()
+      .catch(() => null)
+      .then((c) => {
+        if (!c) chainOnce = null; // ask again next time
+        return c;
+      });
+    void chainOnce.then((c) => alive && setId(c));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return id;
+}
+
+/** An address: its short form opens its Basescan page (when the chain has one), with a copy button. Plain text if malformed. */
+export function AddressLink({ address, label, copy = true }: { address: string; label?: string | null; copy?: boolean }) {
+  const url = explorerUrl(useChainId(), "address", address);
+  const text = label || shortAddress(address);
+  return (
+    <span className="address-link" data-address={address}>
+      {url ? (
+        <button type="button" className="link small mono" data-action="open-explorer" data-href={url} title={`${address} · View on Base`} onClick={() => openExplorer(url)}>
+          {text}
+        </button>
+      ) : label ? (
+        <strong title={address}>{label}</strong>
+      ) : (
+        <code title={address}>{text}</code>
+      )}
+      {copy && <CopyButton text={address} label="Copy" />}
+    </span>
+  );
+}
+
+/** "View on Base" for an address or transaction; nothing when the value is malformed or the chain isn't Base. */
+export function ViewOnBase({ kind, value }: { kind: "tx" | "address"; value: string | null | undefined }) {
+  const url = explorerUrl(useChainId(), kind, value?.trim());
+  if (!url) return null;
+  return (
+    <button type="button" className="link small" data-action="open-explorer" data-href={url} title={url} onClick={() => openExplorer(url)}>
+      View on Base
+    </button>
+  );
 }

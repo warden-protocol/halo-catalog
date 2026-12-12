@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
 import { api, Empty, errorText, Notice, Progress } from "../ui.js";
-import { FORMAT_LABEL, type Format, isRunning, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName } from "./catalogParts.js";
+import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
 type Sort = "seeded" | "recent" | "name" | "size";
@@ -290,7 +290,7 @@ function CatalogRow({ item, download, onOpen }: { item: CatalogItem; download?: 
             {item.license}
           </span>
           {by && <span title={item.publisher ?? undefined}>by {by}</span>}
-          {when && <span>{when}</span>}
+          {when && <span title={exactTime(item.proof?.blockTime) ?? undefined}>{when}</span>}
         </span>
         {running && download && (
           <span className="model-row-progress">
@@ -298,6 +298,11 @@ function CatalogRow({ item, download, onOpen }: { item: CatalogItem; download?: 
           </span>
         )}
       </button>
+      {item.proof && (
+        <div className="model-row-proof small muted" data-row-proof>
+          Published on Base{exactTime(item.proof.blockTime) ? ` · ${exactTime(item.proof.blockTime)}` : ""} · <TxLink tx={item.proof} label="tx" />
+        </div>
+      )}
     </li>
   );
 }

@@ -5,7 +5,7 @@ import type { CatalogItem, DownloadStatus, GetTarget, IndexerConsistency, ModelD
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
-import { FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, publishedText, SizeChip, upstreamLabel } from "./catalogParts.js";
+import { AddressLink, ChainTime, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -91,6 +91,7 @@ export function ModelPage({
 
   const params = paramsFromName(item.name, item.upstream, detail?.upstreamRef?.repo);
   const publisher = detail ? { address: detail.publisher, label: detail.publisherTrusted } : item.publisher ? { address: item.publisher, label: item.publisherLabel } : null;
+  const proof = detail?.proof ?? item.proof ?? null;
   const tabs: Array<{ id: PageTab; label: string; count?: number }> = [
     { id: "card", label: "Model card" },
     { id: "files", label: "Files", count: detail?.files.length },
@@ -124,8 +125,7 @@ export function ModelPage({
             <dd>
               {publisher ? (
                 <span className="publisher">
-                  {publisher.label ? <strong>{publisher.label}</strong> : <code title={publisher.address}>{shortAddress(publisher.address)}</code>}
-                  <CopyButton text={publisher.address} label="Copy address" />
+                  <AddressLink address={publisher.address} label={publisher.label} />
                 </span>
               ) : (
                 <span className="muted">unknown</span>
@@ -151,11 +151,12 @@ export function ModelPage({
           </div>
           <div>
             <dt>Published</dt>
-            <dd title={item.publishedBlock !== null ? `Block ${item.publishedBlock}` : undefined}>
+            <dd title={exactTime(proof?.blockTime) ?? (item.publishedBlock !== null ? `Block ${item.publishedBlock}` : undefined)}>
               {item.publishedAt ? timeAgo(item.publishedAt) : detail ? `${timeAgo(detail.createdAt)} (signed)` : publishedText(item) || "—"}
             </dd>
           </div>
         </dl>
+        {proof && <ProofLine proof={proof} />}
       </header>
 
       {item.lookalike && (
@@ -508,7 +509,9 @@ function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetai
         <dt>Licence</dt>
         <dd>{detail.license}</dd>
         <dt>Publisher</dt>
-        <dd>{detail.publisherTrusted ? `${detail.publisherTrusted} (trusted)` : <code>{detail.publisher}</code>}</dd>
+        <dd>
+          <AddressLink address={detail.publisher} label={detail.publisherTrusted ? `${detail.publisherTrusted} (trusted)` : detail.publisher} copy={false} />
+        </dd>
         <dt>Signed</dt>
         <dd>{new Date(detail.createdAt * 1000).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" })}</dd>
       </dl>
@@ -628,6 +631,7 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
           Publishers gave these same files different names or licences. The one shown comes from {detail.reason === "trusted" ? "the publisher you trust" : "the earliest publisher"}.
         </Notice>
       )}
+      <IdentityFacts detail={detail} />
       <h5>
         Signed manifests ({detail.manifests.length}) <span className="muted">· oldest first</span>
       </h5>
@@ -642,11 +646,16 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
             </div>
             <div className="manifest-facts small">
               <span>
-                by {m.publisherTrusted ? <strong>{m.publisherTrusted}</strong> : <code title={m.publisher}>{shortAddress(m.publisher)}</code>}
-                <CopyButton text={m.publisher} label="Copy" />
+                by <AddressLink address={m.publisher} label={m.publisherTrusted} />
               </span>
               <span>licence {m.license}</span>
-              {m.blockNumber !== null && <span>block {m.blockNumber.toLocaleString("en-US")}</span>}
+              {m.tx ? (
+                <span title="When the transaction was included on Base (the chain's clock).">
+                  on Base <ChainTime tx={m.tx} />
+                </span>
+              ) : (
+                m.blockNumber !== null && <span>block {m.blockNumber.toLocaleString("en-US")}</span>
+              )}
               <span title="The date the publisher signed (their claim).">signed {timeAgo(m.createdAt) || "—"}</span>
               {m.upstream && <span>from {m.upstream}</span>}
               {m.attesters > 0 && (
@@ -655,13 +664,65 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
                 </span>
               )}
             </div>
-            {m.revoked && <p className="small warn">Revoked by publisher: {m.revokeReason}</p>}
+            <div className="manifest-facts small" data-manifest-ids>
+              {m.tx && <TxLink tx={m.tx} label="Transaction" />}
+              <span title="Fingerprint of the signed listing (name, licence, files, source); the publisher signs this. Not a transaction hash.">
+                <span className="muted">Listing hash</span> <code>{shortHash(m.manifestHash)}</code>
+                <CopyButton text={m.manifestHash} label="Copy" />
+              </span>
+            </div>
+            {m.revoked && (
+              <p className="small warn">
+                Revoked by publisher: {m.revokeReason}
+                {m.revokeTx && (
+                  <>
+                    {" "}
+                    <ChainTime tx={m.revokeTx} /> <TxLink tx={m.revokeTx} />
+                  </>
+                )}
+              </p>
+            )}
           </li>
         ))}
       </ul>
       <p className="small muted">Vouches from addresses you don't trust are shown for information only: addresses are free, so they never make a model verified.</p>
       {vouch}
     </div>
+  );
+}
+
+/** The publish transaction first (the on-chain proof), then the two fingerprints, each said plainly. */
+function IdentityFacts({ detail }: { detail: ModelDetailView }) {
+  const listing = detail.manifests.find((m) => m.canonical)?.manifestHash ?? detail.vouch.manifestHash;
+  return (
+    <dl className="id-facts small" data-panel="identity">
+      <dt>Publish transaction</dt>
+      <dd data-id="publish-tx">
+        {detail.proof ? (
+          <>
+            <TxLink tx={detail.proof} label={null} />
+            <span className="id-help">
+              The on-chain proof: the Base transaction that first published this listing
+              {exactTime(detail.proof.blockTime) ? `, on ${exactTime(detail.proof.blockTime)}` : ""}.
+            </span>
+          </>
+        ) : (
+          <span className="muted">The indexer doesn't report it yet.</span>
+        )}
+      </dd>
+      <dt>Files ID</dt>
+      <dd data-id="files-id">
+        <code title={detail.filesId}>{shortHash(detail.filesId)}</code>
+        <CopyButton text={detail.filesId} label="Copy" />
+        <span className="id-help">Fingerprint of this exact set of files (same files, same ID).</span>
+      </dd>
+      <dt>Listing hash</dt>
+      <dd data-id="listing-hash">
+        <code title={listing}>{shortHash(listing)}</code>
+        <CopyButton text={listing} label="Copy" />
+        <span className="id-help">Fingerprint of the signed listing (name, licence, files, source); the publisher signs this. It is not a transaction hash.</span>
+      </dd>
+    </dl>
   );
 }
 
@@ -706,10 +767,11 @@ function VouchSection({ detail, vouch, vouching, open, onOpen, onCancel, onConfi
         <ul className="vouchers" data-list="vouchers">
           {v.vouchedBy.map((p) => (
             <li key={p.address} className="small" data-voucher={p.address}>
-              {p.label ? <strong>{p.label}</strong> : <code title={p.address}>{shortAddress(p.address)}</code>}
+              <AddressLink address={p.address} label={p.label} copy={false} />
               {p.trusted && <span className="badge badge-verified">Trusted</span>}
               {p.you && <span className="pill">You</span>}
               {p.pending && <span className="pill" title="Confirmed on Base; the indexer hasn't listed it yet.">Pending confirmation</span>}
+              {p.tx && <TxLink tx={p.tx} label={null} />}
             </li>
           ))}
           {v.others > 0 && (
@@ -720,6 +782,11 @@ function VouchSection({ detail, vouch, vouching, open, onOpen, onCancel, onConfi
         </ul>
       )}
       {mineNow?.phase === "error" && <Notice tone="error">{mineNow.message}</Notice>}
+      {mineNow?.phase === "done" && mineNow.txHash && (
+        <p className="small ok" data-vouch-done>
+          Vouch confirmed on Base. <TxLink tx={{ txHash: mineNow.txHash, url: mineNow.txUrl ?? null, blockNumber: null, blockTime: null }} />
+        </p>
+      )}
       {vouching && mineNow && (
         <p className="small busy-text" data-vouch-phase={mineNow.phase}>
           {vouchPhaseText(mineNow)}

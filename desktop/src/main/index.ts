@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type VouchStatus } from "../shared/api.js";
-import { Core, hubLink } from "./core.js";
+import { Core, explorerLink, hubLink } from "./core.js";
 import { TokenStore } from "./secrets.js";
 import { SettingsStore, syncsToICloud } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
@@ -345,6 +345,13 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     if (!url) throw new Error("Only Hugging Face, ModelScope and Ollama library links open from here.");
     await shell.openExternal(url);
   });
+  handle(IPC.openExplorer, async (raw) => {
+    // Only a Basescan transaction (0x + 64 hex) or address (0x + 40 hex) page.
+    const url = typeof raw === "string" ? explorerLink(raw) : null;
+    if (!url) throw new Error("Only Basescan transaction and address pages open from here.");
+    await shell.openExternal(url);
+  });
+  handle(IPC.chainId, () => core.linkChainId());
   handle(IPC.findSource, (id) => {
     if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
     return core.findSource(id);

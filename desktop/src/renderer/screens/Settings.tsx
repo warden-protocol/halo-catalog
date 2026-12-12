@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BackupInfo, DetectedFolder, Settings, TrustedPublisher, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, errorText, Notice } from "../ui.js";
+import { ViewOnBase } from "./catalogParts.js";
 
 export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
   const [form, setForm] = useState<Settings | null>(null);
@@ -74,7 +75,9 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           <label className="field">
             <span>Registry address</span>
             <input value={form.registry} placeholder="0x…" onChange={(e) => set({ registry: e.target.value })} name="registry" />
-            <small>The on-chain list of published models. Only needed to share models that are new to the network.</small>
+            <small>
+              The on-chain list of published models. Only needed to share models that are new to the network. <ViewOnBase kind="address" value={form.registry} />
+            </small>
           </label>
         </fieldset>
 
@@ -206,6 +209,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           <div className="address">
             <code>{wallet.address}</code>
             <CopyButton text={wallet.address} label="Copy address" />
+            <ViewOnBase kind="address" value={wallet.address} />
           </div>
         )}
         <p className="small muted">
@@ -407,7 +411,7 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
                   )}
                 </div>
                 <div className="row-sub small muted">
-                  <code>{t.address}</code>
+                  <code>{t.address}</code> <ViewOnBase kind="address" value={t.address} />
                 </div>
               </div>
               <button type="button" className="btn btn-ghost btn-small" onClick={() => void onSave(trusted.filter((x) => x.address !== t.address))}>

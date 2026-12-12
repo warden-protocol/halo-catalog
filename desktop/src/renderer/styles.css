@@ -2066,3 +2066,80 @@ details summary {
 .panel small {
   overflow-wrap: anywhere;
 }
+
+/* On-chain proof: the publish transaction, its exact time and a Basescan link */
+.proof-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 10px;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.proof-line strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tx-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tx-link code {
+  font-family: var(--mono);
+}
+.tx-link .btn-small {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+.id-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0 0 18px;
+}
+.id-facts dt {
+  font-family: var(--mono);
+  color: var(--slate);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding-top: 3px;
+}
+.id-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.id-facts dd > code {
+  font-family: var(--mono);
+  margin-right: 6px;
+}
+.id-help {
+  display: block;
+  margin-top: 2px;
+  color: var(--slate);
+  font-size: 12px;
+}
+.row-sub .tx-link {
+  margin-left: 4px;
+}
+.model-row-proof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 0 16px 12px;
+  margin-top: -4px;
+  font-variant-numeric: tabular-nums;
+}
+.address-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.link.mono {
+  font-family: var(--mono);
+}

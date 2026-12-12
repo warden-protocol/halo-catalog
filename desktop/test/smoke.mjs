@@ -17,6 +17,7 @@ const here = new URL(".", import.meta.url).pathname;
 const pkg = JSON.parse((await import("node:fs")).readFileSync(join(here, "../package.json"), "utf8"));
 buildSync({ absWorkingDir: join(here, ".."), entryPoints: ["test/smoke-manifests.ts"], outfile: "dist-test/smoke-manifests.mjs", bundle: true, platform: "node", format: "esm", target: "node22", external: Object.keys(pkg.dependencies), logLevel: "warning" });
 const mdBundle = buildSync({ absWorkingDir: join(here, ".."), entryPoints: ["src/renderer/markdown.tsx"], bundle: true, write: false, platform: "browser", format: "iife", globalName: "__hmMarkdown", target: "chrome130", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "warning" }).outputFiles[0].text;
+const linkBundle = buildSync({ absWorkingDir: join(here, ".."), stdin: { contents: 'export { explorerUrl } from "./src/renderer/screens/catalogParts.tsx";', resolveDir: join(here, ".."), loader: "ts" }, bundle: true, write: false, platform: "browser", format: "iife", globalName: "__hmLinks", target: "chrome130", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "warning" }).outputFiles[0].text;
 const { makeSmokeManifests } = await import(join(here, "../dist-test/smoke-manifests.mjs"));
 const signed = await makeSmokeManifests(Math.floor(Date.now() / 1000) - 3 * 86400);
 
@@ -48,6 +49,12 @@ const entry = (filesId, name, extra = {}) => ({
   filesId, name, license: "llama3.2", licenseRedistributable: true, totalSize: 1234567, manifestHash: "0x" + "00".repeat(32),
   publishers: ["0x1"], attesters: ["0x1"], upstreamVerified: null, seeders: 2, ...extra,
 });
+// On-chain proof: the publish transactions the fake indexer reports.
+const PROOF_TXS = ["0x" + "ab".repeat(32), "0x" + "cd".repeat(32)];
+const PROOF_TIME = Math.floor(Date.now() / 1000) - 2 * 86400;
+const OWN_MANIFEST = "0x" + "ee".repeat(32);
+const OWN_TX = "0x" + "ef".repeat(32);
+let walletAddress = null;
 const remoteEntry = entry(remoteId, remoteName, {
   kind: "files",
   manifestHash: signed.manifests[0].manifestHash,
@@ -55,7 +62,8 @@ const remoteEntry = entry(remoteId, remoteName, {
   publishers: [TRUSTED, signed.other],
   seeders: 5,
   publishersDisagree: true,
-  manifests: signed.manifests.map((m, i) => ({ manifestHash: m.manifestHash, publisher: m.body.publisher, name: m.body.name, license: m.body.license, blockNumber: 10 + i, logIndex: 0, revoked: false, attesters: [] })),
+  manifests: signed.manifests.map((m, i) => ({ manifestHash: m.manifestHash, publisher: m.body.publisher, name: m.body.name, license: m.body.license, blockNumber: 10 + i, logIndex: 0, revoked: false, attesters: [], txHash: PROOF_TXS[i], blockTime: PROOF_TIME + i * 2, sender: m.body.publisher })),
+  proof: { manifestHash: signed.manifests[0].manifestHash, txHash: PROOF_TXS[0], blockNumber: 10, blockTime: PROOF_TIME, publisher: signed.manifests[0].body.publisher, sender: signed.manifests[0].body.publisher },
 });
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
@@ -65,12 +73,16 @@ const server = createServer((req, res) => {
     const all = [
       remoteEntry,
     ];
-    if (localFilesId) all.push(entry(localFilesId, "tiny:latest", { upstreamVerified: true }));
+    if (localFilesId) {
+      // Published from this app's wallet: My models shows its publish transaction.
+      const own = walletAddress ? { manifestHash: OWN_MANIFEST, manifests: [{ manifestHash: OWN_MANIFEST, publisher: walletAddress, name: "tiny:latest", license: "llama3.2", blockNumber: 20, logIndex: 0, revoked: false, attesters: [], txHash: OWN_TX, blockTime: PROOF_TIME, sender: walletAddress }] } : {};
+      all.push(entry(localFilesId, "tiny:latest", { upstreamVerified: true, ...own }));
+    }
     const q = url.searchParams.get("q");
     return json(200, q ? all.filter((e) => e.name.includes(q)) : all);
   }
   if (url.pathname.toLowerCase() === `/models/${remoteId}`) {
-    return json(200, { entry: remoteEntry, manifests: signed.manifests, revocations: [], seeders: [{ address: TRUSTED, endpoint: "127.0.0.1:9", lastSeen: 1, infohashes: ["a".repeat(40)], passedAt: 1 }], torrents: [] });
+    return json(200, { entry: remoteEntry, manifests: signed.manifests, revocations: [], seeders: [{ endpoint: "127.0.0.1:9", infohashes: ["a".repeat(40)], passed: true }], torrents: [] });
   }
   if (url.pathname.startsWith("/models/")) return json(404, { error: "unknown model" });
   if (url.pathname === "/points") return json(200, []);
@@ -130,6 +142,7 @@ async function shot(wc, name) {
 
 /** The Halo Catalog: list, filters, a model page with its tabs and download panel, and back. */
 async function catalogScreens(wc, js) {
+  const wallet0 = walletAddress;
   const remote = `[data-files-id="${remoteId}"]`;
   const local = `[data-files-id="${localFilesId}"]`;
   await click(js, "[data-tab=discover]");
@@ -138,7 +151,8 @@ async function catalogScreens(wc, js) {
   assert.equal(await text(js, `${remote} .name-org`), "testorg/", "Hugging Face style org/name");
   assert.equal(await text(js, `${remote} .name-base`), "remote-model-7b-gguf:Q4_K_M");
   assert.equal(await text(js, `${local} .name-org`), null, "Ollama names shown as they are");
-  assert.match(await text(js, `${remote} .model-row-meta`), /GGUF.*7B.*5 sharing.*llama3\.2.*by Test Lab/);
+  assert.match(await text(js, `${remote} .model-row-meta`), /GGUF.*7B.*5 sharing.*llama3\.2.*by Test Lab.*published 2 d ago/);
+  assert.match(await text(js, `${remote} [data-row-proof]`), /Published on Base.*tx.*0xabab…abab.*View on Base/);
   assert.ok(await js(`!!document.querySelector(${q(`${remote} .size-chip`)}).className.match(/size-(fits|tight|too-big)/)`), "size chip coloured by fit");
   assert.equal(await count(js, "[data-list=verified] .model-row"), 1);
   assert.equal(await count(js, "[data-section=unverified] .model-row"), 1);
@@ -161,6 +175,14 @@ async function catalogScreens(wc, js) {
   assert.deepEqual(await js("[...document.querySelectorAll('[data-model-tab]')].map((t) => t.dataset.modelTab)"), ["card", "files", "publishers", "template"]);
   await waitFor(() => js("!!document.querySelector('[data-panel=generated-card]')"), "generated model card (no upstream)");
   assert.match(await text(js, ".model-head-facts"), /Test Lab.*llama3\.2/);
+  // On-chain proof under the header: the first publish transaction, exact time, and View on Base.
+  await waitFor(() => js("!!document.querySelector('.model-head [data-proof]')"), "proof line");
+  assert.equal(await js("document.querySelector('.model-head [data-proof]').dataset.proof"), PROOF_TXS[0]);
+  assert.match(await text(js, ".model-head [data-proof]"), /On-chain proof.*Published on Base.*Transaction.*0xabab…abab.*View on Base/);
+  assert.match(await text(js, ".model-head [data-proof]"), new RegExp(String(new Date(PROOF_TIME * 1000).getFullYear())));
+  assert.equal(await js("document.querySelector('.model-head [data-proof] [data-action=open-explorer]').title"), `https://basescan.org/tx/${PROOF_TXS[0]}`);
+  // The publisher's address opens its Basescan page.
+  assert.match(await js("document.querySelector('.model-head .address-link [data-action=open-explorer]')?.dataset.href ?? ''"), /^https:\/\/basescan\.org\/address\/0x[0-9a-fA-F]{40}$/);
   assert.equal(await count(js, "[data-panel=use] [data-action=download]"), 1);
   assert.deepEqual(await js("[...document.querySelectorAll('[data-panel=use] [data-target]')].map((b) => b.dataset.target)"), ["halo", "ollama", "folder"], "the Halo Catalog folder first; Ollama is optional");
   assert.equal(await js("document.querySelector('[data-panel=use] [data-target][aria-checked=true]').dataset.target"), "halo");
@@ -170,6 +192,11 @@ async function catalogScreens(wc, js) {
   assert.match(await text(js, '[data-file="Remote-Model-7B-Q4_K_M.gguf"]'), /Weights \(GGUF\).*5555555555.*aaaaaaaaaa.*1$/);
   await click(js, "[data-model-tab=publishers]");
   await waitFor(() => js("document.querySelectorAll('[data-list=manifests] li').length === 2"), "publishers tab");
+  // Identity: the publish transaction first, then the two fingerprints, said plainly.
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-panel=identity] dt')].map((d) => d.textContent)"), ["Publish transaction", "Files ID", "Listing hash"]);
+  assert.match(await text(js, "[data-panel=identity] [data-id=publish-tx]"), /0xabab…abab.*View on Base.*on-chain proof/);
+  assert.match(await text(js, "[data-panel=identity] [data-id=listing-hash]"), /not a transaction hash/);
+  assert.match(await text(js, "[data-list=manifests] li:nth-child(2) [data-manifest-ids]"), /Transaction.*0xcdcd…cdcd.*View on Base.*Listing hash/);
   assert.match(await text(js, "[data-panel=details]"), /Verified: published or vouched for by Test Lab/);
   assert.match(await text(js, "[data-panel=details]"), /different names or licences/);
   // Vouching: who vouched, and why this app can't vouch here (no registry configured in this test).
@@ -211,6 +238,39 @@ async function catalogScreens(wc, js) {
   assert.ok(html.includes("<table") && html.includes("<h1>"), "markdown renders");
   assert.match(await js("window.haloModels.openHubLink('https://evil.example/').then(() => 'opened', (e) => e.message)"), /Only Hugging Face/);
   assert.match(await js("window.haloModels.openHubLink('http://huggingface.co/x').then(() => 'opened', (e) => e.message)"), /Only Hugging Face/);
+  // The page builds Basescan links only from valid values; anything malformed stays plain text.
+  assert.deepEqual(
+    await js(`${linkBundle}; [
+      __hmLinks.explorerUrl(8453, "address", ${q(wallet0)}),
+      __hmLinks.explorerUrl(84532, "tx", ${q("0x" + "AB".repeat(32))}),
+      __hmLinks.explorerUrl(8453, "address", "0x1234"),
+      __hmLinks.explorerUrl(8453, "tx", ${q("0x" + "ab".repeat(31))}),
+      __hmLinks.explorerUrl(8453, "address", ${q(wallet0 + "?x")}),
+      __hmLinks.explorerUrl(31337, "address", ${q(wallet0)}),
+    ]`),
+    [`https://basescan.org/address/${wallet0}`, `https://sepolia.basescan.org/tx/0x${"ab".repeat(32)}`, null, null, null, null],
+  );
+  // The Basescan opener refuses anything but a Basescan transaction or address page (valid ones aren't opened in a test).
+  const tx64 = "ab".repeat(32);
+  for (const bad of [
+    "https://evil.example/tx/0x" + tx64,
+    "http://basescan.org/tx/0x" + tx64,
+    "https://basescan.org.evil.example/tx/0x" + tx64,
+    "https://evil.basescan.org/tx/0x" + tx64,
+    "https://basescan.org/tx/0x" + tx64 + "?q=1",
+    "https://basescan.org/tx/0x" + tx64 + "#x",
+    "https://basescan.org/tx/0x" + tx64.slice(2),
+    "https://basescan.org/tx/0x" + tx64 + "/../../x",
+    "https://basescan.org/address/0x1234",
+    "https://user@basescan.org/tx/0x" + tx64,
+    "https://basescan.org:8443/tx/0x" + tx64,
+    "https://basescan.org/token/0x" + "12".repeat(20),
+    "javascript:alert(1)",
+    "https://huggingface.co/org/repo",
+  ]) {
+    assert.match(await js(`window.haloModels.openExplorer(${q(bad)}).then(() => 'opened', (e) => e.message)`), /Only Basescan/, bad);
+  }
+  assert.equal(await js("window.haloModels.chainId()"), 8453);
   assert.match(await js(`window.haloModels.modelReadme(${q(remoteId)}).then((r) => JSON.stringify(r))`), /"upstream":null/);
 }
 
@@ -249,6 +309,7 @@ async function run(win) {
   assert.match(await text(js, "#first-run h1"), /Welcome to Halo Catalog/);
   assert.match(await text(js, "[data-step=ollama] .step-title"), /Ollama \(optional\)/);
   const wallet = await js("window.haloModels.wallet()");
+  walletAddress = wallet.address;
   assert.match(wallet.address, /^0x[0-9a-fA-F]{40}$/);
   assert.equal(wallet.keychainProtected, false);
   await waitFor(() => js("!document.querySelector('#get-started').disabled"), "Get started enabled");
@@ -292,6 +353,10 @@ async function run(win) {
   const activity = await js("window.haloModels.activity()");
   assert.deepEqual(activity.points, { points: 0, passed: 0, failed: 0 });
   const settings = await js("window.haloModels.getSettings()");
+  // Settings: the app wallet's address opens its Basescan page.
+  await js("document.querySelector('[data-tab=settings]').click()");
+  await waitFor(() => js("!!document.querySelector('.address [data-action=open-explorer]')"), "wallet address links to Basescan");
+  assert.equal(await js("document.querySelector('.address [data-action=open-explorer]').dataset.href"), `https://basescan.org/address/${wallet.address}`);
   assert.deepEqual(settings.indexers, [indexerUrl]);
   assert.deepEqual(settings.trusted, [{ address: TRUSTED, label: "Test Lab", builtIn: true }]);
   assert.equal(settings.dht, true);
@@ -396,6 +461,10 @@ async function run(win) {
   assert.equal(await js("document.getElementById('content').scrollTop"), 0, "a new section opens at the top");
   await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }))");
   await waitFor(() => js("document.querySelector('[data-tab=models]').classList.contains('active')"), "⌘1 opens My models");
+  // My models: a model this wallet published shows its publish transaction.
+  await waitFor(() => js(`!!document.querySelector('[data-model="${fixture.name}"] [data-proof]')`), "own publish transaction in My models");
+  assert.equal(await js(`document.querySelector('[data-model="${fixture.name}"] [data-proof]').dataset.proof`), OWN_TX);
+  assert.match(await text(js, `[data-model="${fixture.name}"] [data-proof]`), /You published it on Base.*0xefef…efef.*View on Base/);
   await js("document.querySelector('[data-tab=downloads]').click()");
   assert.equal(typeof (await js("window.haloModels.downloadDirSyncsToICloud()")), "boolean");
   const t = await js("window.haloModels.transferStats()");

@@ -68,6 +68,25 @@ export interface BalanceInfo {
   error?: string;
 }
 
+/** A transaction on Base: a publish or a vouch. The transaction is the on-chain proof. */
+export interface ChainTxView {
+  /** 0x + 64 hex. */
+  txHash: string;
+  /** Its Basescan page (basescan.org, or sepolia.basescan.org on Base Sepolia); null on other chains. Opened with openExplorer. */
+  url: string | null;
+  blockNumber: number | null;
+  /** Unix seconds of its block (the chain's clock, not the publisher's claim); null until the indexer has read the block. */
+  blockTime: number | null;
+}
+
+/** The initial submission of a listing: the transaction that first published the manifest shown. */
+export interface ProofView extends ChainTxView {
+  /** The address that signed the manifest. */
+  publisher: string;
+  /** Its Basescan address page, when the chain has one. */
+  publisherUrl: string | null;
+}
+
 export type ShareState =
   | "off"
   | "checking"
@@ -114,6 +133,10 @@ export interface LocalModel {
   /** Progress of "Add its official source". */
   sourceState?: "publishing" | "done" | "error" | null;
   sourceMessage?: string | null;
+  /** Published from this app's wallet and listed by the indexer: the publish transaction. */
+  proof?: ProofView | null;
+  /** The transaction this app just sent for it (sharing it for the first time, or adding its source), until the indexer lists it. */
+  sentTx?: (ChainTxView & { kind: "publish" | "source" }) | null;
 }
 
 /**
@@ -164,6 +187,8 @@ export interface CatalogItem {
   publisherLabel: string | null;
   /** Number of signed manifests (publishers) for these files. */
   manifestCount: number;
+  /** The transaction that first published the listing shown, when the indexer reports it. */
+  proof?: ProofView | null;
   /** This app's wallet vouched for it and the indexers don't list that yet (it already counts here). */
   vouchPending?: boolean;
 }
@@ -205,6 +230,10 @@ export interface ManifestView {
   createdAt: number;
   /** The manifest the name, licence and install come from. */
   canonical: boolean;
+  /** The transaction that published it, when the indexer reports it. */
+  tx?: ChainTxView | null;
+  /** The transaction of the revocation that withdrew it, when revoked and reported. */
+  revokeTx?: ChainTxView | null;
 }
 
 export interface ModelFileView {
@@ -272,6 +301,8 @@ export interface ModelDetailView {
   createdAt: number;
   /** Vouches for the manifest shown, and whether this app's wallet can add one. */
   vouch: VouchView;
+  /** The transaction that first published the manifest shown (its calldata holds the signed manifest), when the indexer reports it. */
+  proof?: ProofView | null;
 }
 
 export interface VoucherView {
@@ -283,6 +314,8 @@ export interface VoucherView {
   you: boolean;
   /** Sent from this app and confirmed on Base, not listed by the indexer yet. */
   pending: boolean;
+  /** The vouch's transaction, when known. */
+  tx?: ChainTxView | null;
 }
 
 export interface VouchView {
@@ -306,6 +339,8 @@ export interface VouchStatus {
   manifestHash: string;
   phase: "checking" | "sending" | "confirming" | "done" | "error";
   txHash?: string;
+  /** The transaction's Basescan page, when the chain has one. */
+  txUrl?: string | null;
   message?: string;
 }
 
@@ -578,6 +613,10 @@ export interface HaloModelsApi {
   modelReadme(filesId: string): Promise<ReadmeView>;
   /** Open a Hugging Face or ModelScope page in the browser (other addresses are refused). */
   openHubLink(url: string): Promise<void>;
+  /** Open a Basescan transaction or address page in the browser (anything else is refused). */
+  openExplorer(url: string): Promise<void>;
+  /** The chain the indexers (or the RPC) are on, to build Basescan links; null when unknown. */
+  chainId(): Promise<number | null>;
   /** Check where a local model's files come from. */
   findSource(modelId: string): Promise<SourceView>;
   hfList(input: string): Promise<HfListingView>;
@@ -643,6 +682,8 @@ export const IPC = {
   modelDetail: "hm:model-detail",
   modelReadme: "hm:model-readme",
   openHubLink: "hm:open-hub-link",
+  openExplorer: "hm:open-explorer",
+  chainId: "hm:chain-id",
   findSource: "hm:find-source",
   hfList: "hm:hf-list",
   hfDownload: "hm:hf-download",

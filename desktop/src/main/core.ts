@@ -92,6 +92,8 @@ import type {
   Activity,
   BalanceInfo,
   CatalogItem,
+  ChainTxView,
+  ProofView,
   CatalogResult,
   IndexerConsistency,
   MemoryFit,
@@ -162,6 +164,8 @@ interface ShareEntry {
   message: string | null;
   filesId: string | null;
   infohashes: string[];
+  /** The publish transaction this app sent for it (shown until the indexer lists it). */
+  sentTx?: ChainTxView | null;
 }
 
 /** Gas a publish needs, generously: the manifest JSON goes on-chain as calldata. */
@@ -227,7 +231,9 @@ export class Core {
   /** Which manifest's upstream a catalog entry was checked against (filesId → manifestHash). */
   private upstreamHashByFiles = new Map<string, string>();
   /** "Add its official source" progress per local model. */
-  private sourceStates = new Map<string, { state: "publishing" | "done" | "error"; message: string | null }>();
+  private sourceStates = new Map<string, { state: "publishing" | "done" | "error"; message: string | null; tx?: ChainTxView | null }>();
+  /** Chain of the indexers (from /health) or of the RPC used to send; picks the Basescan host for links. */
+  private chainId: number | null = null;
   private readonly vouchesFile: string;
   private myVouches = new Map<string, MyVouch>();
   private vouchesLoaded: Promise<void>;
@@ -521,6 +527,34 @@ export class Core {
     return { detail: { ...d, entry }, pending };
   }
 
+  /** The chain the indexers report (cached from /health), for Basescan links. */
+  private async knownChainId(): Promise<number | null> {
+    if (this.chainId) return this.chainId;
+    const health = await this.indexer()?.health().catch(() => []);
+    const id = health?.find((h) => h.ok && h.value?.chainId)?.value?.chainId ?? null;
+    if (id) this.chainId = id;
+    return id;
+  }
+
+  /** For Basescan links in the page: the indexers' chain, else the configured RPC's. */
+  async linkChainId(): Promise<number | null> {
+    const known = await this.knownChainId();
+    if (known) return known;
+    const provider = new JsonRpcProvider(this.opts.settings().rpcUrl, undefined, { staticNetwork: true });
+    try {
+      return await Promise.race([this.sendChainId(provider), new Promise<null>((r) => setTimeout(() => r(null), 5000))]);
+    } finally {
+      provider.destroy();
+    }
+  }
+
+  /** The chain of the RPC a transaction was sent through. */
+  private async sendChainId(provider: JsonRpcProvider): Promise<number | null> {
+    const id = Number((await provider.getNetwork().catch(() => ({ chainId: 0n }))).chainId) || null;
+    if (id && !this.chainId) this.chainId = id;
+    return id ?? this.chainId;
+  }
+
   async listModels(): Promise<LocalModel[]> {
     await this.recordsLoaded;
     const local = await listLocalModels(this.root);
@@ -603,7 +637,9 @@ export class Core {
     await this.provenance.load();
     await this.upstreamLoaded;
     await this.vouchesLoaded;
-    const entries = new Map((await this.fetchCatalog("", 30_000).catch(() => ({ entries: [] as CatalogEntry[] }))).entries.map((e) => [e.filesId.toLowerCase(), e]));
+    const fetched = await this.fetchCatalog("", 30_000).catch(() => ({ entries: [] as CatalogEntry[], head: null as ChainHead | null }));
+    const entries = new Map(fetched.entries.map((e) => [e.filesId.toLowerCase(), e]));
+    const chain = fetched.head?.chainId ?? this.chainId;
     const me = await this.myAddress().catch(() => null);
     const trusted = this.trusted();
     for (const lm of out) {
@@ -620,6 +656,14 @@ export class Core {
       lm.sourceState = st?.state ?? null;
       lm.sourceMessage = st?.message ?? null;
       const entry = lm.inCatalog && lm.filesId ? entries.get(lm.filesId.toLowerCase()) : undefined;
+      // Published from this wallet and listed: its first publish transaction is the proof.
+      const own = entry && me ? (entry.manifests ?? []).find((m) => sameAddress(m.publisher, me) && m.txHash) : undefined;
+      lm.proof = own ? proofOf(chain, entry!, own) : null;
+      // A transaction just sent from here, until the indexer lists it.
+      const sent = this.shares.get(lm.id)?.sentTx ?? null;
+      const sentSource = st?.tx ?? null;
+      const listed = (h: string) => !!entry?.manifests?.some((m) => m.txHash?.toLowerCase() === h.toLowerCase());
+      lm.sentTx = sentSource && !listed(sentSource.txHash) ? { ...sentSource, kind: "source" } : sent && !listed(sent.txHash) ? { ...sent, kind: "publish" } : null;
       if (!entry || entry.revoked || !k) continue;
       const verified = this.entryVerified(this.withMyVouches(entry, me).entry, trusted);
       if (verified || entry.upstream) continue;
@@ -654,6 +698,7 @@ export class Core {
     const consistency = client ? await this.consistency(client, health).catch(() => null) : null;
     const best = health.filter((h) => h.ok && h.value).sort((a, b) => b.value!.syncedBlock - a.value!.syncedBlock)[0]?.value;
     const head = best ? { chainId: best.chainId, block: best.syncedBlock, at: Math.floor(Date.now() / 1000) } : null;
+    if (head?.chainId) this.chainId = head.chainId;
     this.catalogCache = { at: Date.now(), key, entries, unreachable, consistency, head };
     return { entries, unreachable, consistency, head };
   }
@@ -820,6 +865,7 @@ export class Core {
       const name = named?.name ?? e.name;
       const source = named ?? e.manifests?.find((m) => m.manifestHash.toLowerCase() === e.manifestHash.toLowerCase()) ?? null;
       const publishedBlock = source?.blockNumber ?? null;
+      const proof = proofOf(head?.chainId ?? this.chainId, e, source);
       const signedAt = this.detailCache.get(e.filesId.toLowerCase())?.detail.manifests.find((m) => m.manifestHash.toLowerCase() === (source?.manifestHash ?? e.manifestHash).toLowerCase())?.body.createdAt ?? null;
       return {
         filesId: e.filesId,
@@ -842,10 +888,12 @@ export class Core {
         indexer: indexer?.urls[0] ?? "",
         fit: memoryFit(e.totalSize),
         publishedBlock,
-        publishedAt: blockTime(head, publishedBlock) ?? signedAt,
+        // The block's own timestamp when the indexer reports it; else estimated from the block number.
+        publishedAt: proof?.blockTime ?? blockTime(head, publishedBlock) ?? signedAt,
         publisher: source?.publisher ?? null,
         publisherLabel: source && trusted.has(source.publisher) ? trusted.get(source.publisher)! : null,
         manifestCount: e.manifests?.length ?? e.publishers.length,
+        proof,
       };
     });
     // Trusted first, then confirmed official releases, then the rest; within each, people sharing, then name.
@@ -874,6 +922,8 @@ export class Core {
     const refBody = upstreamOf(b) ? b : (um?.body ?? b);
     const attesters = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.attesters]));
     const blocks = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m.blockNumber]));
+    const summaries = new Map((detail.entry.manifests ?? []).map((m) => [m.manifestHash.toLowerCase(), m]));
+    const chain = await this.knownChainId();
     const canonicalHash = a.manifest!.manifestHash.toLowerCase();
     const manifests = set.manifests.map((m) => {
       const att = attesters.get(m.manifestHash.toLowerCase()) ?? [];
@@ -893,6 +943,8 @@ export class Core {
         blockNumber: blocks.get(m.manifestHash.toLowerCase()) ?? null,
         createdAt: m.body.createdAt,
         canonical: m.manifestHash.toLowerCase() === canonicalHash,
+        tx: txView(chain, summaries.get(m.manifestHash.toLowerCase()) ?? {}),
+        revokeTx: rev ? txView(chain, detail.onChain?.revocations.find((x) => x.manifestHash.toLowerCase() === rev.manifestHash.toLowerCase()) ?? {}) : null,
       };
     });
     // Files as signed, with who is sharing each one (proven endpoints only).
@@ -964,18 +1016,25 @@ export class Core {
       publisher: b.publisher,
       publisherTrusted: trusted.has(b.publisher) ? trusted.get(b.publisher)! : null,
       createdAt: b.createdAt,
-      vouch: this.vouchView(detail, a.manifest!, a.revoked, me, pendingVouches, trusted),
+      vouch: this.vouchView(detail, a.manifest!, a.revoked, me, pendingVouches, trusted, chain),
+      proof: proofOf(chain, detail.entry, summaries.get(canonicalHash) ?? null),
     };
   }
 
   /** Who vouched for the manifest shown, and whether this app's wallet can vouch for it. */
-  private vouchView(detail: ModelDetail, m: SignedManifest, revoked: boolean, me: string | null, pending: Set<string>, trusted: TrustMap): VouchView {
+  private vouchView(detail: ModelDetail, m: SignedManifest, revoked: boolean, me: string | null, pending: Set<string>, trusted: TrustMap, chain: number | null = this.chainId): VouchView {
     const key = m.manifestHash.toLowerCase();
     const summary = detail.entry.manifests?.find((x) => x.manifestHash.toLowerCase() === key);
     const attesters = summary?.attesters ?? [];
     const label = (a: string) => (trusted.has(getAddress(a)) ? trusted.get(getAddress(a)) || null : null);
     const people = attesters
-      .map((a) => ({ address: getAddress(a), label: label(a), trusted: trusted.has(getAddress(a)), you: !!me && sameAddress(a, me), pending: !!me && sameAddress(a, me) && pending.has(key) }))
+      .map((a) => {
+        const you = !!me && sameAddress(a, me);
+        const listed = detail.onChain?.vouches.find((v) => v.manifestHash.toLowerCase() === key && sameAddress(v.attester, a));
+        const mine = you ? this.myVouches.get(key) : undefined;
+        const tx = txView(chain, listed ?? (mine ? { txHash: mine.txHash } : {}));
+        return { address: getAddress(a), label: label(a), trusted: trusted.has(getAddress(a)), you, pending: you && pending.has(key), tx };
+      })
       .sort((x, y) => Number(y.trusted) - Number(x.trusted) || Number(y.you) - Number(x.you));
     const shown = people.slice(0, 8);
     const published = !!me && sameAddress(m.body.publisher, me);
@@ -1427,6 +1486,8 @@ export class Core {
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
         this.log(`published ${src.name} tx ${r.txHash}`);
+        const chain = await this.sendChainId(provider);
+        this.setShareState(id, { sentTx: txView(chain, { txHash: r.txHash }) });
       } catch (err) {
         this.setShareState(id, { state: "error", message: `Publishing failed: ${shortError(err)}` });
         return;
@@ -1437,8 +1498,8 @@ export class Core {
     await this.startSharing(id);
   }
 
-  private setSourceState(id: string, state: "publishing" | "done" | "error", message: string | null): void {
-    this.sourceStates.set(id, { state, message });
+  private setSourceState(id: string, state: "publishing" | "done" | "error", message: string | null, tx: ChainTxView | null = null): void {
+    this.sourceStates.set(id, { state, message, tx });
     this.opts.onModelsChanged();
   }
 
@@ -1453,6 +1514,7 @@ export class Core {
   async addSource(id: string): Promise<void> {
     if (this.sourceStates.get(id)?.state === "publishing") return;
     this.setSourceState(id, "publishing", "Checking its files against the official release…");
+    let sentTx: ChainTxView | null = null;
     try {
       const indexer = this.indexer();
       if (!indexer) throw new Error("Add an indexer in Settings first.");
@@ -1512,6 +1574,7 @@ export class Core {
         });
         if (r.signed.body.filesId.toLowerCase() !== filesId.toLowerCase()) throw new Error("The files changed while publishing.");
         this.log(`added source ${upstreamLabel(source)} to ${canon.name}: tx ${r.txHash}`);
+        sentTx = txView(await this.sendChainId(provider), { txHash: r.txHash });
       } finally {
         provider.destroy();
       }
@@ -1519,7 +1582,7 @@ export class Core {
       this.detailCache.delete(filesId.toLowerCase());
       this.upstreamChecks.delete((this.upstreamHashByFiles.get(filesId.toLowerCase()) ?? "").toLowerCase());
       this.upstreamHashByFiles.delete(filesId.toLowerCase());
-      this.setSourceState(id, "done", `Published with its official source, ${upstreamLabel(source)}. It shows as verified once the indexer has it (about a minute).`);
+      this.setSourceState(id, "done", `Published with its official source, ${upstreamLabel(source)}. It shows as verified once the indexer has it (about a minute).`, sentTx);
     } catch (err) {
       this.setSourceState(id, "error", friendlyChainError(err, undefined, "Publishing"));
     }
@@ -1573,7 +1636,7 @@ export class Core {
         this.catalogCache = null;
         this.detailCache.delete(filesId.toLowerCase());
         this.log(`vouched for ${m.body.name} (${key}): tx ${receipt.hash}`);
-        emit("done", { txHash: receipt.hash });
+        emit("done", { txHash: receipt.hash, txUrl: explorerUrl(await this.sendChainId(provider), "tx", receipt.hash) });
         return { txHash: receipt.hash };
       } finally {
         provider.destroy();
@@ -2118,7 +2181,11 @@ export class Core {
       challenges = c
         .filter((r) => r.address?.toLowerCase() === me)
         .slice(0, 20)
-        .map((r) => ({ ok: r.ok, at: r.at ?? null, ms: r.ms, infohash: r.infohash, ...(r.error ? { error: r.error } : {}) }));
+        // Newer indexers publish who, whether and when only (no infohash or error text, so wallets can't be tied to endpoints).
+        .map((r) => {
+          const legacy = r as typeof r & { infohash?: string; error?: string };
+          return { ok: r.ok, at: r.at ?? null, ms: r.ms, infohash: legacy.infohash ?? "", ...(legacy.error ? { error: legacy.error } : {}) };
+        });
     }
     return {
       seeding,
@@ -2286,6 +2353,56 @@ export function memoryFit(size: number, memory = totalmem()): MemoryFit {
 function blockTime(head: ChainHead | null, block: number | null): number | null {
   if (!head || block === null || block > head.block || (head.chainId !== 8453 && head.chainId !== 84532)) return null;
   return head.at - Math.max(0, head.block - block) * 2;
+}
+
+const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+/** A Basescan page for a transaction or an address on Base (8453) or Base Sepolia (84532); null for anything else. */
+export function explorerUrl(chainId: number | null | undefined, kind: "tx" | "address", value: string): string | null {
+  const base = chainId === 8453 ? "https://basescan.org" : chainId === 84532 ? "https://sepolia.basescan.org" : null;
+  if (!base || typeof value !== "string" || !(kind === "tx" ? TX_HASH : ADDRESS).test(value)) return null;
+  return `${base}/${kind}/${kind === "tx" ? value.toLowerCase() : value}`;
+}
+
+/**
+ * The only pages openExplorer opens: https://basescan.org (or sepolia.basescan.org) /tx/<0x + 64 hex>
+ * or /address/<0x + 40 hex>, nothing else in the URL. Returns the normalised URL, or null.
+ */
+export function explorerLink(raw: string): string | null {
+  if (typeof raw !== "string" || raw.length > 200) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port || u.search || u.hash || raw.includes("?") || raw.includes("#")) return null;
+  if (u.hostname !== "basescan.org" && u.hostname !== "sepolia.basescan.org") return null;
+  if (!/^\/(tx\/0x[0-9a-fA-F]{64}|address\/0x[0-9a-fA-F]{40})$/.test(u.pathname)) return null;
+  return `https://${u.hostname}${u.pathname}`;
+}
+
+/** A transaction as the UI shows it, or null when the hash isn't a valid one. */
+function txView(chainId: number | null, ref: { txHash?: string | null; blockNumber?: number | null; blockTime?: number | null }): ChainTxView | null {
+  if (!ref.txHash || !TX_HASH.test(ref.txHash)) return null;
+  return {
+    txHash: ref.txHash.toLowerCase(),
+    url: explorerUrl(chainId, "tx", ref.txHash),
+    blockNumber: typeof ref.blockNumber === "number" ? ref.blockNumber : null,
+    blockTime: typeof ref.blockTime === "number" ? ref.blockTime : null,
+  };
+}
+
+/**
+ * The publish transaction of the listing shown: the shown manifest's own transaction, else the
+ * indexer's proof when it is for that same manifest. Null when the indexer doesn't report it.
+ */
+function proofOf(chainId: number | null, e: CatalogEntry, shown: { manifestHash: string; publisher: string; txHash?: string; blockNumber: number; blockTime?: number | null } | null): ProofView | null {
+  const p = shown?.txHash ? shown : e.proof && (!shown || e.proof.manifestHash.toLowerCase() === shown.manifestHash.toLowerCase()) ? e.proof : null;
+  const t = p ? txView(chainId, p) : null;
+  if (!p || !t) return null;
+  return { ...t, publisher: p.publisher, publisherUrl: ADDRESS.test(p.publisher) ? explorerUrl(chainId, "address", p.publisher) : null };
 }
 
 function upstreamRef(body: ModelManifestBody): UpstreamRefView | null {

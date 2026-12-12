@@ -210,6 +210,19 @@ async function main() {
     // Counted once the indexer proved the endpoint is A's and A passed a piece challenge.
     await waitFor(async () => (await a.catalog("")).items.find((i) => i.seeders > 0), "seeder proven and challenged");
     console.log("Core A: sharing, endpoint proven, challenge passed, catalog counts a seeder");
+    // On-chain proof: the publish transaction the app sent is the one the indexer reports for the listing.
+    const sentTx = (await a.listModels()).find((x) => x.id === m.name)?.sentTx ?? shared.sentTx;
+    const proven = await waitFor(async () => (await a.listModels()).find((x) => x.id === m.name && x.proof), "own publish transaction listed");
+    const chain = new JsonRpcProvider(rpc);
+    const receipt = await chain.getTransactionReceipt(proven.proof!.txHash).finally(() => chain.destroy());
+    if (!receipt || receipt.status !== 1) throw new Error(`proof ${proven.proof!.txHash} is not a mined transaction`);
+    if (sentTx && sentTx.txHash !== proven.proof!.txHash) throw new Error(`sent ${sentTx.txHash}, indexer reports ${proven.proof!.txHash}`);
+    if (proven.sentTx) throw new Error("the sent transaction should give way to the listed proof");
+    const listed = (await a.catalog("")).items.find((i) => i.filesId === proven.filesId);
+    if (listed?.proof?.txHash !== receipt.hash.toLowerCase() || typeof listed.proof.blockTime !== "number" || listed.proof.url !== null) {
+      throw new Error(`catalog proof should be the receipt's hash with its block time (no Basescan link on a local chain): ${JSON.stringify(listed?.proof)}`);
+    }
+    console.log(`Core A: proof listed, tx ${receipt.hash.slice(0, 10)}… = the receipt`);
     console.log("Core A: share a plain GGUF from a model folder (publish kind files + seed in place)");
     await a.share(fm.id, "Apache-2.0");
     const sharedGguf = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && (x.shareState === "sharing" || x.shareState === "error")), "gguf sharing");
