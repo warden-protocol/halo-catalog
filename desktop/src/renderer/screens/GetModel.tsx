@@ -10,8 +10,8 @@ const SOURCES: Array<{ id: GetSource; label: string }> = [
   { id: "url", label: "Direct link" },
 ];
 
-const TARGET_LABELS: Record<GetTarget, string> = { ollama: "Ollama", "hf-cache": "Hugging Face cache", folder: "A folder…" };
-const TARGET_HINTS: Record<GetTarget, string> = {
+export const TARGET_LABELS: Record<GetTarget, string> = { ollama: "Ollama", "hf-cache": "Hugging Face cache", folder: "A folder…" };
+export const TARGET_HINTS: Record<GetTarget, string> = {
   ollama: "Ready for `ollama run`. Ollama doesn't need to be running.",
   "hf-cache": "Where transformers, MLX, vLLM and LM Studio look for Hugging Face models.",
   folder: "Pick any folder. Files keep their names, for llama.cpp, LM Studio or your own tools.",

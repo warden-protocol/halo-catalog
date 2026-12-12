@@ -125,7 +125,7 @@ export function App() {
       <main className="content" id="content">
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
         {tab === "get" && <GetModelScreen onOpenSettings={() => setTab("settings")} />}
-        {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} onOpenGet={() => setTab("get")} />}
+        {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} onOpenGet={() => setTab("get")} onOpenDownloads={() => setTab("downloads")} />}
         {tab === "downloads" && <DownloadsScreen onOpenModels={() => setTab("models")} />}
         {tab === "activity" && <ActivityScreen />}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}

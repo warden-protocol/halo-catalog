@@ -1,0 +1,627 @@
+// One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
+// model card, files, publishers and chat template, and a "Use this model" panel on the side.
+import { useEffect, useState } from "react";
+import type { CatalogItem, DownloadStatus, GetTarget, IndexerConsistency, ModelDetailView, ReadmeView } from "../../shared/api.js";
+import { Markdown } from "../markdown.js";
+import { formatEta, formatRate } from "../transfers.js";
+import { api, CopyButton, errorText, formatBytes, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
+import { FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, publishedText, SizeChip, upstreamLabel } from "./catalogParts.js";
+import { TARGET_HINTS, TARGET_LABELS } from "./GetModel.js";
+
+type PageTab = "card" | "files" | "publishers" | "template";
+
+export function ModelPage({
+  item,
+  consistency,
+  download,
+  onBack,
+  onOpenDownloads,
+  onOpenSettings,
+}: {
+  item: CatalogItem;
+  consistency: IndexerConsistency | null;
+  download?: DownloadStatus;
+  onBack: () => void;
+  onOpenDownloads: () => void;
+  onOpenSettings: () => void;
+}) {
+  const [tab, setTab] = useState<PageTab>("card");
+  const [detail, setDetail] = useState<ModelDetailView | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setDetail(null);
+    setDetailError(null);
+    api()
+      .modelDetail(item.filesId)
+      .then(
+        (d) => alive && setDetail(d),
+        (e) => alive && setDetailError(errorText(e)),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [item.filesId]);
+
+  // Escape goes back to the list, like the Back link.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) onBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onBack]);
+
+  const params = paramsFromName(item.name, item.upstream, detail?.upstreamRef?.repo);
+  const publisher = detail ? { address: detail.publisher, label: detail.publisherTrusted } : item.publisher ? { address: item.publisher, label: item.publisherLabel } : null;
+  const tabs: Array<{ id: PageTab; label: string; count?: number }> = [
+    { id: "card", label: "Model card" },
+    { id: "files", label: "Files", count: detail?.files.length },
+    { id: "publishers", label: "Publishers", count: detail?.manifests.length ?? item.manifestCount },
+    ...(item.format !== "safetensors" ? [{ id: "template" as const, label: "Chat template" }] : []),
+  ];
+
+  return (
+    <section className="screen screen-wide model-page" id="discover" data-page="model" data-files-id={item.filesId}>
+      <div className="model-page-top">
+        <button type="button" className="link small back-link" data-action="back" onClick={onBack}>
+          ← Halo Catalog
+        </button>
+      </div>
+      <header className="model-head">
+        <div className="model-head-title">
+          <h2>
+            <ModelName name={item.name} format={item.format} className="model-title" />
+          </h2>
+          <CopyButton text={item.name} label="Copy name" />
+        </div>
+        <div className="model-head-badges">
+          <ItemBadges item={item} />
+          <span className="pill">{FORMAT_LABEL[item.format]}</span>
+          {params && <span className="pill">{params} params</span>}
+          {(item.installed || download?.phase === "done") && <span className="pill pill-teal">On this Mac</span>}
+        </div>
+        <dl className="model-head-facts">
+          <div>
+            <dt>Publisher</dt>
+            <dd>
+              {publisher ? (
+                <span className="publisher">
+                  {publisher.label ? <strong>{publisher.label}</strong> : <code title={publisher.address}>{shortAddress(publisher.address)}</code>}
+                  <CopyButton text={publisher.address} label="Copy address" />
+                </span>
+              ) : (
+                <span className="muted">unknown</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Licence</dt>
+            <dd className={item.licenseRedistributable ? "" : "warn"}>{item.license}</dd>
+          </div>
+          <div>
+            <dt>Size</dt>
+            <dd>
+              <SizeChip size={item.size} fit={item.fit} />
+            </dd>
+          </div>
+          <div>
+            <dt>Sharing now</dt>
+            <dd title={item.claimedSeeders ? `${item.claimedSeeders} more not checked yet` : undefined}>
+              {item.seeders === 0 ? "nobody" : `${item.seeders} ${item.seeders === 1 ? "person" : "people"}`}
+              {item.claimedSeeders ? <span className="muted"> +{item.claimedSeeders}</span> : null}
+            </dd>
+          </div>
+          <div>
+            <dt>Published</dt>
+            <dd title={item.publishedBlock !== null ? `Block ${item.publishedBlock}` : undefined}>
+              {item.publishedAt ? timeAgo(item.publishedAt) : detail ? `${timeAgo(detail.createdAt)} (signed)` : publishedText(item) || "—"}
+            </dd>
+          </div>
+        </dl>
+      </header>
+
+      {item.lookalike && (
+        <Notice tone="warn">
+          <span data-warning="lookalike">{item.lookalike}</span>
+        </Notice>
+      )}
+      {item.trust.kind === "revoked" && <Notice tone="error">The publisher withdrew this model. It stays listed so you can see that, but it no longer counts as verified.</Notice>}
+      {item.publishersDisagree && <Notice tone="warn">Publishers disagree on this model's name or licence. See Publishers.</Notice>}
+      {item.upstreamCheck === "mismatch" && <Notice tone="warn">Its files don't match the release it says it comes from.</Notice>}
+      {consistency && !consistency.agree && <Notice tone="warn">Your indexers disagree about what was published. Everything you download is still checked file by file.</Notice>}
+
+      <div className="model-layout">
+        <div className="model-main">
+          <div className="page-tabs" role="tablist" aria-label="Model">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                data-model-tab={t.id}
+                className={`page-tab${tab === t.id ? " on" : ""}`}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+                {t.count !== undefined && <span className="page-tab-count">{t.count}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="page-tab-body" role="tabpanel" data-model-panel={tab}>
+            {detailError && <Notice tone="error">{detailError}</Notice>}
+            {!detail && !detailError && <p className="small muted">Checking signatures, the upstream release and the chat template…</p>}
+            {detail && tab === "card" && <ModelCard item={item} detail={detail} />}
+            {detail && tab === "files" && <FilesTab detail={detail} />}
+            {detail && tab === "publishers" && <PublishersTab item={item} detail={detail} />}
+            {detail && tab === "template" && <TemplateTab detail={detail} />}
+          </div>
+        </div>
+        <UsePanel item={item} download={download} onOpenDownloads={onOpenDownloads} onOpenSettings={onOpenSettings} />
+      </div>
+    </section>
+  );
+}
+
+// ── Use this model ──────────────────────────────────────────────────────────
+
+function targetsFor(item: CatalogItem): GetTarget[] {
+  if (item.format === "ollama") return ["ollama"];
+  if (item.format === "gguf") return ["ollama", "folder"];
+  return item.upstream?.startsWith("huggingface:") ? ["hf-cache", "folder"] : ["folder"];
+}
+
+function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: CatalogItem; download?: DownloadStatus; onOpenDownloads: () => void; onOpenSettings: () => void }) {
+  const targets = targetsFor(item);
+  const [target, setTarget] = useState<GetTarget>(targets[0]!);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const running = isRunning(download);
+  const fallback = upstreamLabel(item.upstream);
+  const canDownload = item.seeders > 0 || item.claimedSeeders > 0 || !!item.upstream;
+  const start = (allow = false) => {
+    setError(null);
+    if (!item.verified && !allow) {
+      setConfirm(true);
+      return;
+    }
+    setConfirm(false);
+    api()
+      .download(item.filesId, target === "folder", allow)
+      .catch((e) => setError(errorText(e)));
+  };
+  const done = download?.phase === "done";
+  const runCommand = download?.runCommand ?? (item.format === "ollama" && item.installed ? `ollama run ${item.name}` : null);
+
+  return (
+    <aside className="use-panel" data-panel="use">
+      <h4>Use this model</h4>
+      <div className="use-fit">
+        <SizeChip size={item.size} fit={item.fit} />
+        <span className="small muted">{fitText(item.fit) || "Size known, memory fit unknown."}</span>
+      </div>
+      <p className="small">
+        {item.seeders > 0 ? (
+          <>
+            <strong>
+              {item.seeders} {item.seeders === 1 ? "person is" : "people are"} sharing it now.
+            </strong>{" "}
+            It downloads straight from them{fallback ? `, and falls back to ${fallback} if they drop off` : ""}.
+          </>
+        ) : item.claimedSeeders > 0 ? (
+          <>
+            {item.claimedSeeders} {item.claimedSeeders === 1 ? "person says they're" : "people say they're"} sharing it (not checked yet).
+            {fallback ? ` If that doesn't work, it downloads from ${fallback}.` : ""}
+          </>
+        ) : fallback ? (
+          <>Nobody is sharing it right now, so it downloads from {fallback}. Every file is still checked against the publisher's signed fingerprints.</>
+        ) : (
+          <>Nobody is sharing it right now, and it has no original release to fall back to. Try again later.</>
+        )}
+      </p>
+      {!item.licenseRedistributable && <p className="small warn">This licence may not allow resharing. Check it before you use the model.</p>}
+
+      {error && <Notice tone="error">{error}</Notice>}
+      {download?.phase === "error" && !download.needsConfirm && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
+      {(confirm || download?.needsConfirm) && <ConfirmUnverified filesId={item.filesId} onCancel={() => setConfirm(false)} onConfirm={() => start(true)} />}
+
+      {running && download && <DownloadProgress d={download} />}
+
+      {done && (
+        <div className="installed">
+          <span className="ok">
+            <span className="dot dot-ok" /> Verified · {download.message ?? (download.savedTo ? `Saved to ${download.savedTo}` : "Done")}
+          </span>
+        </div>
+      )}
+      {!done && item.installed && !running && (
+        <span className="ok small">
+          <span className="dot dot-ok" /> Already on this Mac
+        </span>
+      )}
+      {runCommand && (
+        <div className="command">
+          <code>{runCommand}</code>
+          <CopyButton text={runCommand} />
+        </div>
+      )}
+
+      {!running && !confirm && !download?.needsConfirm && !done && (
+        <div className="destination">
+          <div className="field">
+            <span>Save to</span>
+            {targets.length > 1 ? (
+              <div className="segmented" role="radiogroup" aria-label="Save to">
+                {targets.map((t) => (
+                  <button key={t} type="button" role="radio" aria-checked={target === t} data-target={t} className={target === t ? "on" : ""} onClick={() => setTarget(t)}>
+                    {TARGET_LABELS[t]}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="pill use-target">{TARGET_LABELS[targets[0]!]}</span>
+            )}
+            <small>{TARGET_HINTS[target]}</small>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary use-download"
+            data-action="download"
+            disabled={!canDownload}
+            title={canDownload ? undefined : "Nobody is sharing this model right now."}
+            onClick={() => start(false)}
+          >
+            {download?.phase === "error" ? "Try again" : `Download ${formatBytes(item.size)}`}
+          </button>
+          {item.fit === "too-big" && <span className="small warn">This is likely too big to run on this Mac.</span>}
+          {!item.verified && item.trust.kind !== "revoked" && (
+            <span className="small muted">
+              Unverified: you'll be asked to confirm. Trust publishers in{" "}
+              <button type="button" className="link small" onClick={onOpenSettings}>
+                Settings
+              </button>
+              .
+            </span>
+          )}
+        </div>
+      )}
+      <button type="button" className="link small" data-action="open-downloads" onClick={onOpenDownloads}>
+        See all downloads →
+      </button>
+    </aside>
+  );
+}
+
+function DownloadProgress({ d }: { d: DownloadStatus }) {
+  const pct = d.total > 0 ? Math.min(100, (d.downloaded / d.total) * 100) : 0;
+  const bits = [d.total ? `${formatBytes(d.downloaded)} of ${formatBytes(d.total)}` : formatBytes(d.downloaded)];
+  if (d.phase === "downloading" && d.speed) bits.push(formatRate(d.speed));
+  const eta = d.phase === "downloading" ? formatEta(d.etaSeconds) : "";
+  if (eta) bits.push(eta);
+  if (d.peers) bits.push(`${d.peers} peer${d.peers === 1 ? "" : "s"}`);
+  return (
+    <div className="dl" data-panel="progress">
+      <div className="small">{phaseLabel(d)}</div>
+      <div className="download-bar">
+        <Progress value={d.downloaded} total={d.total || 1} />
+        <span className="download-pct">{d.total > 0 ? `${pct.toFixed(pct < 10 ? 1 : 0)}%` : ""}</span>
+      </div>
+      <div className="small muted">
+        {bits.join(" · ")}
+        {d.destination ? ` · to ${d.destination}` : ""}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmUnverified({ filesId, onCancel, onConfirm }: { filesId: string; onCancel: () => void; onConfirm: () => void }) {
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => {
+    api()
+      .modelDetail(filesId)
+      .then(
+        (d) => setWhy(d.explanation),
+        () => setWhy(null),
+      );
+  }, [filesId]);
+  return (
+    <div className="panel" data-panel="confirm-unverified">
+      <h4>Download an unverified model?</h4>
+      {(why ?? "Nobody you trust has published or vouched for these files, and they couldn't be matched to an official release.\nThe download is still checked against the publisher's signed fingerprints, so it can't be swapped on the way. But the publisher could have modified the model itself, and it would still pass that check.")
+        .split("\n")
+        .map((line, i) => (
+          <p key={i}>{line}</p>
+        ))}
+      <div className="actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" data-action="confirm-unverified" onClick={onConfirm}>
+          Download anyway
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Model card ──────────────────────────────────────────────────────────────
+
+const HUB_NAME = { huggingface: "Hugging Face", modelscope: "ModelScope" } as const;
+
+function ModelCard({ item, detail }: { item: CatalogItem; detail: ModelDetailView }) {
+  const ref = detail.upstreamRef;
+  const [readme, setReadme] = useState<ReadmeView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!ref) return;
+    let alive = true;
+    api()
+      .modelReadme(detail.filesId)
+      .then(
+        (r) => alive && setReadme(r),
+        (e) => alive && setError(errorText(e)),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [detail.filesId, ref]);
+
+  if (!ref) return <GeneratedCard item={item} detail={detail} />;
+  const hub = HUB_NAME[ref.source];
+  const base = ref.source === "huggingface" ? `https://huggingface.co/${ref.repo}/blob/${ref.revision}/` : null;
+  const meta = readme?.meta;
+  const tags = meta ? [meta.pipeline, meta.library, ...meta.baseModel.map((b) => `base: ${b}`), ...meta.languages, ...meta.tags].filter((t): t is string => !!t) : [];
+  return (
+    <div className="model-card">
+      <div className="readme-source small muted">
+        README from {hub}{" "}
+        <code>
+          {ref.repo} @ {ref.revision.slice(0, 7)}
+        </code>
+        , the release this model's manifest is signed against.{" "}
+        <button type="button" className="link small" onClick={() => void api().openHubLink(ref.url).catch(() => undefined)}>
+          Open on {hub} ↗
+        </button>
+      </div>
+      {tags.length > 0 && (
+        <div className="tag-row">
+          {[...new Set(tags)].slice(0, 20).map((t) => (
+            <span key={t} className="pill">
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      {!readme && !error && <p className="small muted">Reading the model card from {hub}…</p>}
+      {readme?.markdown ? (
+        <Markdown text={readme.markdown} base={base} />
+      ) : readme ? (
+        <>
+          <Notice tone="info">{readme.error ?? "This release has no README."} Here's what the catalog knows instead.</Notice>
+          <GeneratedCard item={item} detail={detail} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function whatItIs(format: CatalogItem["format"]): string {
+  if (format === "gguf") return "A GGUF model file. It runs in llama.cpp and the apps built on it, like LM Studio, Ollama and Jan.";
+  if (format === "safetensors") return "A safetensors model repository: the weights plus config and tokenizer files, for transformers, MLX, vLLM and similar tools.";
+  return "An Ollama model: GGUF weights plus Ollama's chat template and settings, installed under its Ollama name.";
+}
+
+function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetailView }) {
+  const params = paramsFromName(item.name, item.upstream, detail.upstreamRef?.repo);
+  const weights = detail.files.filter((f) => /^Weights/.test(f.role));
+  const excerpt = detail.template?.text ? detail.template.text.split("\n").slice(0, 14).join("\n") : null;
+  return (
+    <div className="generated-card" data-panel="generated-card">
+      <h3>
+        <ModelName name={item.name} format={item.format} className="" />
+      </h3>
+      <p>{whatItIs(item.format)}</p>
+      <p className="muted">
+        This page is built from its signed manifest: the publisher didn't link it to a Hugging Face or ModelScope release, so there's no model card
+        to show.
+      </p>
+      <dl className="card-facts">
+        <dt>Format</dt>
+        <dd>{FORMAT_LABEL[item.format]}</dd>
+        {params && (
+          <>
+            <dt>Parameters</dt>
+            <dd>{params} (from the name)</dd>
+          </>
+        )}
+        <dt>Size</dt>
+        <dd>
+          {formatBytes(detail.size)} in {detail.files.length} file{detail.files.length === 1 ? "" : "s"}
+          {weights.length > 1 ? ` (${weights.length} weight parts)` : ""}
+        </dd>
+        <dt>Licence</dt>
+        <dd>{detail.license}</dd>
+        <dt>Publisher</dt>
+        <dd>{detail.publisherTrusted ? `${detail.publisherTrusted} (trusted)` : <code>{detail.publisher}</code>}</dd>
+        <dt>Signed</dt>
+        <dd>{new Date(detail.createdAt * 1000).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" })}</dd>
+      </dl>
+      {excerpt && (
+        <>
+          <h5>Chat template (start)</h5>
+          <pre className="template">{excerpt}</pre>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Files ───────────────────────────────────────────────────────────────────
+
+function FilesTab({ detail }: { detail: ModelDetailView }) {
+  const ref = detail.upstreamRef;
+  return (
+    <div className="files-tab">
+      <div className="small muted files-summary">
+        {detail.files.length} file{detail.files.length === 1 ? "" : "s"} · {formatBytes(detail.size)}
+        {ref ? (
+          <>
+            {" "}
+            · from {HUB_NAME[ref.source]}{" "}
+            <code>
+              {ref.repo} @ {ref.revision.slice(0, 7)}
+            </code>
+          </>
+        ) : null}
+        . Each file is downloaded in pieces from the people sharing it and checked against its SHA-256 before it's used.
+      </div>
+      <div className="file-table" role="table" aria-label="Files" data-list="files">
+        <div className="file-tr file-th" role="row">
+          <span role="columnheader">File</span>
+          <span role="columnheader">Size</span>
+          <span role="columnheader">SHA-256</span>
+          <span role="columnheader">Torrent</span>
+          <span role="columnheader">Peers</span>
+        </div>
+        {detail.files.map((f) => (
+          <div key={f.path} className="file-tr" role="row" data-file={f.path}>
+            <span role="cell" className="file-path">
+              <span className="mono">{f.path}</span>
+              <span className="small muted">{f.role}</span>
+            </span>
+            <span role="cell" className="mono">
+              {formatBytes(f.size)}
+            </span>
+            <span role="cell" className="hash">
+              <code title={f.sha256}>{f.sha256.slice(0, 10)}</code>
+              <CopyButton text={f.sha256} />
+            </span>
+            <span role="cell" className="hash">
+              {f.infohash ? (
+                <>
+                  <code title={f.infohash}>{f.infohash.slice(0, 10)}</code>
+                  <CopyButton text={f.infohash} />
+                </>
+              ) : (
+                <span className="small muted">none</span>
+              )}
+            </span>
+            <span role="cell" className={`mono ${f.peers ? "ok" : "muted"}`}>
+              {f.peers ? f.peers : "—"}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Publishers ──────────────────────────────────────────────────────────────
+
+function PublishersTab({ item, detail }: { item: CatalogItem; detail: ModelDetailView }) {
+  const ref = detail.upstreamRef;
+  const verdict = detail.revoked
+    ? { tone: "error" as const, text: "Revoked by its publisher." }
+    : detail.reason === "trusted"
+      ? { tone: "ok" as const, text: `Verified: published or vouched for by ${detail.trustedBy.join(", ")}, whom you trust.` }
+      : detail.reason === "upstream"
+        ? { tone: "ok" as const, text: `Verified: ${detail.upstream?.detail}` }
+        : { tone: "warn" as const, text: "Unverified: nobody you trust vouches for these files, and they couldn't be matched to an official release." };
+  return (
+    <div className="publishers-tab" data-panel="details">
+      <Notice tone={verdict.tone}>{verdict.text}</Notice>
+      <div className="upstream-box">
+        <h5>Original release</h5>
+        {ref ? (
+          <>
+            <div className="upstream-line">
+              <span>{HUB_NAME[ref.source]}</span>
+              <code>
+                {ref.repo} @ {ref.revision.slice(0, 12)}
+              </code>
+              <button type="button" className="link small" onClick={() => void api().openHubLink(ref.url).catch(() => undefined)}>
+                Open ↗
+              </button>
+            </div>
+            <p className={`small ${detail.upstream?.match === false ? "warn" : detail.upstream?.match ? "ok" : "muted"}`} data-upstream={item.upstreamCheck}>
+              {detail.upstream
+                ? detail.upstream.match === true
+                  ? `This Mac checked it: ${detail.upstream.detail}`
+                  : detail.upstream.match === false
+                    ? `This Mac checked it: ${detail.upstream.detail}`
+                    : `Couldn't compare: ${detail.upstream.detail}`
+                : detail.reason === "trusted"
+                  ? "Not compared here: a publisher you trust already vouches for these files."
+                  : "Not compared yet."}
+            </p>
+          </>
+        ) : item.format === "ollama" && detail.upstream ? (
+          <p className="small muted">{detail.upstream.detail}</p>
+        ) : (
+          <p className="small muted">The publisher didn't name an original release, so there's nothing to compare it with.</p>
+        )}
+      </div>
+      {detail.lookalike && <p className="small warn">{detail.lookalike}</p>}
+      {detail.publishersDisagree && (
+        <Notice tone="warn">
+          Publishers gave these same files different names or licences. The one shown comes from {detail.reason === "trusted" ? "the publisher you trust" : "the earliest publisher"}.
+        </Notice>
+      )}
+      <h5>
+        Signed manifests ({detail.manifests.length}) <span className="muted">· oldest first</span>
+      </h5>
+      <ul className="manifest-list" data-list="manifests">
+        {detail.manifests.map((m) => (
+          <li key={m.manifestHash} className={`manifest${m.revoked ? " revoked" : ""}`}>
+            <div className="manifest-head">
+              <code>{m.name}</code>
+              {m.canonical && <span className="pill pill-teal" title="The name, licence and install come from this one.">Shown</span>}
+              {m.publisherTrusted !== null && <span className="badge badge-verified">Trusted</span>}
+              {m.revoked && <span className="badge badge-revoked">Revoked</span>}
+            </div>
+            <div className="manifest-facts small">
+              <span>
+                by {m.publisherTrusted ? <strong>{m.publisherTrusted}</strong> : <code title={m.publisher}>{shortAddress(m.publisher)}</code>}
+                <CopyButton text={m.publisher} label="Copy" />
+              </span>
+              <span>licence {m.license}</span>
+              {m.blockNumber !== null && <span>block {m.blockNumber.toLocaleString("en-US")}</span>}
+              <span title="The date the publisher signed (their claim).">signed {timeAgo(m.createdAt) || "—"}</span>
+              {m.upstream && <span>from {m.upstream}</span>}
+              {m.attesters > 0 && (
+                <span>
+                  {m.attesters} other address{m.attesters === 1 ? "" : "es"} vouched{m.trustedAttesters.length ? ` (incl. ${m.trustedAttesters.join(", ")})` : ""}
+                </span>
+              )}
+            </div>
+            {m.revoked && <p className="small warn">Revoked by publisher: {m.revokeReason}</p>}
+          </li>
+        ))}
+      </ul>
+      <p className="small muted">Vouches from addresses you don't trust are shown for information only: addresses are free, so they never make a model verified.</p>
+    </div>
+  );
+}
+
+// ── Chat template ───────────────────────────────────────────────────────────
+
+function TemplateTab({ detail }: { detail: ModelDetailView }) {
+  if (!detail.template)
+    return <p className="small muted">{detail.templateError ? `Couldn't read it: ${detail.templateError}` : "Not a GGUF model: its template is in tokenizer_config.json (see Files)."}</p>;
+  return (
+    <div className="template-tab">
+      {detail.templateDiffers && (
+        <p className="small warn" data-warning="template">
+          This template is different from the one in {detail.upstreamTemplate?.label}. A changed template can change how the model behaves.
+        </p>
+      )}
+      {detail.templateDiffers === false && <p className="small muted">Same as {detail.upstreamTemplate?.label}.</p>}
+      <pre className={`template template-full${detail.templateDiffers ? " template-differs" : ""}`}>{detail.template.text ?? "(none: the model has no chat template)"}</pre>
+      <p className="small muted">Read from {detail.template.from}.</p>
+    </div>
+  );
+}
