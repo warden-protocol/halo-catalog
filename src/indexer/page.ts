@@ -64,6 +64,8 @@ header.top{border-bottom:1px solid var(--line)}
 .btn-get:active{transform:scale(.97)}
 @media (hover:hover) and (pointer:fine){.btn-get:hover{filter:brightness(.94)}}
 .cta-note{color:var(--muted);font-size:13px}
+.btn-open{width:100%;justify-content:center;margin:2px 0 8px}
+.small-note{color:var(--muted);font-size:13px;margin:0 0 6px}
 .about-indexer{margin:2px 0 0;color:var(--muted);font-size:13px;max-width:80ch}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));column-gap:18px;border-top:1px solid var(--line)}
 .stat{padding:10px 0 12px;min-width:0}
@@ -538,8 +540,9 @@ async function renderModel(filesId) {
   const getCard = card("Get it", { cls: "c-get", sub: null }, h("div", { class: "body get" },
     h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the upstream repository; every file is checked against the signed SHA-256 before it is installed."),
     h("div", { class: "step", text: "Halo Catalog app" }),
-    h("p", null, "Open the Halo Catalog app, go to Catalog and search for ", h("b", { text: e.name }), ", or paste the model id:"),
-    h("div", { class: "cmd" }, h("code", { text: e.filesId }), copyButton(e.filesId, "model id")),
+    h("a", { class: "btn-get btn-open", href: "halo-catalog://model/" + e.filesId }, "Open in Halo Catalog"),
+    h("p", { class: "small-note" }, "Opens this model in the app, ready to download. Don't have it yet? ",
+      h("a", { href: "https://github.com/warden-protocol/halo-models", rel: "noopener noreferrer", target: "_blank" }, "Get the Halo Catalog app"), "."),
     h("div", { class: "step", text: "Command line" }),
     h("div", { class: "cmd" }, h("code", { text: pullCmd.replace(" --indexer ", "\n--indexer ") }), copyButton(pullCmd, "command")),
     e.revoked ? h("p", { class: "err" }, "Every manifest for these files was revoked by its publisher. Clients warn before installing it.") : null,

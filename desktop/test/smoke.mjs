@@ -380,6 +380,13 @@ async function run(win) {
   assert.equal((await js("window.haloModels.transferStats()")).downloadLimit, 5000000);
   assert.match(await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, uploadLimit: -5 })).then(() => 'saved', (e) => e.message)"), /upload limit/);
   await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 0, uploadLimit: 0 }))");
+  // A halo-catalog://model/<id> link (from the public catalog page) opens that model in the Catalog.
+  await js("document.querySelector('[data-tab=settings]').click()");
+  app.emit("open-url", { preventDefault() {} }, `halo-catalog://model/${remoteId}`);
+  await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${remoteId}"`), "model link opens the model page");
+  app.emit("open-url", { preventDefault() {} }, "halo-catalog://model/not-an-id");
+  await js("document.querySelector('[data-tab=downloads]').click()");
+
   // Sections open at the top, not at the previous section's scroll position; ⌘1–⌘6 switch sections.
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("document.getElementById('content').scrollHeight > document.getElementById('content').clientHeight + 200"), "settings is scrollable");

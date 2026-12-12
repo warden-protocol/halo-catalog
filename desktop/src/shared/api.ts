@@ -599,6 +599,10 @@ export interface HaloModelsApi {
   copy(text: string): Promise<void>;
   onModelsChanged(cb: (models: LocalModel[]) => void): () => void;
   onDownload(cb: (status: DownloadStatus) => void): () => void;
+  /** A halo-catalog://model/<filesId> link was opened: show that model. */
+  onOpenModel(cb: (filesId: string) => void): () => void;
+  /** A model link that arrived before the page was ready (or null). */
+  takeOpenModel(): Promise<string | null>;
   /** Network totals (cheap; poll about once a second). */
   transferStats(): Promise<TransferStats>;
   /** Stop a running download (Get a model downloads). */
@@ -661,6 +665,8 @@ export const IPC = {
   setHfToken: "hm:set-hf-token",
   modelsChanged: "hm:models-changed",
   downloadEvent: "hm:download-event",
+  openModel: "hm:open-model",
+  takeOpenModel: "hm:take-open-model",
   transferStats: "hm:transfer-stats",
   cancelDownload: "hm:cancel-download",
   clearDownloads: "hm:clear-downloads",

@@ -48,6 +48,8 @@ const api: HaloModelsApi = {
   setHfToken: (token) => invoke(IPC.setHfToken, token === null ? null : String(token)),
   onModelsChanged: (cb) => subscribe<LocalModel[]>(IPC.modelsChanged, cb),
   onDownload: (cb) => subscribe<DownloadStatus>(IPC.downloadEvent, cb),
+  onOpenModel: (cb) => subscribe<string>(IPC.openModel, cb),
+  takeOpenModel: () => invoke(IPC.takeOpenModel),
   transferStats: () => invoke(IPC.transferStats),
   cancelDownload: (id) => invoke(IPC.cancelDownload, String(id)),
   clearDownloads: () => invoke(IPC.clearDownloads),

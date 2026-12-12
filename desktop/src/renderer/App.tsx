@@ -34,6 +34,17 @@ function readWelcomed(): boolean {
 export function App() {
   const [tab, setTabState] = useState<Tab>("models");
   const contentRef = useRef<HTMLElement>(null);
+  // A halo-catalog://model/<id> link opens that model in the Catalog.
+  const [linkedModel, setLinkedModel] = useState<string | null>(null);
+  useEffect(() => {
+    const open = (id: string | null) => {
+      if (!id) return;
+      setTabState("discover");
+      setLinkedModel(id);
+    };
+    void api().takeOpenModel().then(open, () => {});
+    return api().onOpenModel(open);
+  }, []);
   // Every section opens at the top; picking the section you're on scrolls it back up.
   const setTab = (next: Tab) => {
     if (next === tab) contentRef.current?.scrollTo({ top: 0 });
@@ -148,7 +159,15 @@ export function App() {
       <main className="content" id="content" ref={contentRef}>
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
         {tab === "get" && <GetModelScreen onOpenSettings={() => setTab("settings")} />}
-        {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} onOpenGet={() => setTab("get")} onOpenDownloads={() => setTab("downloads")} />}
+        {tab === "discover" && (
+          <DiscoverScreen
+            onOpenSettings={() => setTab("settings")}
+            onOpenGet={() => setTab("get")}
+            onOpenDownloads={() => setTab("downloads")}
+            openFilesId={linkedModel}
+            onOpenedLink={() => setLinkedModel(null)}
+          />
+        )}
         {tab === "downloads" && <DownloadsScreen onOpenModels={() => setTab("models")} />}
         {tab === "activity" && <ActivityScreen />}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}

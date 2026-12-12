@@ -19,6 +19,28 @@ const preloadFile = join(here, "../preload/index.cjs");
 applyAppIdentity(app, { userData: process.env.HALO_MODELS_USER_DATA });
 const hidden = process.env.HALO_MODELS_HIDDEN === "1";
 
+// halo-catalog://model/<filesId> links (from the public catalog page) open that model in the app.
+const LINK_SCHEME = "halo-catalog";
+let pendingModel: string | null = null;
+function modelFromLink(url: string): string | null {
+  const m = /^halo-catalog:\/\/model\/(0x[0-9a-fA-F]{64})\/?$/.exec(String(url).trim());
+  return m ? m[1]!.toLowerCase() : null;
+}
+function openModelLink(url: string) {
+  const id = modelFromLink(url);
+  if (!id) return;
+  pendingModel = id;
+  if (app.isReady()) {
+    showWindow();
+    send(IPC.openModel, id);
+  }
+}
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  openModelLink(url);
+});
+for (const arg of process.argv) if (arg.startsWith(`${LINK_SCHEME}://`)) pendingModel = modelFromLink(arg);
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -74,7 +96,12 @@ async function main() {
 
   core.restore(settings.get().shared);
 
-  app.on("second-instance", () => showWindow());
+  app.on("second-instance", (_event, argv) => {
+    showWindow();
+    const link = argv.find((a) => a.startsWith(`${LINK_SCHEME}://`));
+    if (link) openModelLink(link);
+  });
+  if (!app.isDefaultProtocolClient(LINK_SCHEME)) app.setAsDefaultProtocolClient(LINK_SCHEME);
   app.on("activate", () => showWindow());
   // Closing the window keeps sharing running from the menu bar.
   app.on("window-all-closed", () => {
@@ -377,6 +404,11 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     if (err) throw new Error(err);
   });
   handle(IPC.downloadDirICloud, () => syncsToICloud(settings.get().downloadDir));
+  handle(IPC.takeOpenModel, () => {
+    const id = pendingModel;
+    pendingModel = null;
+    return id;
+  });
   handle(IPC.downloads, () => core.downloads());
   handle(IPC.transferStats, () => core.transferStats());
   handle(IPC.cancelDownload, (id) => {

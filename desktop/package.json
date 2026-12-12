@@ -92,6 +92,14 @@
     "dmg": {
       "title": "Halo Catalog ${version}",
       "writeUpdateInfo": false
-    }
+    },
+    "protocols": [
+      {
+        "name": "Halo Catalog model link",
+        "schemes": [
+          "halo-catalog"
+        ]
+      }
+    ]
   }
 }

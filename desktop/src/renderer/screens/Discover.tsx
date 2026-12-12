@@ -24,7 +24,20 @@ function sortItems(items: CatalogItem[], sort: Sort): CatalogItem[] {
   return out;
 }
 
-export function DiscoverScreen({ onOpenSettings, onOpenGet, onOpenDownloads }: { onOpenSettings: () => void; onOpenGet: () => void; onOpenDownloads: () => void }) {
+export function DiscoverScreen({
+  onOpenSettings,
+  onOpenGet,
+  onOpenDownloads,
+  openFilesId = null,
+  onOpenedLink,
+}: {
+  onOpenSettings: () => void;
+  onOpenGet: () => void;
+  onOpenDownloads: () => void;
+  /** A model to open straight away (from a halo-catalog:// link). */
+  openFilesId?: string | null;
+  onOpenedLink?: () => void;
+}) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("seeded");
   const [format, setFormat] = useState<Format | "all">("all");
@@ -82,6 +95,32 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet, onOpenDownloads }: {
     el.scrollTop = openItem ? 0 : scrollTop.current;
   }, [openItem]);
 
+  // Open a linked model once the list has loaded: from the list when it's there, otherwise ask the indexers for it by id.
+  const [linkError, setLinkError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openFilesId || !result) return;
+    let alive = true;
+    const match = (items: CatalogItem[]) => items.find((i) => i.filesId.toLowerCase() === openFilesId);
+    const done = (item: CatalogItem | undefined) => {
+      if (!alive) return;
+      if (item) {
+        setLinkError(null);
+        setOpenItem(item);
+      } else setLinkError("That model link points to a model the indexers don't list (yet). Check the link, or try again in a minute.");
+      onOpenedLink?.();
+    };
+    const found = match(result.items);
+    if (found) done(found);
+    else
+      void api()
+        .catalog(openFilesId)
+        .then((r) => done(match(r.items)), () => done(undefined));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openFilesId, result]);
+
   const open = (item: CatalogItem) => {
     scrollTop.current = scroller()?.scrollTop ?? 0;
     setOpenItem(item);
@@ -128,6 +167,7 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet, onOpenDownloads }: {
           </p>
         </div>
       </header>
+      {linkError && <Notice tone="warn">{linkError}</Notice>}
 
       <div className="catalog-bar">
         <input className="search" type="search" placeholder="Search models, like “llama” or “qwen”" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" />
