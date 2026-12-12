@@ -316,6 +316,12 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     return next;
   });
   handle(IPC.downloads, () => core.downloads());
+  handle(IPC.transferStats, () => core.transferStats());
+  handle(IPC.cancelDownload, (id) => {
+    if (typeof id !== "string") throw new Error("Bad request");
+    core.cancelDownload(id);
+  });
+  handle(IPC.clearDownloads, () => core.clearDownloads());
   handle(IPC.activity, async () => core.activity((await wallet.signer()).address));
   handle(IPC.checkReach, () => core.checkReach());
   handle(IPC.getSettings, () => settings.get());

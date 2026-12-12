@@ -92,6 +92,7 @@ import type {
   SourceDownloadRequest,
   SourceListingView,
   SourceLookupRequest,
+  TransferStats,
 } from "../shared/api.js";
 
 type AppWallet = Wallet | HDNodeWallet;
@@ -155,6 +156,10 @@ export class Core {
   private detailCache = new Map<string, { at: number; detail: ModelDetail }>();
   private templateCache = new Map<string, { text: string | null; at: number }>();
   private downloadsById = new Map<string, DownloadStatus>();
+  /** Speed tracking per download: last sample and the smoothed rate. */
+  private speedById = new Map<string, { at: number; bytes: number; rate: number }>();
+  private abortById = new Map<string, AbortController>();
+  private uploadSample: { at: number; bytes: number; rate: number } | null = null;
   private announceTimer: NodeJS.Timeout | null = null;
   private readonly log: (msg: string) => void;
   private readonly hashCache: HashCache;
@@ -1107,8 +1112,69 @@ export class Core {
   }
 
   private emitDownload(s: DownloadStatus) {
-    this.downloadsById.set(s.filesId, s);
-    this.opts.onDownload(s);
+    const now = Date.now();
+    const prev = this.downloadsById.get(s.filesId);
+    const fresh = !prev || prev.phase === "done" || prev.phase === "error";
+    const startedAt = fresh && s.startedAt === undefined ? now : (s.startedAt ?? prev?.startedAt ?? now);
+    const finished = s.phase === "done" || s.phase === "error";
+    // Exponentially smoothed speed over samples at least half a second apart.
+    let sample = this.speedById.get(s.filesId);
+    if (fresh || !sample) sample = { at: now, bytes: s.downloaded, rate: 0 };
+    else if (now - sample.at >= 500) {
+      const inst = Math.max(0, (s.downloaded - sample.bytes) / ((now - sample.at) / 1000));
+      sample = { at: now, bytes: s.downloaded, rate: sample.rate ? sample.rate * 0.6 + inst * 0.4 : inst };
+    }
+    this.speedById.set(s.filesId, sample);
+    const speed = s.phase === "downloading" || s.phase === "finding" ? sample.rate : 0;
+    const left = s.total > 0 ? s.total - s.downloaded : 0;
+    const out: DownloadStatus = {
+      ...s,
+      startedAt,
+      updatedAt: now,
+      speed,
+      etaSeconds: speed > 1024 && left > 0 ? Math.round(left / speed) : null,
+      cancellable: !finished && this.abortById.has(s.filesId),
+      ...(finished ? { finishedAt: s.finishedAt ?? prev?.finishedAt ?? now } : { finishedAt: undefined }),
+    };
+    if (finished) {
+      this.speedById.delete(s.filesId);
+      this.abortById.delete(s.filesId);
+    }
+    this.downloadsById.set(s.filesId, out);
+    this.opts.onDownload(out);
+  }
+
+  /** Network totals for the Downloads screen; cheap enough to poll every second. */
+  transferStats(): TransferStats {
+    const now = Date.now();
+    let downloadRate = 0;
+    let active = 0;
+    for (const d of this.downloadsById.values()) {
+      if (d.phase === "done" || d.phase === "error") continue;
+      active++;
+      // A download that hasn't reported for 3 s isn't moving.
+      if (d.updatedAt && now - d.updatedAt < 3000) downloadRate += d.speed ?? 0;
+    }
+    const stats = this.engineStats();
+    const prev = this.uploadSample;
+    if (!prev || stats.uploaded < prev.bytes) this.uploadSample = { at: now, bytes: stats.uploaded, rate: 0 };
+    else if (now - prev.at >= 500) {
+      const inst = (stats.uploaded - prev.bytes) / ((now - prev.at) / 1000);
+      this.uploadSample = { at: now, bytes: stats.uploaded, rate: prev.rate ? prev.rate * 0.6 + inst * 0.4 : inst };
+    }
+    return { downloadRate, uploadRate: this.uploadSample?.rate ?? 0, uploadedTotal: stats.uploaded, peers: stats.peers, active };
+  }
+
+  cancelDownload(id: string): void {
+    const ctl = this.abortById.get(id);
+    if (!ctl) throw new Error("This download can't be stopped.");
+    ctl.abort();
+  }
+
+  /** Drop finished and failed downloads from the list; running ones stay. */
+  clearDownloads(): DownloadStatus[] {
+    for (const [id, d] of this.downloadsById) if (d.phase === "done" || d.phase === "error") this.downloadsById.delete(id);
+    return this.downloads();
   }
 
   /**
@@ -1122,7 +1188,19 @@ export class Core {
     const current = this.downloadsById.get(filesId);
     if (current && current.phase !== "done" && current.phase !== "error") return;
     const indexer = this.indexer();
-    let last: DownloadStatus = { filesId, name, source: "peers", phase: "finding", downloaded: 0, total, peers: 0, needsConfirm: false, message: undefined, warning: undefined };
+    let last: DownloadStatus = {
+      filesId,
+      name,
+      source: "peers",
+      phase: "finding",
+      downloaded: 0,
+      total,
+      peers: 0,
+      needsConfirm: false,
+      message: undefined,
+      warning: undefined,
+      destination: toFolder ? tilde(toFolder) : "Ollama",
+    };
     const emit = (patch: Partial<DownloadStatus>) => {
       last = { ...last, ...patch };
       this.emitDownload(last);
@@ -1342,7 +1420,10 @@ export class Core {
     const current = this.downloadsById.get(id);
     if (current && current.phase !== "done" && current.phase !== "error") return;
     const name = "installName" in option ? option.installName : listing.repo;
-    let last: DownloadStatus = { filesId: id, name, source: listing.source as GetSource, phase: "downloading", downloaded: 0, total: option.size ?? 0, peers: 0 };
+    const ctl = new AbortController();
+    this.abortById.set(id, ctl);
+    const destination = req.target === "ollama" ? "Ollama" : req.target === "hf-cache" ? "Hugging Face cache" : tilde(folder ?? "");
+    let last: DownloadStatus = { filesId: id, name, source: listing.source as GetSource, phase: "downloading", downloaded: 0, total: option.size ?? 0, peers: 0, destination };
     const emit = (patch: Partial<DownloadStatus>) => {
       last = { ...last, ...patch };
       this.emitDownload(last);
@@ -1356,6 +1437,7 @@ export class Core {
           if (warning) emit({ warning });
         }
         const r = await downloadOption(listing, option, target, {
+          signal: ctl.signal,
           onProgress: (n, total) => emit({ phase: option.size !== null && n >= option.size ? "installing" : "downloading", downloaded: n, total: option.size ?? total }),
         });
         let shareId: string | undefined;
@@ -1386,7 +1468,7 @@ export class Core {
         });
         this.opts.onModelsChanged();
       } catch (err) {
-        emit({ phase: "error", message: shortError(err) });
+        emit({ phase: "error", message: ctl.signal.aborted ? "Cancelled" : shortError(err) });
       }
     })();
   }

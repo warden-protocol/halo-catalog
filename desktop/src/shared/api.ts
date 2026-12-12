@@ -214,6 +214,29 @@ export interface DownloadStatus {
   warning?: string;
   /** The download stopped because the model is unverified and wasn't confirmed. */
   needsConfirm?: boolean;
+  /** Where it's going ("Ollama", "Hugging Face cache", a folder). */
+  destination?: string;
+  /** Epoch ms. */
+  startedAt?: number;
+  finishedAt?: number;
+  updatedAt?: number;
+  /** Smoothed download speed in bytes per second while downloading. */
+  speed?: number;
+  /** Estimated seconds left, when the speed and total are known. */
+  etaSeconds?: number | null;
+  /** True when the download can be stopped from the Downloads screen. */
+  cancellable?: boolean;
+}
+
+/** Live network totals for the Downloads screen and the sidebar meter. */
+export interface TransferStats {
+  /** Bytes per second, all running downloads. */
+  downloadRate: number;
+  /** Bytes per second sent to other testers. */
+  uploadRate: number;
+  uploadedTotal: number;
+  peers: number;
+  active: number;
 }
 
 export interface HfModelView {
@@ -431,6 +454,12 @@ export interface HaloModelsApi {
   copy(text: string): Promise<void>;
   onModelsChanged(cb: (models: LocalModel[]) => void): () => void;
   onDownload(cb: (status: DownloadStatus) => void): () => void;
+  /** Network totals (cheap; poll about once a second). */
+  transferStats(): Promise<TransferStats>;
+  /** Stop a running download (Get a model downloads). */
+  cancelDownload(id: string): Promise<void>;
+  /** Remove finished and failed downloads from the list. */
+  clearDownloads(): Promise<DownloadStatus[]>;
   /** Re-run the router port opening and the reachability test. */
   checkReach(): Promise<Reachability>;
   /** Search Hugging Face (empty query: popular models). A pasted repo id or link comes back as `ref`. */
@@ -474,6 +503,9 @@ export const IPC = {
   setHfToken: "hm:set-hf-token",
   modelsChanged: "hm:models-changed",
   downloadEvent: "hm:download-event",
+  transferStats: "hm:transfer-stats",
+  cancelDownload: "hm:cancel-download",
+  clearDownloads: "hm:clear-downloads",
 } as const;
 
 export const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";

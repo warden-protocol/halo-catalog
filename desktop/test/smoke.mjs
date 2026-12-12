@@ -206,6 +206,20 @@ async function run(win) {
   assert.equal(await js("window.haloModels.hfTokenSet()"), false);
   await js("document.querySelector('[data-tab=settings]').click()");
 
+  // Downloads: the screen, the sidebar meter and the live totals answer.
+  await js("document.querySelector('[data-tab=downloads]').click()");
+  await waitFor(() => js("!!document.querySelector('#downloads .net-panel') && !!document.querySelector('.net-meter')"), "downloads screen");
+  const t = await js("window.haloModels.transferStats()");
+  assert.equal(typeof t.downloadRate, "number");
+  assert.equal(typeof t.uploadRate, "number");
+  assert.deepEqual(await js("window.haloModels.clearDownloads().then((l) => Array.isArray(l))"), true);
+  assert.match(await js("window.haloModels.cancelDownload('nope').then(() => 'ok', (e) => e.message)"), /can't be stopped/);
+  if (process.env.SMOKE_SHOT) {
+    await sleep(3000);
+    const img = await wc.capturePage();
+    (await import("node:fs")).writeFileSync(process.env.SMOKE_SHOT, img.toPNG());
+  }
+
   // Backup is available on demand only.
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);
