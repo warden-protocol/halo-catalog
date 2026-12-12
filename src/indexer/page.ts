@@ -50,7 +50,21 @@ header.top{border-bottom:1px solid var(--line)}
 .brand img{width:40px;height:40px;flex:none;border-radius:50%}
 .brand h1{margin:0;font:800 26px/1.1 var(--display);font-stretch:125%;letter-spacing:-.01em}
 .brand .subtitle{display:block;margin-top:3px;font:500 12px/1.2 var(--mono);color:var(--muted)}
-.lede{margin:0 0 16px;color:var(--slate);max-width:820px}
+.intro[hidden]{display:none}
+.intro{display:grid;gap:12px;max-width:880px;padding:6px 0 20px}
+.intro h2{margin:0;font:700 19px/1.3 var(--display);font-stretch:110%;letter-spacing:-.005em;text-wrap:balance;color:var(--ink)}
+.lede{margin:0;color:var(--slate);max-width:72ch;font-size:15px;line-height:1.55}
+.pillars{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 24px}
+.pillars li{color:var(--slate);font-size:13.5px;line-height:1.5;padding-top:10px;border-top:1px solid var(--line)}
+.pillars b{display:block;color:var(--ink);font-weight:600;margin-bottom:2px}
+@media (max-width:760px){.pillars{grid-template-columns:minmax(0,1fr)}}
+.cta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:4px}
+.btn-get{display:inline-flex;align-items:center;min-height:38px;padding:0 16px;border-radius:8px;background:var(--blue);color:#fff;font-weight:600;text-decoration:none;transition:transform 160ms var(--ease-out),filter 150ms ease}
+.btn-get:hover{text-decoration:none}
+.btn-get:active{transform:scale(.97)}
+@media (hover:hover) and (pointer:fine){.btn-get:hover{filter:brightness(.94)}}
+.cta-note{color:var(--muted);font-size:13px}
+.about-indexer{margin:2px 0 0;color:var(--muted);font-size:13px;max-width:80ch}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));column-gap:18px;border-top:1px solid var(--line)}
 .stat{padding:10px 0 12px;min-width:0}
 .stat .k{display:block;font:500 11.5px/1.4 var(--sans);color:var(--muted)}
@@ -147,7 +161,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 18px}
 @keyframes sh{to{background-position:-200% 0}}
 .enter{animation:enter 200ms var(--ease-out) both}
 @keyframes enter{from{opacity:0;transform:translateY(6px)}}
-@media (prefers-reduced-motion:reduce){.skeleton{animation:none}.enter{animation:fade 150ms ease both}.row,.copy{transition:border-color 150ms ease,color 150ms ease}.row:active,.copy:active{transform:none}}
+@media (prefers-reduced-motion:reduce){.skeleton{animation:none}.enter{animation:fade 150ms ease both}.row,.copy{transition:border-color 150ms ease,color 150ms ease}.row:active,.copy:active,.btn-get:active{transform:none}}
 @keyframes fade{from{opacity:0}}
 @media (max-width:560px){
   .toolbar{grid-template-columns:minmax(0,1fr)}
@@ -576,6 +590,8 @@ function currentRoute() {
 function navigate(href) { history.pushState(null, "", href); render(); window.scrollTo(0, 0); }
 function render() {
   const r = currentRoute();
+  // The introduction belongs to the front page; model pages get straight to the model.
+  const $intro = document.querySelector(".intro"); if ($intro) $intro.hidden = !!r.id;
   if (r.id) { $grid = null; renderModel(r.id); }
   else { readQuery(); renderList(); }
 }
@@ -603,7 +619,7 @@ const HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="Open-weight models published on Base and shared peer to peer. Listed by a Halo Catalog indexer.">
+<meta name="description" content="Halo Catalog: an open, on-chain catalog of open-weight AI models, shared peer to peer and checked byte for byte.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Halo Catalog</title>
 <link rel="icon" href="${LOGO}">
@@ -616,7 +632,20 @@ const HTML = `<!doctype html>
 <div class="ruler" aria-hidden="true"></div>
 <header class="top"><div class="wrap">
 <div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Halo Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
-<p class="lede">Open-weight models published on Base and shared peer to peer. This server is one of many indexers: it lists what is on-chain and checks signatures and upstream hashes. Halo hosts no model files.</p>
+<section class="intro" aria-labelledby="intro-title">
+<h2 id="intro-title">An open catalog of open-weight models, kept by the people who use them</h2>
+<p class="lede">Halo Catalog records open-weight AI models on Base and shares the files peer to peer, so models stay available, can't be quietly removed, and can be checked byte for byte.</p>
+<ul class="pillars">
+<li><b>Hard to take down.</b> The catalog lives on-chain. No company can delete a listing or switch it off, and anyone can run an indexer like this one.</li>
+<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and against the official release on Hugging Face, ModelScope or the Ollama library when there is one.</li>
+<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you.</li>
+</ul>
+<div class="cta">
+<a class="btn-get" href="https://github.com/warden-protocol/halo-models" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
+<span class="cta-note">For Mac, Linux, Windows and Docker. Source on GitHub.</span>
+</div>
+<p class="about-indexer">This page is one of many indexers. It reads the catalog from Base, checks signatures and official sources, and lists what it finds. Halo hosts no model files; downloads come from other people's apps or straight from the original source.</p>
+</section>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>
 <main><div class="wrap" id="app"><noscript><p class="note">This page needs JavaScript to list the catalog. The same data is plain JSON at <a href="/catalog">/catalog</a>.</p></noscript></div></main>
