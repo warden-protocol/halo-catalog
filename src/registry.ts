@@ -19,17 +19,42 @@ export async function deployRegistry(signer: Signer): Promise<string> {
   return c.getAddress();
 }
 
+/**
+ * Refuse to send to an address with no contract code. A call to a plain wallet
+ * "succeeds" on-chain but emits nothing, so a mistyped registry address would
+ * otherwise burn gas and leave the model stuck as "publishing" forever.
+ */
+export async function assertRegistryContract(registry: string, signer: Signer): Promise<void> {
+  const provider = signer.provider;
+  if (!provider) return;
+  const code = await provider.getCode(registry);
+  if (!code || code === "0x") {
+    throw new Error(`The registry address ${registry} is not a contract on this network. Check the registry address in Settings.`);
+  }
+}
+
+/** Throw unless the receipt carries at least one event emitted by the registry. */
+function assertRegistryEvent(registry: string, receipt: { hash: string; logs: ReadonlyArray<{ address: string }> }): void {
+  if (!receipt.logs.some((l) => l.address.toLowerCase() === registry.toLowerCase())) {
+    throw new Error(`Transaction ${receipt.hash} did not reach the registry contract ${registry}.`);
+  }
+}
+
 export async function publishManifest(registry: string, signer: Signer, m: SignedManifest): Promise<string> {
+  await assertRegistryContract(registry, signer);
   const c = new Contract(registry, REGISTRY_ABI, signer);
   const tx = await c.getFunction("publish")(m.body.filesId, m.manifestHash, toUtf8Bytes(JSON.stringify(m)));
   const receipt = await tx.wait();
+  assertRegistryEvent(registry, receipt!);
   return receipt!.hash as string;
 }
 
 export async function attestManifest(registry: string, signer: Signer, filesId: string, manifestHash: string): Promise<string> {
+  await assertRegistryContract(registry, signer);
   const c = new Contract(registry, REGISTRY_ABI, signer);
   const tx = await c.getFunction("attest")(filesId, manifestHash);
   const receipt = await tx.wait();
+  assertRegistryEvent(registry, receipt!);
   return receipt!.hash as string;
 }
 
