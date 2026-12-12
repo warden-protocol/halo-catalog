@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
 import { api, CopyButton, errorText, formatBytes, Notice, Progress } from "../ui.js";
 import { LICENSES } from "./Models.js";
+import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 const SOURCES: Array<{ id: GetSource; label: string }> = [
   { id: "huggingface", label: "Hugging Face" },
@@ -10,12 +11,6 @@ const SOURCES: Array<{ id: GetSource; label: string }> = [
   { id: "url", label: "Direct link" },
 ];
 
-export const TARGET_LABELS: Record<GetTarget, string> = { ollama: "Ollama", "hf-cache": "Hugging Face cache", folder: "A folder…" };
-export const TARGET_HINTS: Record<GetTarget, string> = {
-  ollama: "Ready for `ollama run`. Ollama doesn't need to be running.",
-  "hf-cache": "Where transformers, MLX, vLLM and LM Studio look for Hugging Face models.",
-  folder: "Pick any folder. Files keep their names, for llama.cpp, LM Studio or your own tools.",
-};
 
 export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [source, setSource] = useState<GetSource>("huggingface");
@@ -50,8 +45,9 @@ export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void 
         <div>
           <h2>Get a model</h2>
           <p className="sub">
-            Download a model straight from where it's published. Every file is checked against its fingerprint before it's saved, and you can share
-            it with other testers afterwards. Use it in Ollama, LM Studio, llama.cpp, transformers, MLX, or anything that reads model files.
+            Download a model straight from where it's published into your Halo Catalog folder. Every file is checked against its fingerprint before
+            it's saved, and you can share it with other testers afterwards. Open it in LM Studio, llama.cpp, Ollama, transformers, MLX, or anything
+            that reads model files.
           </p>
         </div>
       </header>
@@ -296,7 +292,7 @@ function SimpleLookup({ source, busy, onLookup }: { source: GetSource; busy: boo
   const copy: Record<Exclude<GetSource, "huggingface">, { title: string; body: string; placeholder: string }> = {
     ollama: {
       title: "From the Ollama library",
-      body: "Type a model from ollama.com/library, like llama3.2:3b or qwen3:8b. It downloads straight from the library, no Ollama app needed, and goes into Ollama or a folder as a GGUF file.",
+      body: "Type a model from ollama.com/library, like llama3.2:3b or qwen3:8b. It downloads straight from the library, no Ollama app needed, and is saved as a GGUF file with a Modelfile that keeps Ollama's chat template and settings. You can also install it into Ollama.",
       placeholder: "llama3.2:3b",
     },
     modelscope: {
@@ -454,9 +450,16 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
 }
 
 function OptionCard({ listing, option, download, embedded }: { listing: SourceListingView; option: GetOptionView; download?: DownloadStatus; embedded?: boolean }) {
-  const [target, setTarget] = useState<GetTarget>(option.targets[0]!);
+  // The last destination used for this kind of download, when it's offered here; else the Halo Catalog folder.
+  const memoryKey = option.kind === "file" ? `file-${/safetensors$/i.test(option.label) ? "safetensors" : "gguf"}` : option.kind;
+  const [target, setTarget] = useState<GetTarget>(() => rememberedTarget(memoryKey, option.targets));
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setTarget(option.targets[0]!), [option.id, option.targets]);
+  const downloadDir = useDownloadDir();
+  useEffect(() => setTarget(rememberedTarget(memoryKey, option.targets)), [option.id, option.targets, memoryKey]);
+  const choose = (t: GetTarget) => {
+    setTarget(t);
+    rememberTarget(memoryKey, t);
+  };
   const active = download && download.phase !== "done" && download.phase !== "error";
   const title =
     option.kind === "snapshot"
@@ -501,10 +504,18 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
           {option.incomplete && <Notice tone="warn">This model is incomplete where it's published ({option.incomplete}), so it can't be downloaded.</Notice>}
         </>
       )}
-      {option.kind === "ollama" && <p className="small muted">{option.files.length} parts: the GGUF weights plus Ollama's template and settings. Installs as {option.installName}.</p>}
+      {option.kind === "ollama" && (
+        <p className="small muted">
+          {option.files.length} parts: the GGUF weights plus Ollama's template and settings. Saved as a GGUF file with a Modelfile, or installed into
+          Ollama as {option.installName}.
+        </p>
+      )}
       {option.kind === "file" && <p className="small muted">{option.files[0]?.role === "weights" && /safetensors$/i.test(option.label) ? "A single safetensors file. It's saved to a folder." : "A GGUF model file."}</p>}
 
       {download?.phase === "error" && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
+      {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
+      {option.unavailable && <Notice tone="warn">{option.unavailable}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
       {active && (
         <div className="dl">
@@ -523,12 +534,12 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
               <span>Save to</span>
               <div className="segmented" role="radiogroup" aria-label="Save to">
                 {option.targets.map((t) => (
-                  <button key={t} type="button" role="radio" aria-checked={target === t} data-target={t} className={target === t ? "on" : ""} onClick={() => setTarget(t)}>
+                  <button key={t} type="button" role="radio" aria-checked={target === t} data-target={t} className={target === t ? "on" : ""} onClick={() => choose(t)}>
                     {TARGET_LABELS[t]}
                   </button>
                 ))}
               </div>
-              <small>{TARGET_HINTS[target]}</small>
+              <small>{targetHint(target, downloadDir)}</small>
             </div>
             <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
               {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}

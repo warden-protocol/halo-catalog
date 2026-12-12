@@ -6,7 +6,7 @@ import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
 import { FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, publishedText, SizeChip, upstreamLabel } from "./catalogParts.js";
-import { TARGET_HINTS, TARGET_LABELS } from "./GetModel.js";
+import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
 
@@ -167,15 +167,21 @@ export function ModelPage({
 
 // ── Use this model ──────────────────────────────────────────────────────────
 
+/** The Halo Catalog folder first; Ollama for GGUF and Ollama models; the Hugging Face cache for safetensors from Hugging Face. */
 function targetsFor(item: CatalogItem): GetTarget[] {
-  if (item.format === "ollama") return ["ollama"];
-  if (item.format === "gguf") return ["ollama", "folder"];
-  return item.upstream?.startsWith("huggingface:") ? ["hf-cache", "folder"] : ["folder"];
+  if (item.format === "safetensors") return item.upstream?.startsWith("huggingface:") ? ["halo", "hf-cache", "folder"] : ["halo", "folder"];
+  return ["halo", "ollama", "folder"];
 }
 
 function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: CatalogItem; download?: DownloadStatus; onOpenDownloads: () => void; onOpenSettings: () => void }) {
   const targets = targetsFor(item);
-  const [target, setTarget] = useState<GetTarget>(targets[0]!);
+  const memoryKey = `catalog-${item.format}`;
+  const [target, setTarget] = useState<GetTarget>(() => rememberedTarget(memoryKey, targets));
+  const downloadDir = useDownloadDir();
+  const choose = (t: GetTarget) => {
+    setTarget(t);
+    rememberTarget(memoryKey, t);
+  };
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const running = isRunning(download);
@@ -189,7 +195,7 @@ function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: C
     }
     setConfirm(false);
     api()
-      .download(item.filesId, target === "folder", allow)
+      .download(item.filesId, target, allow)
       .catch((e) => setError(errorText(e)));
   };
   const done = download?.phase === "done";
@@ -226,6 +232,7 @@ function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: C
       {error && <Notice tone="error">{error}</Notice>}
       {download?.phase === "error" && !download.needsConfirm && <Notice tone="error">Download failed: {download.message}</Notice>}
       {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
+      {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
       {(confirm || download?.needsConfirm) && <ConfirmUnverified filesId={item.filesId} onCancel={() => setConfirm(false)} onConfirm={() => start(true)} />}
 
       {running && download && <DownloadProgress d={download} />}
@@ -256,7 +263,7 @@ function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: C
             {targets.length > 1 ? (
               <div className="segmented" role="radiogroup" aria-label="Save to">
                 {targets.map((t) => (
-                  <button key={t} type="button" role="radio" aria-checked={target === t} data-target={t} className={target === t ? "on" : ""} onClick={() => setTarget(t)}>
+                  <button key={t} type="button" role="radio" aria-checked={target === t} data-target={t} className={target === t ? "on" : ""} onClick={() => choose(t)}>
                     {TARGET_LABELS[t]}
                   </button>
                 ))}
@@ -264,7 +271,7 @@ function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: C
             ) : (
               <span className="pill use-target">{TARGET_LABELS[targets[0]!]}</span>
             )}
-            <small>{TARGET_HINTS[target]}</small>
+            <small>{targetHint(target, downloadDir)}</small>
           </div>
           <button
             type="button"
@@ -412,7 +419,7 @@ function ModelCard({ item, detail }: { item: CatalogItem; detail: ModelDetailVie
 function whatItIs(format: CatalogItem["format"]): string {
   if (format === "gguf") return "A GGUF model file. It runs in llama.cpp and the apps built on it, like LM Studio, Ollama and Jan.";
   if (format === "safetensors") return "A safetensors model repository: the weights plus config and tokenizer files, for transformers, MLX, vLLM and similar tools.";
-  return "An Ollama model: GGUF weights plus Ollama's chat template and settings, installed under its Ollama name.";
+  return "An Ollama model: GGUF weights plus Ollama's chat template and settings. It's saved as a GGUF file with a Modelfile that keeps them (any llama.cpp-based app can open it), or installed into Ollama under its Ollama name.";
 }
 
 function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetailView }) {

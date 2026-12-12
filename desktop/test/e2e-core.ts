@@ -7,8 +7,8 @@
  *   npm run test:e2e      (needs ~/.foundry/bin/anvil)
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Wallet } from "ethers";
@@ -90,14 +90,24 @@ async function consumer() {
   if (detail.files.length < 1 || !detail.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)) || detail.size !== item.size || !detail.manifests[0]!.canonical) throw new Error(`bad model page data ${JSON.stringify(detail.files)}`);
   if (!item.publisher || item.manifestCount !== 1 || item.publishedBlock === null) throw new Error(`catalog row misses publisher/block: ${JSON.stringify(item)}`);
   if ((await core.modelReadme(item.filesId)).upstream !== null) throw new Error("no upstream, so no model card fetch");
+  const waitDone = (id: string, what: string) =>
+    waitFor(async () => {
+      const d = core.downloads().find((x) => x.filesId === id);
+      if (d?.phase === "error") throw new Error(d.message);
+      return d?.phase === "done" ? d : null;
+    }, what);
+  // By default into the Halo Catalog folder, without Ollama: the GGUF plus a Modelfile keeping Ollama's settings.
   core.download(item.filesId);
-  const done = await waitFor(async () => {
-    const d = core.downloads()[0];
-    if (d?.phase === "error") throw Object.assign(new Error(d.message), { fatal: true });
-    return d?.phase === "done" ? d : null;
-  }, "download").catch((e) => {
-    throw e;
-  });
+  const toHalo = await waitDone(item.filesId, "download to the Halo Catalog folder");
+  const haloDir = join(settings.downloadDir, "Ollama library", "tiny-latest");
+  if (toHalo.savedTo !== haloDir.replace(homedir(), "~") && toHalo.savedTo !== haloDir) throw new Error(`saved to ${toHalo.savedTo}, expected ${haloDir}`);
+  for (const f of ["tiny-latest.gguf", "Modelfile"]) if (!existsSync(join(haloDir, f))) throw new Error(`missing ${f} in ${haloDir}`);
+  if (!/^FROM \.\/tiny-latest\.gguf$/m.test(readFileSync(join(haloDir, "Modelfile"), "utf8"))) throw new Error("bad Modelfile");
+  if (!(await core.listModels()).some((m) => m.source === "folder" && m.name === "tiny-latest")) throw new Error("the saved GGUF isn't listed from the download folder");
+  console.log(`  consumer: ${toHalo.message} (GGUF + Modelfile, no Ollama needed)`);
+  // Into Ollama as well, when asked.
+  core.download(item.filesId, { kind: "ollama" });
+  const done = await waitDone(item.filesId, "download into Ollama");
   console.log(`  consumer: ${done.message} → ${done.runCommand}`);
   const local = await core.listModels();
   if (!local.some((m) => m.name === "tiny:latest" && m.filesId === item.filesId)) throw new Error("not installed with the same filesId");
@@ -109,14 +119,8 @@ async function consumer() {
   const gd = await core.modelDetail(gguf.filesId);
   if (!gd.template || gd.template.from !== "people sharing it") throw new Error(`template not read from peers: ${JSON.stringify({ t: gd.template, e: gd.templateError })}`);
   console.log(`  consumer: read the GGUF's chat template from peers (${gd.template.text === null ? "none" : `${gd.template.text.length} chars`})`);
-  const waitDone = (id: string) =>
-    waitFor(async () => {
-      const d = core.downloads().find((x) => x.filesId === id);
-      if (d?.phase === "error") throw new Error(d.message);
-      return d?.phase === "done" ? d : null;
-    }, "gguf download");
-  core.download(gguf.filesId);
-  const g = await waitDone(gguf.filesId);
+  core.download(gguf.filesId, { kind: "ollama" });
+  const g = await waitDone(gguf.filesId, "gguf download into Ollama");
   console.log(`  consumer: ${g.message} → ${g.runCommand}`);
   const root = process.env.OLLAMA_MODELS!;
   const manifest = JSON.parse(readFileSync(join(root, "manifests/registry.ollama.ai/library/e2e-tiny-q4_k_m/latest"), "utf8"));
@@ -162,6 +166,7 @@ async function main() {
       advertiseHost: "127.0.0.1",
       dht: false, // no network needed
       trusted: [{ address: new Wallet(ANVIL_KEYS[1]!).address, label: "Core A" }],
+      downloadDir: join(work, "halo-a"),
     };
     const a = makeCore(join(work, "data-a"), settingsA, ANVIL_KEYS[1]!);
     const folderA = join(work, "lmstudio-a", "org", "Tiny-GGUF");
@@ -187,7 +192,7 @@ async function main() {
     console.log("Core C (separate process): download");
     const rootC = join(work, "ollama-c");
     const child = spawn(process.execPath, [process.argv[1]!, "consumer"], {
-      env: { ...process.env, OLLAMA_MODELS: rootC, E2E_DATA: join(work, "data-c"), E2E_SETTINGS: JSON.stringify({ ...settingsA, listenPort: base + 12 }) },
+      env: { ...process.env, OLLAMA_MODELS: rootC, E2E_DATA: join(work, "data-c"), E2E_SETTINGS: JSON.stringify({ ...settingsA, listenPort: base + 12, downloadDir: join(work, "halo-c") }) },
       stdio: "inherit",
     });
     const code = await new Promise<number | null>((r) => child.on("exit", r));

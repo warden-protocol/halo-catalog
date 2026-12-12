@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
@@ -41,7 +42,8 @@ async function main() {
     hfToken: () => tokens.get(),
     addModelFolder: async (path: string) => {
       const current = settings.get();
-      if (!current.modelFolders.includes(path)) await settings.save({ ...current, modelFolders: [...current.modelFolders, path] });
+      // The download folder is always scanned; it never needs adding.
+      if (path !== current.downloadDir && !current.modelFolders.includes(path)) await settings.save({ ...current, modelFolders: [...current.modelFolders, path] });
     },
     dataDir,
     settings: () => settings.get(),
@@ -221,7 +223,7 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown) {
 }
 
 const GET_SOURCES = new Set<GetSource>(["huggingface", "ollama", "modelscope", "url"]);
-const GET_TARGETS = new Set<GetTarget>(["ollama", "hf-cache", "folder"]);
+const GET_TARGETS = new Set<GetTarget>(["halo", "hf-cache", "ollama", "folder"]);
 
 function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore) {
   handle(IPC.hfSearch, (raw) => {
@@ -289,16 +291,17 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     return core.listModels();
   });
   handle(IPC.catalog, (q) => core.catalog(typeof q === "string" ? q.slice(0, 200) : ""));
-  handle(IPC.download, async (filesId, toFolder, allowUnverified) => {
+  handle(IPC.download, async (filesId, target, allowUnverified) => {
     if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
+    if (!GET_TARGETS.has(target as GetTarget)) throw new Error("Bad request");
     const allow = allowUnverified === true;
-    if (toFolder === true) {
+    if (target === "folder") {
       // The folder always comes from the native picker, never from the page.
       const dir = await chooseFolder("Save the model files in this folder");
-      if (dir) core.download(filesId, dir, allow);
+      if (dir) core.download(filesId, { kind: "folder", dir }, allow);
       return;
     }
-    core.download(filesId, undefined, allow);
+    core.download(filesId, { kind: target as "halo" | "ollama" | "hf-cache" }, allow);
   });
   handle(IPC.modelDetail, (filesId) => {
     if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
@@ -343,7 +346,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
       path = await chooseFolder("Add a folder with .gguf model files");
     }
     const current = settings.get();
-    if (!path || current.modelFolders.includes(path)) return current;
+    if (!path || path === current.downloadDir || current.modelFolders.includes(path)) return current;
     const next = await settings.save({ ...current, modelFolders: [...current.modelFolders, path] });
     void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
     return next;
@@ -351,9 +354,26 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
   handle(IPC.removeFolder, async (raw) => {
     if (typeof raw !== "string") throw new Error("Bad request");
     const current = settings.get();
+    if (raw === current.downloadDir) throw new Error("The download folder is always shared. Change it under Download folder instead.");
     const next = await settings.save({ ...current, modelFolders: current.modelFolders.filter((f) => f !== raw) });
     void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
     return next;
+  });
+  handle(IPC.chooseDownloadDir, async () => {
+    const current = settings.get();
+    // The folder comes from the native picker only.
+    const dir = await chooseFolder("Choose where Halo Catalog saves downloads");
+    if (!dir || dir === current.downloadDir) return current;
+    const next = await settings.save({ ...current, downloadDir: dir, modelFolders: current.modelFolders.filter((f) => f !== dir) });
+    core.foldersChanged();
+    void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
+    return next;
+  });
+  handle(IPC.showDownloadDir, async () => {
+    const dir = settings.get().downloadDir;
+    await mkdir(dir, { recursive: true });
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
   });
   handle(IPC.downloads, () => core.downloads());
   handle(IPC.transferStats, () => core.transferStats());
@@ -367,8 +387,8 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
   handle(IPC.getSettings, () => settings.get());
   handle(IPC.saveSettings, async (raw) => {
     const prev = settings.get();
-    // Shared models and folders have their own calls; a settings save never changes them.
-    const next = await settings.save({ ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders });
+    // Shared models, folders and the download folder have their own calls; a settings save never changes them.
+    const next = await settings.save({ ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders, downloadDir: prev.downloadDir });
     syncLoginItem(next.startAtLogin);
     await core.applySettings(prev, next);
     return next;

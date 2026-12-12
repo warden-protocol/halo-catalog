@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import { getAddress, isAddress } from "ethers";
 import { parseTrustedList } from "../../../src/trust.js";
 import type { EngineChoice, Settings, TrustedPublisher } from "../shared/api.js";
@@ -27,6 +28,12 @@ function pick(runtime: string | undefined, buildTime: string, fallback: string):
   return runtime?.trim() || buildTime.trim() || fallback;
 }
 
+/** Where downloads go unless changed: ~/Halo Catalog (HALO_MODELS_DOWNLOAD_DIR overrides it, for tests). */
+export function defaultDownloadDir(): string {
+  const env = process.env.HALO_MODELS_DOWNLOAD_DIR?.trim();
+  return env && isAbsolute(env) ? normalize(env) : join(homedir(), "Halo Catalog");
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   indexers: pick(process.env.HALO_MODELS_INDEXERS, built.indexers, "")
     .split(",")
@@ -40,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   startAtLogin: false,
   shared: [],
   modelFolders: [],
+  downloadDir: defaultDownloadDir(),
   // Comma-separated "0xaddress[:label]" (HALO_MODELS_TRUSTED at run time, HALO_MODELS_DEFAULT_TRUSTED at build time).
   trusted: parseTrustedList(pick(process.env.HALO_MODELS_TRUSTED, built.trusted, "")),
   dht: process.env.HALO_MODELS_DHT !== "0",
@@ -80,6 +88,20 @@ function isHttpUrl(value: unknown): value is string {
   } catch {
     return false;
   }
+}
+
+/** A download folder: an absolute path, normalised (no trailing slash). Missing means the default. */
+export function validDownloadDir(v: unknown): string {
+  if (v === undefined || v === null || v === "") return defaultDownloadDir();
+  if (typeof v !== "string" || v.length > 1024 || v.includes("\0") || !isAbsolute(v)) throw new Error("The download folder should be a full path, like /Users/you/Halo Catalog.");
+  const p = normalize(v).replace(/(.)\/+$/, "$1");
+  if (p === "/") throw new Error("Pick a folder for downloads, not the whole disk.");
+  return p;
+}
+
+/** Every folder scanned for models: the download folder first, then the ones the user added. */
+export function modelFoldersOf(s: Pick<Settings, "downloadDir" | "modelFolders">): string[] {
+  return [s.downloadDir, ...s.modelFolders.filter((f) => f !== s.downloadDir)];
 }
 
 /** Validate untrusted settings from the renderer. Throws a friendly message on the first problem. */
@@ -124,6 +146,7 @@ export function validateSettings(input: unknown): Settings {
     startAtLogin: s.startAtLogin === true,
     shared: [...new Set(shared)],
     modelFolders: [...new Set(modelFolders)],
+    downloadDir: validDownloadDir(s.downloadDir),
     trusted: validateTrusted(s.trusted),
     dht: s.dht !== false,
     downloadLimit: validLimit(s.downloadLimit, "download"),
@@ -160,6 +183,12 @@ export class SettingsStore {
   async load(): Promise<Settings> {
     try {
       const raw = JSON.parse(await readFile(this.file, "utf8"));
+      // A download folder that no longer validates falls back to the default; it never costs the other settings.
+      try {
+        validDownloadDir(raw?.downloadDir);
+      } catch {
+        delete raw.downloadDir;
+      }
       this.current = migrateIndexers(validateSettings({ ...DEFAULT_SETTINGS, ...raw }));
     } catch {
       this.current = { ...DEFAULT_SETTINGS };

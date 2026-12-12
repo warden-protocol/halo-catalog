@@ -146,6 +146,7 @@ function DownloadRow({ d, onOpenModels }: { d: DownloadStatus; onOpenModels?: ()
         {d.phase === "error" && d.message && d.message !== "Cancelled" && <div className="small err">{d.message}</div>}
         {d.phase === "done" && d.message && <div className="small muted">{d.message}</div>}
         {d.warning && <Notice tone="warn">{d.warning}</Notice>}
+        {d.note && d.phase !== "error" && <Notice tone="info">{d.note}</Notice>}
         {error && <Notice tone="error">{error}</Notice>}
       </div>
       <div className="row-actions">

@@ -61,8 +61,8 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
         <div>
           <h2>My models</h2>
           <p className="sub">
-            Models on this Mac: in the folders you add in Settings (LM Studio, the Hugging Face cache, any folder) and in Ollama
-            {ollama?.modelsDirExists ? ` (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other testers.
+            Models on this Mac: in your Halo Catalog folder, in the folders you add in Settings (LM Studio, the Hugging Face cache, any folder)
+            {ollama?.modelsDirExists ? ` and in Ollama (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other testers.
             Files are shared where they are; nothing is copied. Sharing keeps running from the menu bar when you close this window.
           </p>
         </div>

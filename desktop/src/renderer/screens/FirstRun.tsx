@@ -1,4 +1,5 @@
 import type { OllamaStatus, WalletInfo } from "../../shared/api.js";
+import { tildePath, useDownloadDir } from "../targets.js";
 import { api, shortAddress } from "../ui.js";
 
 export function FirstRun({
@@ -12,17 +13,18 @@ export function FirstRun({
   walletError: string | null;
   onDone: () => void;
 }) {
-  const ollamaReady = ollama ? ollama.modelsDirExists || ollama.apiReachable : null;
+  const ollamaFound = ollama ? ollama.modelsDirExists || ollama.apiReachable : false;
+  const downloadDir = useDownloadDir();
   return (
     <div className="firstrun" id="first-run">
       <div className="firstrun-card">
         <img className="hero-mark" src="./assets/halo-mark.svg" alt="" />
         <div className="spectrum-rule hero-rule" aria-hidden="true" />
-        <h1>Welcome to Halo Models</h1>
+        <h1>Welcome to Halo Catalog</h1>
         <p className="lead">
-          Share the AI models you already have with other testers, and download theirs or get new ones from Hugging Face, the Ollama library
-          or ModelScope. Every download is checked file by file before it's saved. It works with whatever you use to run models: Ollama, LM
-          Studio, llama.cpp, transformers or MLX.
+          Download open-weight models from Hugging Face, the Ollama library, ModelScope or other testers, keep them in one place, and share the
+          ones you have. Every download is checked file by file before it's saved. Running models is up to the app you like: LM Studio,
+          llama.cpp, Ollama, transformers or MLX.
         </p>
 
         <ol className="steps">
@@ -31,22 +33,27 @@ export function FirstRun({
             {ollama === null && <div className="step-body">Looking for models on this Mac…</div>}
             {ollama && (
               <div className="step-body">
-                {ollamaReady
-                  ? `Found Ollama${ollama.modelCount ? ` with ${ollama.modelCount} model${ollama.modelCount === 1 ? "" : "s"}` : ""}. `
-                  : ""}
-                You can add folders with model files (LM Studio, the Hugging Face cache, anything else) in Settings, or get a model from
-                Hugging Face, the Ollama library or ModelScope. You don't need any particular app.
-                {!ollamaReady && (
-                  <>
-                    {" "}
-                    <button type="button" className="link" onClick={() => void api().openOllamaDownload()}>
-                      Get Ollama
-                    </button>{" "}
-                    if you'd like a simple way to run them.
-                  </>
-                )}
+                Downloads go into your Halo Catalog folder (<code>{downloadDir ? tildePath(downloadDir) : "~/Halo Catalog"}</code>), and everything
+                in it can be shared. You can also share models from other folders, like LM Studio's or the Hugging Face cache: add them in Settings.
               </div>
             )}
+          </li>
+          <li className={ollama ? "done" : ""} data-step="ollama">
+            <div className="step-title">Ollama (optional)</div>
+            <div className="step-body">
+              {ollamaFound
+                ? `Found Ollama${ollama!.modelCount ? ` with ${ollama!.modelCount} model${ollama!.modelCount === 1 ? "" : "s"}` : ""}. Those can be shared too, and downloads can go straight into it.`
+                : "You don't need Ollama. It's one way to run models; LM Studio, llama.cpp and others can open the files in your Halo Catalog folder."}
+              {ollama && !ollamaFound && (
+                <>
+                  {" "}
+                  <button type="button" className="link" onClick={() => void api().openOllamaDownload()}>
+                    Get Ollama
+                  </button>{" "}
+                  if you'd like to run models with it.
+                </>
+              )}
+            </div>
           </li>
           <li className={wallet ? "done" : walletError ? "todo" : ""} data-step="wallet">
             <div className="step-title">Your wallet</div>

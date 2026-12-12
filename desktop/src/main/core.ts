@@ -32,7 +32,7 @@ import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, pa
 import { fetchFollow } from "../../../src/download.js";
 import { MODELSCOPE_ORIGIN, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
 import { hfHubCache } from "../../../src/hfcache.js";
-import type { InstallTarget } from "../../../src/install.js";
+import { repoFolderName, type InstallTarget } from "../../../src/install.js";
 import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, upstreamOf, type GgufFileInput, type ModelManifestBody, type RepoUpstream, type SignedManifest, type Upstream } from "../../../src/manifest.js";
 import { lookalikeWarning } from "../../../src/lookalike.js";
 import { checkUpstream } from "../../../src/indexer/witness.js";
@@ -51,7 +51,7 @@ import {
   type UpstreamCheck,
 } from "../../../src/trust.js";
 import { hashRepoFiles, repoHashesKnown, scanRepoFolder, type LocalRepoModel } from "../../../src/repos.js";
-import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, quantGroup, searchHf, type GetOption, type SourceListing } from "../../../src/sources/index.js";
+import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, quantGroup, searchHf, type GetOption, type InstallTargetKind, type SourceListing } from "../../../src/sources/index.js";
 import {
   blobPath,
   DEFAULT_HOST,
@@ -86,6 +86,7 @@ import type {
   DownloadStatus,
   GetOptionView,
   GetSource,
+  GetTarget,
   HfDownloadRequest,
   HfSearchRequest,
   HfSearchItem,
@@ -101,8 +102,12 @@ import type {
   SourceLookupRequest,
   TransferStats,
 } from "../shared/api.js";
+import { modelFoldersOf } from "./settings.js";
 
 type AppWallet = Wallet | HDNodeWallet;
+
+/** Where a catalog download goes. "halo" is a per-model folder inside the download folder. */
+export type CatalogTarget = { kind: "halo" } | { kind: "ollama" } | { kind: "hf-cache" } | { kind: "folder"; dir: string };
 
 export interface CoreOptions {
   dataDir: string;
@@ -239,12 +244,18 @@ export class Core {
       .catch(() => null);
   }
 
-  /** What to tell someone installing a GGUF into Ollama: too old, or (not running) which version it needs. */
-  private async ollamaWarning(required: string | null): Promise<string | undefined> {
-    if (!required) return undefined;
+  /**
+   * For a download going into Ollama only: a warning when the running Ollama is too old, or (when
+   * it isn't running, which is fine) a note saying which version it needs. Never asked otherwise.
+   */
+  private async ollamaAdvice(required: string | null): Promise<{ warning?: string; note?: string }> {
+    if (!required) return {};
     const running = await this.ollamaVersion();
-    if (running) return ollamaVersionWarning(running, required) ?? undefined;
-    return `Ollama isn't running, so its version couldn't be checked. This model needs Ollama ${required} or later.`;
+    if (running) {
+      const warning = ollamaVersionWarning(running, required);
+      return warning ? { warning } : {};
+    }
+    return { note: `To run it, Ollama needs to be version ${required} or later. Ollama isn't running right now, so its version wasn't checked.` };
   }
 
   // ── Ollama ──────────────────────────────────────────────────────────────
@@ -277,14 +288,25 @@ export class Core {
 
   // ── Folders with plain GGUF files ───────────────────────────────────────
 
+  /** The download folder or the model folders changed: rescan on the next listing. */
+  foldersChanged(): void {
+    this.folderScan = null;
+  }
+
+  /** The download folder, as set (created when something is first saved there). */
+  downloadDir(): string {
+    return this.opts.settings().downloadDir;
+  }
+
   async detectFolders(): Promise<DetectedFolder[]> {
-    const added = new Set(this.opts.settings().modelFolders);
+    const added = new Set(modelFoldersOf(this.opts.settings()));
     return (await detectModelFolders()).map((f) => ({ ...f, added: added.has(f.path) }));
   }
 
   /** Scan the configured folders (cached briefly: a walk of a big folder is not free). */
   private async folderModels(maxAgeMs = 20_000): Promise<{ models: LocalGgufModel[]; repos: LocalRepoModel[]; missing: string[] }> {
-    const folders = this.opts.settings().modelFolders;
+    // The download folder is always one of them (it may not exist yet: that's just an empty folder).
+    const folders = modelFoldersOf(this.opts.settings());
     const key = folders.join("\n");
     if (this.folderScan && this.folderScan.key === key && Date.now() - this.folderScan.at < maxAgeMs) return this.folderScan;
     const scans = await Promise.all(folders.map((f) => scanGgufFolder(f)));
@@ -1285,10 +1307,12 @@ export class Core {
   }
 
   /**
-   * Download from peers into Ollama, or (plain GGUF models) into `toFolder`. An unverified model
-   * is only downloaded with allowUnverified (the page asks first); this is checked here too.
+   * Download from peers (or the upstream) to `target`: by default a folder for this model inside
+   * the download folder, else Ollama, the Hugging Face cache (safetensors from Hugging Face) or a
+   * folder the user picked. An unverified model is only downloaded with allowUnverified (the page
+   * asks first); this is checked here too.
    */
-  download(filesId: string, toFolder?: string, allowUnverified = false): void {
+  download(filesId: string, target: CatalogTarget = { kind: "halo" }, allowUnverified = false): void {
     const entry = this.catalogCache?.entries.find((e) => e.filesId.toLowerCase() === filesId.toLowerCase());
     const name = entry?.name ?? filesId.slice(0, 10);
     const total = entry?.totalSize ?? 0;
@@ -1306,7 +1330,8 @@ export class Core {
       needsConfirm: false,
       message: undefined,
       warning: undefined,
-      destination: toFolder ? tilde(toFolder) : "Ollama",
+      note: undefined,
+      destination: targetLabel(target, this.downloadDir()),
     };
     const emit = (patch: Partial<DownloadStatus>) => {
       last = { ...last, ...patch };
@@ -1329,9 +1354,18 @@ export class Core {
           return;
         }
         const mb = a.manifest!.body;
-        const intoOllama = !toFolder && mb.kind !== "repo";
-        const warning = intoOllama ? await this.ollamaWarning(requiredOllamaVersion(mb.kind, mb.files.filter((f) => f.mediaType === MEDIA_MODEL).length)) : undefined;
-        if (warning) emit({ warning });
+        if (target.kind === "ollama" && mb.kind === "repo") throw new Error("Ollama can't load a safetensors model. Save it to your Halo Catalog folder or the Hugging Face cache.");
+        if (target.kind === "hf-cache" && !(mb.kind === "repo" && mb.upstream?.source === "huggingface")) throw new Error("Only safetensors models from Hugging Face go into the Hugging Face cache.");
+        if (target.kind === "ollama") emit(await this.ollamaAdvice(requiredOllamaVersion(mb.kind, mb.files.filter((f) => f.mediaType === MEDIA_MODEL).length)));
+        // Where it goes. For a repository the installer adds the repo's own folder name.
+        const halo = target.kind === "halo" ? catalogSubdir(this.downloadDir(), mb) : null;
+        if (halo) emit({ destination: tilde(halo.modelDir) });
+        const install: InstallTarget =
+          target.kind === "ollama"
+            ? { kind: "ollama", root: this.root }
+            : target.kind === "hf-cache"
+              ? { kind: "hf-cache", cache: hfHubCache() }
+              : { kind: "folder", dir: halo ? halo.installDir : (target as { dir: string }).dir };
         const engine = await this.getEngine();
         // pullModel has no progress callback yet, so watch the engine's downloads instead.
         // A Proxy keeps `instanceof WebTorrentEngine` (used by pull to add seeders as peers) true.
@@ -1355,9 +1389,7 @@ export class Core {
             };
           },
         });
-        // Repositories default to the Hugging Face cache (when they came from Hugging Face); GGUF models to Ollama.
-        const target: InstallTarget | undefined = toFolder ? { kind: "folder", dir: toFolder } : entry?.kind === "repo" ? undefined : { kind: "ollama", root: this.root };
-        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, ...(target ? { target } : {}), hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
+        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, target: install, hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
         this.filesIdCache.delete(result.name);
         const b = result.manifest.body;
         if (b.kind === "files" && result.install.target === "ollama") {
@@ -1366,10 +1398,9 @@ export class Core {
             ...(b.upstream ? { upstream: b.upstream } : {}),
           });
         }
-        if (result.install.target !== "ollama") {
-          await this.opts.addModelFolder?.(result.install.target === "hf-cache" ? hfHubCache() : toFolder!).catch(() => undefined);
-          this.folderScan = null;
-        }
+        // The download folder is always scanned; a folder picked elsewhere (or the HF cache) is added to the model folders.
+        if (target.kind === "folder" || target.kind === "hf-cache") await this.opts.addModelFolder?.(target.kind === "hf-cache" ? hfHubCache() : target.dir).catch(() => undefined);
+        this.folderScan = null;
         emit({
           name: result.name,
           phase: "done",
@@ -1433,10 +1464,7 @@ export class Core {
     void (async () => {
       try {
         const target: InstallTarget = toFolder ? { kind: "folder", dir: toFolder } : { kind: "ollama", root: this.root };
-        if (!toFolder) {
-          const warning = await this.ollamaWarning(model.files.filter((f) => f.mediaType === MEDIA_MODEL).length > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA);
-          if (warning) emit({ warning });
-        }
+        if (!toFolder) emit(await this.ollamaAdvice(model.files.filter((f) => f.mediaType === MEDIA_MODEL).length > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA));
         const r = await downloadHfModel(listing, model, target, {
           token: this.opts.hfToken?.(),
           onProgress: (n, total) => emit({ phase: n >= total ? "installing" : "downloading", downloaded: n }),
@@ -1503,7 +1531,7 @@ export class Core {
         label: o.label,
         size: o.size,
         files: o.files.map((f) => ({ path: f.path, size: f.size, role: f.role })),
-        targets: o.targets,
+        targets: viewTargets(o.targets),
         ...("installName" in o ? { installName: o.installName, installed: local.has(o.installName) } : {}),
         ...(o.kind === "gguf" ? { quant: o.quant } : {}),
         ...(a ? { group: a.group, fit: a.fit, hint: a.hint, recommended: picked ? picked.id === o.id : a.recommended } : {}),
@@ -1514,19 +1542,26 @@ export class Core {
     return { key, source: listing.source, repo: listing.repo, pinned: listing.pinned, options, refused: listing.refused, incomplete: listing.incomplete, memory };
   }
 
-  /** Download one option of a looked-up listing and install it; offers sharing when done. */
+  /**
+   * Download one option of a looked-up listing and save it: by default into a folder for this
+   * model inside the download folder; or the Hugging Face cache, Ollama, or `folder` (picked by
+   * the user). Offers sharing when done.
+   */
   sourceDownload(req: SourceDownloadRequest, folder?: string): void {
     const listing = this.sourceListings.get(req.key);
     const option = listing?.options.find((o) => o.id === req.optionId);
     if (!listing || !option) throw new Error("Look the model up again, then download.");
-    if (!option.targets.includes(req.target)) throw new Error("That destination isn't available for this model.");
+    const kind: InstallTargetKind = req.target === "halo" ? "folder" : req.target;
+    if (!option.targets.includes(kind)) throw new Error("That destination isn't available for this model.");
+    if (req.target === "folder" && !folder) throw new Error("Pick a folder first.");
     const id = `get:${req.key}:${req.optionId}`;
     const current = this.downloadsById.get(id);
     if (current && current.phase !== "done" && current.phase !== "error") return;
     const name = "installName" in option ? option.installName : listing.repo;
     const ctl = new AbortController();
     this.abortById.set(id, ctl);
-    const destination = req.target === "ollama" ? "Ollama" : req.target === "hf-cache" ? "Hugging Face cache" : tilde(folder ?? "");
+    const halo = req.target === "halo" ? sourceSubdir(this.downloadDir(), listing, option) : null;
+    const destination = req.target === "ollama" ? "Ollama" : req.target === "hf-cache" ? "Hugging Face cache" : tilde(halo ? halo.modelDir : folder!);
     let last: DownloadStatus = { filesId: id, name, source: listing.source as GetSource, phase: "downloading", downloaded: 0, total: option.size ?? 0, peers: 0, destination };
     const emit = (patch: Partial<DownloadStatus>) => {
       last = { ...last, ...patch };
@@ -1535,10 +1570,10 @@ export class Core {
     emit({});
     void (async () => {
       try {
-        const target: InstallTarget = req.target === "ollama" ? { kind: "ollama", root: this.root } : req.target === "hf-cache" ? { kind: "hf-cache", cache: hfHubCache() } : { kind: "folder", dir: folder! };
+        const target: InstallTarget =
+          req.target === "ollama" ? { kind: "ollama", root: this.root } : req.target === "hf-cache" ? { kind: "hf-cache", cache: hfHubCache() } : { kind: "folder", dir: halo ? halo.installDir : folder! };
         if (req.target === "ollama" && option.kind !== "ollama") {
-          const warning = await this.ollamaWarning(option.files.filter((f) => f.mediaType === MEDIA_MODEL).length > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA);
-          if (warning) emit({ warning });
+          emit(await this.ollamaAdvice(option.files.filter((f) => f.mediaType === MEDIA_MODEL).length > 1 ? SPLIT_GGUF_MIN_OLLAMA : GGUF_TEMPLATE_MIN_OLLAMA));
         }
         const r = await downloadOption(listing, option, target, {
           signal: ctl.signal,
@@ -1557,14 +1592,20 @@ export class Core {
             });
           }
         } else if (s.kind === "files" || s.kind === "repo") {
-          await this.opts.addModelFolder?.(r.target === "hf-cache" ? hfHubCache() : folder!).catch(() => undefined);
+          // The download folder is always scanned; another folder (or the HF cache) is added to the model folders.
+          if (req.target !== "halo") await this.opts.addModelFolder?.(r.target === "hf-cache" ? hfHubCache() : folder!).catch(() => undefined);
           this.folderScan = null;
           shareId = s.kind === "repo" ? `repo:${s.dir}` : `gguf:${await realpath(join(s.dir, s.fileNames[0]!)).catch(() => join(s.dir, s.fileNames[0]!))}`;
         }
         emit({
           phase: "done",
           downloaded: option.size ?? last.downloaded,
-          message: r.target === "ollama" ? "Installed in Ollama" : r.target === "hf-cache" ? "Saved to the Hugging Face cache" : `Saved to ${tilde(r.where)}`,
+          message:
+            r.target === "ollama"
+              ? "Installed in Ollama"
+              : r.target === "hf-cache"
+                ? "Saved to the Hugging Face cache"
+                : `Saved to ${tilde(r.where)}${r.extras?.includes("Modelfile") ? ", with a Modelfile for Ollama" : ""}`,
           ...(r.runCommand ? { runCommand: r.runCommand } : {}),
           ...(r.target !== "ollama" ? { savedTo: tilde(r.where) } : {}),
           ...(shareId ? { shareId, suggestedLicense: suggestLicense((listing.repo.split("/").pop() ?? listing.repo).toLowerCase()) } : {}),
@@ -1635,6 +1676,74 @@ export class Core {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+/** Destinations as the page shows them: the Halo Catalog folder first, then the Hugging Face cache, Ollama, another folder. */
+export function viewTargets(t: InstallTargetKind[]): GetTarget[] {
+  const out: GetTarget[] = [];
+  if (t.includes("folder")) out.push("halo");
+  if (t.includes("hf-cache")) out.push("hf-cache");
+  if (t.includes("ollama")) out.push("ollama");
+  if (t.includes("folder")) out.push("folder");
+  return out;
+}
+
+/** One safe folder name. */
+function seg(part: string): string {
+  return part.replace(/[^\w.+-]+/g, "-").replace(/^[-.]+/, "").replace(/-+$/, "").slice(0, 120) || "model";
+}
+
+/** Where a model goes inside the download folder: `modelDir` is its own folder; `installDir` is what the installer is given (a repository adds its own name). */
+interface Subdir {
+  modelDir: string;
+  installDir: string;
+}
+
+/**
+ * The per-model folder for Get a model downloads, laid out like LM Studio's (publisher/model):
+ *   Hugging Face, ModelScope: <org>/<repo>      Ollama library: Ollama library/<model>-<tag>
+ *   a direct link: Links/<file name without extension>
+ */
+export function sourceSubdir(root: string, listing: Pick<SourceListing, "source" | "repo">, option: GetOption): Subdir {
+  if (listing.source === "ollama" && option.kind === "ollama") {
+    const { namespace, model, tag } = option.ref;
+    const dir = join(root, "Ollama library", ...(namespace === "library" ? [] : [seg(namespace)]), `${seg(model)}-${seg(tag)}`);
+    return { modelDir: dir, installDir: dir };
+  }
+  if (listing.source === "url") {
+    const stem = option.label.replace(/\.(gguf|safetensors)$/i, "");
+    const dir = join(root, "Links", seg(stem));
+    return { modelDir: dir, installDir: dir };
+  }
+  const [org, repo] = listing.repo.split("/");
+  const orgDir = join(root, seg(org ?? "model"));
+  const modelDir = join(orgDir, seg(repo ?? org ?? "model"));
+  // A snapshot is saved into <installDir>/<repo name>.
+  return option.kind === "snapshot" ? { modelDir: join(orgDir, repoFolderName(listing.repo)), installDir: orgDir } : { modelDir, installDir: modelDir };
+}
+
+/** The per-model folder for a catalog download, from its signed manifest (upstream repo when it has one, else its name). */
+export function catalogSubdir(root: string, body: ModelManifestBody): Subdir {
+  if (body.kind === "repo") {
+    const parts = body.name.split("/");
+    const orgDir = join(root, parts.length > 1 ? seg(parts[0]!) : "Catalog");
+    return { modelDir: join(orgDir, repoFolderName(body.name)), installDir: orgDir };
+  }
+  const up = upstreamOf(body);
+  let parts: string[];
+  if (up) parts = up.repo.split("/").map(seg);
+  else {
+    const ref = parseModelName(body.name);
+    if (body.kind === "ollama" && ref.host === DEFAULT_HOST) parts = ["Ollama library", ...(ref.namespace === "library" ? [] : [seg(ref.namespace)]), `${seg(ref.model)}-${seg(ref.tag)}`];
+    else if (/^(hf\.co|huggingface\.co|modelscope\.cn)$/i.test(ref.host)) parts = [seg(ref.namespace), seg(ref.model)];
+    else parts = ["Catalog", `${seg(ref.model)}-${seg(ref.tag)}`];
+  }
+  const dir = join(root, ...parts);
+  return { modelDir: dir, installDir: dir };
+}
+
+function targetLabel(t: CatalogTarget, downloadDir: string): string {
+  return t.kind === "ollama" ? "Ollama" : t.kind === "hf-cache" ? "Hugging Face cache" : tilde(t.kind === "halo" ? downloadDir : t.dir);
+}
 
 function tilde(p: string): string {
   const home = homedir();

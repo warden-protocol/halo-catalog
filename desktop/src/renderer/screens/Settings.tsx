@@ -178,8 +178,18 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         }}
       />
 
+      <DownloadFolderSection
+        dir={form.downloadDir}
+        onChange={(next) => {
+          setForm({ ...form, downloadDir: next.downloadDir, modelFolders: next.modelFolders });
+          void api().detectFolders().then(setDetected, () => {});
+        }}
+        onError={setError}
+      />
+
       <FoldersSection
         folders={form.modelFolders}
+        downloadDir={form.downloadDir}
         detected={detected}
         onChange={(next) => {
           setForm({ ...form, modelFolders: next.modelFolders });
@@ -243,44 +253,96 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
   );
 }
 
+function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChange: (s: Settings) => void; onError: (msg: string | null) => void }) {
+  return (
+    <fieldset className="form" data-section="download-folder">
+      <legend>Download folder</legend>
+      <p className="small muted">
+        Models you download are saved here, each in a folder of its own, unless you pick another place when you download. It's always one of your
+        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.
+      </p>
+      <div className="address" data-testid="download-dir">
+        <code>{tildePath(dir)}</code>
+      </div>
+      <div className="actions">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          data-action="change-download-dir"
+          onClick={() => {
+            onError(null);
+            api()
+              .chooseDownloadDir()
+              .then(onChange, (e) => onError(errorText(e)));
+          }}
+        >
+          Change…
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          data-action="show-download-dir"
+          onClick={() => {
+            onError(null);
+            api()
+              .showDownloadDir()
+              .catch((e) => onError(errorText(e)));
+          }}
+        >
+          Show in Finder
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
 function FoldersSection({
   folders,
+  downloadDir,
   detected,
   onChange,
   onError,
 }: {
   folders: string[];
+  downloadDir: string;
   detected: DetectedFolder[];
   onChange: (s: Settings) => void;
   onError: (msg: string) => void;
 }) {
   const run = (p: Promise<Settings>) => p.then(onChange, (e) => onError(errorText(e)));
-  const offer = detected.filter((d) => !folders.includes(d.path));
+  const others = folders.filter((f) => f !== downloadDir);
+  const offer = detected.filter((d) => !others.includes(d.path) && d.path !== downloadDir);
   const label = (path: string) => detected.find((d) => d.path === path)?.label;
   return (
     <fieldset className="form" data-section="folders">
       <legend>Model folders</legend>
       <p className="small muted">
-        The app shares models from Ollama and from these folders: .gguf files, and full models (a folder with config.json and .safetensors
-        files), such as LM Studio's models or your Hugging Face cache. Files stay where they are.
+        The app shares models from these folders and from Ollama, if you use it: .gguf files, and full models (a folder with config.json and
+        .safetensors files), such as LM Studio's models or your Hugging Face cache. Files stay where they are.
       </p>
-      {folders.length > 0 && (
-        <ul className="list compact" data-testid="folder-list">
-          {folders.map((f) => (
-            <li key={f} className="row">
-              <div className="row-main">
-                <div className="row-title">{label(f) ?? "Folder"}</div>
-                <div className="row-sub small muted">
-                  <code>{tildePath(f)}</code>
-                </div>
+      <ul className="list compact" data-testid="folder-list">
+        <li className="row" data-folder="downloads">
+          <div className="row-main">
+            <div className="row-title">Halo Catalog downloads</div>
+            <div className="row-sub small muted">
+              <code>{tildePath(downloadDir)}</code> · change it under Download folder
+            </div>
+          </div>
+        </li>
+        {others.map((f) => (
+          <li key={f} className="row">
+            <div className="row-main">
+              <div className="row-title">{label(f) ?? "Folder"}</div>
+              <div className="row-sub small muted">
+                <code>{tildePath(f)}</code>
               </div>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().removeFolder(f))}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+            </div>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().removeFolder(f))}>
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
       {offer.length > 0 && (
         <ul className="list compact" data-testid="folder-suggestions">
           {offer.map((d) => (

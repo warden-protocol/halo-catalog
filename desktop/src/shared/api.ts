@@ -15,8 +15,13 @@ export interface Settings {
   startAtLogin: boolean;
   /** Ids of local models the user has switched "Share" on (an Ollama name, or "gguf:<path>"). Restored on every launch. */
   shared: string[];
-  /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). */
+  /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). The download folder is always scanned too, first. */
   modelFolders: string[];
+  /**
+   * Where downloads go by default (absolute path; default ~/Halo Catalog, created when first
+   * needed). Always one of the shared model folders. Changed only through chooseDownloadDir.
+   */
+  downloadDir: string;
   /** Publishers whose models count as verified (the app decides trust; indexers don't). */
   trusted: TrustedPublisher[];
   /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
@@ -279,6 +284,8 @@ export interface DownloadStatus {
   shareNote?: string;
   /** Something to know before running it (e.g. Ollama too old). */
   warning?: string;
+  /** Information, not a problem (e.g. which Ollama version it needs, when Ollama isn't running to check). */
+  note?: string;
   /** The download stopped because the model is unverified and wasn't confirmed. */
   needsConfirm?: boolean;
   /** Where it's going ("Ollama", "Hugging Face cache", a folder). */
@@ -338,7 +345,8 @@ export interface HfDownloadRequest {
 // ── Get a model ─────────────────────────────────────────────────────────────
 
 export type GetSource = "huggingface" | "ollama" | "modelscope" | "url";
-export type GetTarget = "ollama" | "hf-cache" | "folder";
+/** Where a download goes: the Halo Catalog download folder (default), the Hugging Face cache, Ollama, or another folder (picked in the main process). */
+export type GetTarget = "halo" | "hf-cache" | "ollama" | "folder";
 
 export interface HfSearchRequest {
   query: string;
@@ -505,10 +513,11 @@ export interface HaloModelsApi {
   setShare(req: ShareRequest): Promise<LocalModel[]>;
   catalog(query: string): Promise<CatalogResult>;
   /**
-   * Download from peers. toFolder asks for a folder (plain GGUF models only) instead of installing
-   * into Ollama. An unverified model needs allowUnverified (after the user confirmed).
+   * Download from peers (or the upstream) to `target`: the Halo Catalog folder, the Hugging Face
+   * cache (safetensors from Hugging Face), Ollama, or another folder (the main process asks which).
+   * An unverified model needs allowUnverified (after the user confirmed).
    */
-  download(filesId: string, toFolder?: boolean, allowUnverified?: boolean): Promise<void>;
+  download(filesId: string, target: GetTarget, allowUnverified?: boolean): Promise<void>;
   /** Everything known about a catalog model: publishers, trust, upstream check, chat template. */
   modelDetail(filesId: string): Promise<ModelDetailView>;
   /** The model card: README.md of the signed upstream release (Hugging Face or ModelScope), fetched by the main process. */
@@ -523,6 +532,10 @@ export interface HaloModelsApi {
   /** Opens a folder picker in the main process; returns the updated settings (unchanged if cancelled). */
   addFolder(path?: string): Promise<Settings>;
   removeFolder(path: string): Promise<Settings>;
+  /** Pick a new download folder (native picker in the main process); returns the updated settings (unchanged if cancelled). */
+  chooseDownloadDir(): Promise<Settings>;
+  /** Open the download folder in Finder (created if it doesn't exist yet). */
+  showDownloadDir(): Promise<void>;
   downloads(): Promise<DownloadStatus[]>;
   activity(): Promise<Activity>;
   getSettings(): Promise<Settings>;
@@ -568,6 +581,8 @@ export const IPC = {
   detectFolders: "hm:detect-folders",
   addFolder: "hm:add-folder",
   removeFolder: "hm:remove-folder",
+  chooseDownloadDir: "hm:choose-download-dir",
+  showDownloadDir: "hm:show-download-dir",
   downloads: "hm:downloads",
   activity: "hm:activity",
   checkReach: "hm:check-reach",
