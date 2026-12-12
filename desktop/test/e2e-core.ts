@@ -272,9 +272,9 @@ async function main() {
 
     const pts = await waitFor(async () => {
       const act = await a.activity(new Wallet(ANVIL_KEYS[1]!).address);
-      return act.points && act.points.passed > 0 ? act : null;
+      return act.spotChecks && act.spotChecks.passed > 0 ? act : null;
     }, "a passed challenge", 60_000);
-    console.log(`Core A activity: points ${pts.points!.points}, challenges ${pts.challenges.length}`);
+    console.log(`Core A activity: spot checks passed ${pts.spotChecks!.passed}, missed ${pts.spotChecks!.missed}, listed ${pts.challenges.length}`);
     await a.stop();
     console.log("E2E OK");
   } finally {

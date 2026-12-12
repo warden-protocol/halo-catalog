@@ -534,10 +534,10 @@ export interface SeedingRow {
   state: ShareState;
 }
 
-export interface PointsInfo {
-  points: number;
+/** This wallet's results among the spot checks the indexer lists (its most recent ones). */
+export interface SpotCheckTotals {
   passed: number;
-  failed: number;
+  missed: number;
 }
 
 export interface ChallengeRow {
@@ -571,7 +571,8 @@ export interface Activity {
   peersTotal: number;
   endpoint: string | null;
   reach: Reachability;
-  points: PointsInfo | null;
+  /** null when no indexer is set. */
+  spotChecks: SpotCheckTotals | null;
   challenges: ChallengeRow[];
   indexerErrors: string[];
 }

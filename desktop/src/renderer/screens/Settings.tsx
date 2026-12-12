@@ -129,7 +129,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
               <input value={form.advertiseHost} placeholder="Automatic" onChange={(e) => set({ advertiseHost: e.target.value })} name="advertiseHost" />
             </label>
           </div>
-          <small className="hint">To earn points from outside your home network, enter your public IP here and forward the listening port on your router.</small>
+          <small className="hint">So people outside your home network can download from you and you count as a seeder, enter your public IP here and forward the listening port on your router.</small>
           <label className="check">
             <input type="checkbox" checked={form.dht} onChange={(e) => set({ dht: e.target.checked })} name="dht" />
             <span>Also find people sharing through the BitTorrent network (DHT), so downloads keep working when indexers are down</span>
@@ -137,7 +137,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           {form.engine.kind === "transmission" && (
             <small className="hint">
               With Transmission, others find you through its own DHT, but indexers can't confirm the address is yours, so you aren't counted as
-              sharing and don't earn points. The built-in engine does both.
+              a seeder. With the built-in engine you are.
             </small>
           )}
           <label className="check">
@@ -154,7 +154,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </div>
           <small className="hint">
             The download limit covers everything together: Hugging Face, the Ollama library, ModelScope, links and other testers. The upload limit
-            is what you share with others. A lower upload limit still earns points, as long as you answer spot checks in time. Changes apply as soon
+            is what you share with others. With a lower upload limit you still count as a seeder, as long as you answer spot checks in time. Changes apply as soon
             as you save.
           </small>
         </fieldset>
@@ -214,7 +214,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         )}
         <p className="small muted">
           Your wallet lives only on this Mac{wallet?.keychainProtected ? " and is locked with your macOS keychain" : ""}. If you delete the app's data
-          without a backup, the wallet and its points are gone.
+          without a backup, the wallet is gone.
         </p>
         {!backup ? (
           <button

@@ -2180,24 +2180,19 @@ export class Core {
     const indexer = this.indexer();
     const indexerErrors: string[] = [];
     if (this.engineError) indexerErrors.push(this.engineError);
-    let points: Activity["points"] = null;
+    let spotChecks: Activity["spotChecks"] = null;
     let challenges: Activity["challenges"] = [];
     if (indexer) {
       const me = address.toLowerCase();
-      const [p, c] = await Promise.all([
-        indexer.points().catch((e: Error) => {
-          indexerErrors.push(`Points: ${e.message}`);
+      const mine = (
+        await indexer.challenges(500).catch((e: Error) => {
+          indexerErrors.push(`Spot checks: ${e.message}`);
           return [];
-        }),
-        indexer.challenges(100).catch((e: Error) => {
-          indexerErrors.push(`Challenges: ${e.message}`);
-          return [];
-        }),
-      ]);
-      const row = p.find((r) => r.address.toLowerCase() === me);
-      points = row ? { points: row.points, passed: row.passed, failed: row.failed } : { points: 0, passed: 0, failed: 0 };
-      challenges = c
-        .filter((r) => r.address?.toLowerCase() === me)
+        })
+      ).filter((r) => r.address?.toLowerCase() === me);
+      const passed = mine.filter((r) => r.ok).length;
+      spotChecks = { passed, missed: mine.length - passed };
+      challenges = mine
         .slice(0, 20)
         // Newer indexers publish who, whether and when only (no infohash or error text, so wallets can't be tied to endpoints).
         .map((r) => {
@@ -2211,7 +2206,7 @@ export class Core {
       peersTotal: stats.peers,
       endpoint: this.announcedEndpoint(),
       reach: this.reach,
-      points,
+      spotChecks,
       challenges,
       indexerErrors,
     };

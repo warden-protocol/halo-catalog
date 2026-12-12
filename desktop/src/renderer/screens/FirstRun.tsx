@@ -60,7 +60,7 @@ export function FirstRun({
             <div className="step-body">
               {wallet && (
                 <p>
-                  We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share and collects your points. It stays on
+                  We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share. It stays on
                   this Mac{wallet.keychainProtected ? ", locked by your keychain" : ""}. You can view a backup later in Settings.
                 </p>
               )}

@@ -9,7 +9,7 @@ Halo Catalog downloads, catalogues and shares open-weight models: get new ones s
 
 ## Install
 
-**Updating from Halo Models?** It's the same app under a new name. Install Halo Catalog, then move the old **Halo Models** app to the Bin. Your wallet, points, settings, shared models and Hugging Face token carry over: the app keeps its data folder and keychain entry.
+**Updating from Halo Models?** It's the same app under a new name. Install Halo Catalog, then move the old **Halo Models** app to the Bin. Your wallet, settings, shared models and Hugging Face token carry over: the app keeps its data folder and keychain entry.
 
 1. Download the file for your Mac:
    - Apple silicon (M1 or later): `Halo Catalog-<version>-mac-arm64.dmg`
@@ -23,7 +23,7 @@ Halo Catalog downloads, catalogues and shares open-weight models: get new ones s
 
 ## Using it
 
-- **First run.** The app looks for models on your Mac and creates a wallet for you. Downloads go into your **Halo Catalog folder** (`~/Halo/Catalog`, in your home folder; it never syncs to iCloud), each model in a folder of its own; change it in **Settings → Download folder**. Everything in it can be shared, and LM Studio, llama.cpp and other apps can open the files there. The wallet signs what you share and collects your points. You never need to type a seed phrase.
+- **First run.** The app looks for models on your Mac and creates a wallet for you. Downloads go into your **Halo Catalog folder** (`~/Halo/Catalog`, in your home folder; it never syncs to iCloud), each model in a folder of its own; change it in **Settings → Download folder**. Everything in it can be shared, and LM Studio, llama.cpp and other apps can open the files there. The wallet signs what you share. You never need to type a seed phrase.
 - **Settings.** Paste the indexer address from your invite and click **Save settings**.
 - **My models.** Models in your Halo Catalog folder, in Ollama if you use it, and in the folders you add in **Settings → Model folders** (LM Studio, the Hugging Face cache, any folder). That includes full safetensors models, not just GGUF files. Switch **Share** on for any model.
   - If other testers already share the same model, it starts sharing straight away. There is no fee.
@@ -39,14 +39,14 @@ Halo Catalog downloads, catalogues and shares open-weight models: get new ones s
 - **Catalog.** Models other testers share. **Verified** models come first: someone you trust published them (add publishers in **Settings → Trusted publishers**), or the app checked that their files are exactly the official release on Hugging Face, ModelScope or the Ollama library. Everything else is under **Unverified**: you can still download it, but the app asks first, because anyone can publish anything. **Details** shows who published a model and its chat template. Pick where it goes (the Halo Catalog folder by default) and click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
 - **Where a model comes from.** A model you got through **Get a model** remembers where it came from, even if you move or rename its files, and sharing it records that source so everyone sees **Verified · official release**. For files that were already on your Mac (LM Studio, the Hugging Face cache, Ollama), the app works it out and only records it after checking every file against that release. If a model you already published shows as unverified but its files match an official release, **My models** offers **Add its official source**: one small transaction that publishes the same files with the same name and licence, now naming the release.
 - **Vouching.** On a model's page (**Publishers**, or the **Use this model** panel), **Vouch for this model** signs on Base, from this app's wallet, that these exact files match the listing. It costs a tiny transaction fee and makes the model verified for people who trust your address; anyone can vouch, but a vouch only counts for the people who trust that address. The page lists who vouched.
-- **Activity.** Shows what you're sharing and your points. Now and then the network asks you for a random piece of a model you share. Each answer earns points. Points are capped per internet connection, so several wallets on one connection earn what one does.
+- **Activity.** Shows what you're sharing and how your spot checks went. Now and then the network asks you for a random piece of a model you share. Answering shows you really have the files, so you count as a seeder and others can rely on the seeder numbers they see.
 - **Closing the window** doesn't stop sharing. Halo Catalog stays in the menu bar (the ring icon at the top of the screen). To stop completely, choose **Quit Halo Catalog** from that menu.
 
 ## Good to know
 
 - **Keychain prompt.** Your wallet's password is kept in the macOS keychain. After an update, macOS may ask whether Halo Catalog may use it. Click **Always Allow**.
-- **Earning points from outside your home network.** Other testers need to reach your Mac. Put your public IP address in **Settings → Public address** and forward the listening port (6881 by default) on your router.
-- **Backing up your wallet.** Go to **Settings → Show backup**. Keep the words private. If you delete the app's data without a backup, your wallet and its points are gone.
+- **Sharing outside your home network.** Other testers need to reach your Mac to download from you, and the network needs to reach it for you to count as a seeder. Put your public IP address in **Settings → Public address** and forward the listening port (6881 by default) on your router.
+- **Backing up your wallet.** Go to **Settings → Show backup**. Keep the words private. If you delete the app's data without a backup, your wallet is gone.
 - **App data** is stored in `~/Library/Application Support/halo-models-desktop` (the folder kept its old name, so nothing moves when you update).
 
 ## For maintainers: signed and notarised builds

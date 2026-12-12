@@ -4,12 +4,13 @@ import { api, Empty, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
 export function ActivityScreen() {
   const { data, error } = usePoll(() => api().activity(), 5000);
   const sharing = data?.seeding.filter((s) => s.state === "sharing").length ?? 0;
+  const checks = data?.spotChecks;
   return (
     <section className="screen" id="activity">
       <header className="screen-head">
         <div>
           <h2>Activity</h2>
-          <p className="sub">What you're sharing right now, and the points you've earned. Points come from spot checks: now and then the network asks you for a random piece of a model you share.</p>
+          <p className="sub">What you're sharing right now, and how your spot checks went. Now and then the network asks you for a random piece of a model you share; answering shows you really have it, so you count as a seeder.</p>
         </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
@@ -23,13 +24,8 @@ export function ActivityScreen() {
         <Tile label="Sharing" value={`${sharing} model${sharing === 1 ? "" : "s"}`} />
         <Tile label="Uploaded" value={formatBytes(data?.uploadedTotal ?? 0)} />
         <Tile label="Connected peers" value={String(data?.peersTotal ?? 0)} />
-        <Tile label="My points" value={data?.points ? String(data.points.points) : "—"} accent />
+        <Tile label="Spot checks passed" value={checks && checks.passed + checks.missed > 0 ? `${checks.passed} of ${checks.passed + checks.missed}` : "—"} accent />
       </div>
-      {data?.points && (
-        <p className="small muted">
-          {data.points.passed} spot check{data.points.passed === 1 ? "" : "s"} passed, {data.points.failed} missed.
-        </p>
-      )}
 
       <h3 className="section-title">Sharing</h3>
       {data && data.seeding.length === 0 && <Empty title="Not sharing anything yet">Switch on a model in My models.</Empty>}

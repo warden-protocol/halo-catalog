@@ -85,7 +85,6 @@ const server = createServer((req, res) => {
     return json(200, { entry: remoteEntry, manifests: signed.manifests, revocations: [], seeders: [{ endpoint: "127.0.0.1:9", infohashes: ["a".repeat(40)], passed: true }], torrents: [] });
   }
   if (url.pathname.startsWith("/models/")) return json(404, { error: "unknown model" });
-  if (url.pathname === "/points") return json(200, []);
   if (url.pathname === "/challenges") return json(200, []);
   json(404, { error: "not found" });
 });
@@ -351,7 +350,10 @@ async function run(win) {
   // Activity and Settings answer; bad settings are rejected with a friendly message.
   await js("document.querySelector('[data-tab=activity]').click()");
   const activity = await js("window.haloModels.activity()");
-  assert.deepEqual(activity.points, { points: 0, passed: 0, failed: 0 });
+  assert.deepEqual(activity.spotChecks, { passed: 0, missed: 0 });
+  assert.equal(activity.points, undefined);
+  await waitFor(() => js("[...document.querySelectorAll('#activity .tile-label')].some((e) => e.textContent === 'Spot checks passed')"), "Activity shows spot checks");
+  assert.ok(!(await js("/\\bpoints?\\b|leaderboard|reward|\\bearn/i.test(document.body.innerText)")), "nothing about a tally on screen");
   const settings = await js("window.haloModels.getSettings()");
   // Settings: the app wallet's address opens its Basescan page.
   await js("document.querySelector('[data-tab=settings]').click()");
