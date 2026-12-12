@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { OllamaStatus, WalletInfo } from "../shared/api.js";
 import { ActivityScreen } from "./screens/Activity.js";
 import { DiscoverScreen } from "./screens/Discover.js";
@@ -32,7 +32,16 @@ function readWelcomed(): boolean {
 }
 
 export function App() {
-  const [tab, setTab] = useState<Tab>("models");
+  const [tab, setTabState] = useState<Tab>("models");
+  const contentRef = useRef<HTMLElement>(null);
+  // Every section opens at the top; picking the section you're on scrolls it back up.
+  const setTab = (next: Tab) => {
+    if (next === tab) contentRef.current?.scrollTo({ top: 0 });
+    setTabState(next);
+  };
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [tab]);
   const [welcomed, setWelcomed] = useState(readWelcomed);
   const [ollama, setOllama] = useState<OllamaStatus | null>(null);
   const [wallet, setWallet] = useState<WalletInfo | null>(null);
@@ -122,7 +131,7 @@ export function App() {
           ) : null}
         </div>
       </aside>
-      <main className="content" id="content">
+      <main className="content" id="content" ref={contentRef}>
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
         {tab === "get" && <GetModelScreen onOpenSettings={() => setTab("settings")} />}
         {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} onOpenGet={() => setTab("get")} onOpenDownloads={() => setTab("downloads")} />}
