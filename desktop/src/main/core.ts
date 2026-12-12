@@ -13,7 +13,7 @@ import { homedir, networkInterfaces, totalmem } from "node:os";
 import { join } from "node:path";
 import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../../../src/api.js";
-import { IndexerClient } from "../../../src/client.js";
+import { IndexerClient, type IndexerApi } from "../../../src/client.js";
 import { publishModel } from "../../../src/commands/publish.js";
 import { pullModel } from "../../../src/commands/pull.js";
 import {
@@ -43,6 +43,7 @@ import {
   toRepoUpstream,
   upstreamLabel,
   upstreamOf,
+  verifyManifest,
   type GgufFileInput,
   type GgufUpstream,
   type ModelManifestBody,
@@ -130,6 +131,7 @@ import type {
   VouchStatus,
   VouchView,
 } from "../shared/api.js";
+import { chainName } from "../shared/api.js";
 import { modelFoldersOf } from "./settings.js";
 
 type AppWallet = Wallet | HDNodeWallet;
@@ -156,6 +158,8 @@ export interface CoreOptions {
    * nothing is sent. Without one (tests driving the core directly) nothing is asked.
    */
   confirmSpend?: (req: SpendRequest) => Promise<boolean>;
+  /** How often a listing this app just published is looked for on the indexers (tests shorten it). Default 10 s. */
+  listingPollMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -211,13 +215,29 @@ const PUBLISH_GAS_ALLOWANCE = 1_500_000n;
 /** Gas an attestation (a vouch) needs, generously: two hashes, one event. */
 const ATTEST_GAS_ALLOWANCE = 120_000n;
 
-/** A vouch this app's wallet sent: kept until an indexer lists it, so it counts at once. */
+/**
+ * A vouch this app's wallet sent: counted at once, shown as pending until an indexer lists it,
+ * and kept a while after that, because answers cached from before the indexer had it would
+ * otherwise show "not vouched" again for a few seconds.
+ */
 interface MyVouch {
   filesId: string;
   manifestHash: string;
   txHash: string;
   at: number;
+  /** When an indexer first listed it. */
+  confirmedAt?: number;
 }
+/** How long a confirmed vouch is still remembered here (longer than any cache in this file). */
+const VOUCH_KEEP_MS = 60 * 60 * 1000;
+
+const INDEXER_UNREACHABLE = "The indexer can't be reached right now, so the listing can't be checked. Try again in a minute.";
+
+/** Shown while a listing this app published isn't on the indexers yet (they read up to Base's safe block). */
+export const WAITING_FOR_FINALITY = "Waiting for Base to finalise… other people will see it in a few minutes.";
+const STILL_WAITING_FOR_INDEXER = "The indexer hasn't listed it yet. Sharing stays on; it can take a few more minutes.";
+/** After this long the wording changes and the indexers are asked less often; sharing never stops for it. */
+const LISTING_WAIT_MS = 5 * 60 * 1000;
 
 /** A file of a local model, as the upstream checks need it. */
 type ModelFile = { path: string; sha256: string; size: number; mediaType: string };
@@ -280,6 +300,15 @@ export class Core {
   private vouchesLoaded: Promise<void>;
   private vouching = new Set<string>();
   private walletAddress: string | null = null;
+  /**
+   * Listings this app's wallet published that the indexers don't list yet, by filesId. They are
+   * seeded from at once (the manifest was built and signed here), and remembered across a restart.
+   */
+  private ownListings = new Map<string, { signed: SignedManifest; at: number }>();
+  private readonly ownListingsFile: string;
+  private ownListingsLoaded: Promise<void>;
+  private listingWatchers = new Map<string, NodeJS.Timeout>();
+  private stopped = false;
 
   constructor(private readonly opts: CoreOptions) {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
@@ -294,6 +323,19 @@ export class Core {
     this.vouchesLoaded = readFile(this.vouchesFile, "utf8").then(
       (raw) => {
         for (const v of Object.values(JSON.parse(raw) as Record<string, MyVouch>)) if (v && typeof v.manifestHash === "string") this.myVouches.set(v.manifestHash.toLowerCase(), v);
+      },
+      () => {},
+    );
+    this.ownListingsFile = join(opts.dataDir, "own-listings.json");
+    this.ownListingsLoaded = readFile(this.ownListingsFile, "utf8").then(
+      (raw) => {
+        for (const v of Object.values(JSON.parse(raw) as Record<string, { signed: SignedManifest; at: number }>)) {
+          try {
+            if (v && typeof v.at === "number" && sameAddress(verifyManifest(v.signed), v.signed.body.publisher)) this.ownListings.set(v.signed.body.filesId.toLowerCase(), v);
+          } catch {
+            // Not a valid signed listing: ignore it.
+          }
+        }
       },
       () => {},
     );
@@ -547,20 +589,30 @@ export class Core {
   private withMyVouches(e: CatalogEntry, me: string | null): { entry: CatalogEntry; pending: Set<string> } {
     const pending = new Set<string>();
     if (!me || !e.manifests?.length || this.myVouches.size === 0) return { entry: e, pending };
-    let confirmed = false;
+    let changed = false;
+    let added = false;
     const manifests = e.manifests.map((m) => {
       const key = m.manifestHash.toLowerCase();
-      if (!this.myVouches.has(key)) return m;
+      const mine = this.myVouches.get(key);
+      if (!mine) return m;
       if (m.attesters.some((a) => sameAddress(a, me)) || sameAddress(m.publisher, me)) {
-        this.myVouches.delete(key);
-        confirmed = true;
+        // Listed: confirmed. Remembered a while longer for answers cached from before it was listed.
+        if (!mine.confirmedAt) {
+          mine.confirmedAt = Date.now();
+          changed = true;
+        } else if (Date.now() - mine.confirmedAt > VOUCH_KEEP_MS) {
+          this.myVouches.delete(key);
+          changed = true;
+        }
         return m;
       }
-      pending.add(key);
+      // Not in this answer. Pending until an indexer has listed it once; after that this answer is just an older one.
+      if (!mine.confirmedAt) pending.add(key);
+      added = true;
       return { ...m, attesters: [...m.attesters, me] };
     });
-    if (confirmed) void this.saveVouches().catch(() => undefined);
-    return { entry: { ...e, manifests, attesters: pending.size ? [...new Set([...e.attesters, me])] : e.attesters }, pending };
+    if (changed) void this.saveVouches().catch(() => undefined);
+    return { entry: { ...e, manifests, attesters: added ? [...new Set([...e.attesters, me])] : e.attesters }, pending };
   }
 
   private withMyVouchesDetail(d: ModelDetail, me: string | null): { detail: ModelDetail; pending: Set<string> } {
@@ -1523,9 +1575,11 @@ export class Core {
   }
 
   /** Ask before the wallet signs a transaction (see CoreOptions.confirmSpend). Throws SpendDeclined on "no". */
-  private async confirmSpend(req: Omit<SpendRequest, "chainId">): Promise<void> {
+  private async confirmSpend(req: Omit<SpendRequest, "chainId" | "title"> & { title: (where: string) => string }): Promise<void> {
     if (!this.opts.confirmSpend) return;
-    const ok = await this.opts.confirmSpend({ ...req, chainId: await this.knownChainId().catch(() => null) });
+    const chainId = await this.knownChainId().catch(() => null);
+    // The title names the chain the indexers report, not always "Base" (a test network, a local chain).
+    const ok = await this.opts.confirmSpend({ ...req, title: req.title(chainId !== null ? `on ${chainName(chainId)}` : "on the configured network"), chainId });
     if (!ok) throw new SpendDeclined();
   }
 
@@ -1580,8 +1634,10 @@ export class Core {
     }
     this.setShareState(id, { filesId: filesIds[0]! });
     this.catalogCache = null;
+    await this.ownListingsLoaded;
     let known = false;
-    for (const f of filesIds) if (await indexer.model(f).catch(() => null)) known = true;
+    // Listed by an indexer, or published from here a moment ago and not read by them yet.
+    for (const f of filesIds) if (this.ownListings.has(f.toLowerCase()) || (await indexer.model(f).catch(() => null))) known = true;
     if (!known) {
       const s = this.opts.settings();
       if (!s.registry) {
@@ -1627,11 +1683,14 @@ export class Core {
           fast: true,
           uploadTimeoutMs: 90_000,
           beforeSend: async (signed) =>
-            this.confirmSpend({ kind: "publish", title: `Publish "${signed.body.name}" on Base?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
+            this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
         this.log(r.reused ? `${src.name} was already published by this wallet${r.txHash ? ` (tx ${r.txHash})` : ""}; nothing sent` : `published ${src.name} tx ${r.txHash}`);
+        // Sharing starts from this signed listing at once; the indexers list it once Base has finalised the block.
+        this.ownListings.set(r.signed.body.filesId.toLowerCase(), { signed: r.signed, at: Date.now() });
+        await this.saveOwnListings().catch((e: Error) => this.log(`saving own listings: ${e.message}`));
         const chain = await this.sendChainId(provider);
         if (r.txHash) this.setShareState(id, { sentTx: txView(chain, { txHash: r.txHash }) });
       } catch (err) {
@@ -1659,6 +1718,8 @@ export class Core {
    */
   async addSource(id: string): Promise<void> {
     if (this.sourceStates.get(id)?.state === "publishing") return;
+    // A model that isn't here (any more) is the caller's mistake, not progress to show on a row: throw.
+    const src = await this.shareSource(id);
     this.setSourceState(id, "publishing", "Checking its files against the official release…");
     let sentTx: ChainTxView | null = null;
     try {
@@ -1666,7 +1727,6 @@ export class Core {
       if (!indexer) throw new Error("Add an indexer in Settings first.");
       const s = this.opts.settings();
       if (!s.registry) throw new Error("Publishing isn't set up: there's no registry address in Settings.");
-      const src = await this.shareSource(id);
       let inputs: GgufFileInput[] | null = null;
       let repoInputs: Awaited<ReturnType<typeof hashRepoFiles>> | null = null;
       let filesIds: string[];
@@ -1685,8 +1745,10 @@ export class Core {
       const source = await this.resolveSource(src, files, true);
       if (!source) throw new Error("Its files couldn't be matched to an official release, so there's no source to add.");
       const filesId = filesIds[0]!;
-      const fetched = await indexer.model(filesId).catch(() => null);
-      if (!fetched) throw new Error("The indexer can't be reached, or doesn't list this model yet. Try again in a minute.");
+      const fetched = await indexer.model(filesId).catch(() => {
+        throw new Error(INDEXER_UNREACHABLE);
+      });
+      if (!fetched) throw new Error("The indexer doesn't list this model yet, so there's no listing to add a source to. If you just published it, try again in a few minutes.");
       this.detailCache.set(filesId.toLowerCase(), { at: Date.now(), detail: fetched });
       const set = verifiedSet(fetched, filesId);
       const a = assess(fetched, filesId, this.trusted());
@@ -1716,7 +1778,7 @@ export class Core {
           fast: true,
           uploadTimeoutMs: 90_000,
           beforeSend: async (signed) =>
-            this.confirmSpend({ kind: "source", title: `Publish the source of "${signed.body.name}" on Base?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
+            this.confirmSpend({ kind: "source", title: (where) => `Publish the source of "${signed.body.name}" ${where}?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
         });
@@ -1753,8 +1815,10 @@ export class Core {
       if (!s.registry) throw new Error("Vouching isn't set up: there's no registry address in Settings.");
       const indexer = this.indexer();
       if (!indexer) throw new Error("Add an indexer in Settings first.");
-      const detail = await indexer.model(filesId).catch(() => null);
-      if (!detail) throw new Error("The indexer can't be reached right now, so the listing can't be checked. Try again in a minute.");
+      const detail = await indexer.model(filesId).catch(() => {
+        throw new Error(INDEXER_UNREACHABLE);
+      });
+      if (!detail) throw new Error("The indexer doesn't list this model, so there's nothing to vouch for. If it was just published, try again in a few minutes.");
       this.detailCache.set(filesId.toLowerCase(), { at: Date.now(), detail });
       const set = verifiedSet(detail, filesId);
       const m = set.manifests.find((x) => x.manifestHash.toLowerCase() === key);
@@ -1776,7 +1840,7 @@ export class Core {
         await assertRegistryContract(s.registry, signer);
         await this.confirmSpend({
           kind: "vouch",
-          title: `Vouch for "${m.body.name}" on Base?`,
+          title: (where) => `Vouch for "${m.body.name}" ${where}?`,
           lines: [`Your address states that these exact files match this listing.`, `Name: ${m.body.name}`, `Licence (publisher's statement): ${m.body.license}`, `Publisher: ${m.body.publisher}`, `Files ID: ${m.body.filesId}`, `Listing hash: ${m.manifestHash}`, "A vouch is public and permanent."],
           feeWei: await estimateRegistryFee(s.registry, signer, "attest", [m.body.filesId, m.manifestHash]),
           from: me,
@@ -1808,8 +1872,10 @@ export class Core {
 
   /** Seed one model that the catalog already knows, in place (Ollama blobs, or the folder through symlinks). */
   private async startSharing(id: string): Promise<void> {
-    const indexer = this.indexer();
-    if (!indexer) return;
+    const real = this.indexer();
+    if (!real) return;
+    await this.ownListingsLoaded;
+    const { api: indexer, local } = this.withOwnListings(real);
     this.setShareState(id, { state: "starting", message: "Starting to share…" });
     try {
       const engine = await this.getEngine();
@@ -1836,7 +1902,10 @@ export class Core {
         infohashes.push(ih);
         this.torrentFiles.set(ih, buf);
       }
-      this.setShareState(id, { state: "sharing", message: null, filesId: seedable.filesId, infohashes });
+      // Seeded from a listing published here that the indexers haven't read yet: say so, and keep sharing.
+      const waiting = local.has(seedable.filesId.toLowerCase());
+      this.setShareState(id, { state: "sharing", message: waiting ? WAITING_FOR_FINALITY : null, filesId: seedable.filesId, infohashes });
+      if (waiting) this.watchListing(id, seedable.filesId);
       await this.announce();
       this.ensureAnnounceLoop();
     } catch (err) {
@@ -1844,9 +1913,93 @@ export class Core {
     }
   }
 
+  private async saveOwnListings(): Promise<void> {
+    await mkdir(this.opts.dataDir, { recursive: true });
+    await writeFileAtomic(this.ownListingsFile, JSON.stringify(Object.fromEntries(this.ownListings), null, 2));
+  }
+
+  /**
+   * The indexers, plus the listings this app published that they don't list yet: a lookup they
+   * can't answer falls back to the signed manifest built here (`local` records which did).
+   */
+  private withOwnListings(real: IndexerClient): { api: IndexerApi; local: Set<string> } {
+    const local = new Set<string>();
+    const api: IndexerApi = {
+      urls: real.urls,
+      health: () => real.health(),
+      catalog: (q) => real.catalog(q),
+      model: async (filesId) => {
+        let failure: unknown = null;
+        const listed = await real.model(filesId).catch((err: unknown) => {
+          failure = err;
+          return null;
+        });
+        if (listed) return listed;
+        const own = this.ownListings.get(filesId.toLowerCase());
+        if (!own) {
+          if (failure) throw failure;
+          return null;
+        }
+        local.add(filesId.toLowerCase());
+        return ownListingDetail(own.signed);
+      },
+      torrent: (infohash) => real.torrent(infohash),
+      postTorrent: (t) => real.postTorrent(t),
+      postSeeds: (claim, tokenFor) => real.postSeeds(claim, tokenFor),
+      points: () => real.points(),
+      challenges: (limit) => real.challenges(limit),
+      files: (sha256) => real.files(sha256),
+    };
+    return { api, local };
+  }
+
+  /**
+   * A model is being shared from a listing published here that the indexers don't list yet.
+   * Ask them now and then; once one lists it, drop the note and announce again (seed claims and
+   * .torrent files are only accepted for listings an indexer knows). Sharing never stops for this.
+   */
+  private watchListing(id: string, filesId: string): void {
+    const key = filesId.toLowerCase();
+    const old = this.listingWatchers.get(id);
+    if (old) clearTimeout(old);
+    const started = Date.now();
+    const poll = this.opts.listingPollMs ?? 10_000;
+    const tick = async () => {
+      this.listingWatchers.delete(id);
+      const share = this.shares.get(id);
+      if (this.stopped || !share || share.state !== "sharing" || share.filesId?.toLowerCase() !== key) return;
+      const listed = await this.indexer()?.model(filesId).catch(() => null);
+      const now = this.shares.get(id);
+      if (this.stopped || !now || now.state !== "sharing" || now.filesId?.toLowerCase() !== key) return;
+      if (listed) {
+        this.ownListings.delete(key);
+        await this.saveOwnListings().catch(() => undefined);
+        this.catalogCache = null;
+        this.detailCache.delete(key);
+        this.setShareState(id, { message: null });
+        this.log(`${id}: listed by the indexer`);
+        this.announceRound = 0; // send the .torrent files again, now that the indexer accepts them
+        await this.announce().catch((e: Error) => this.log(`announce: ${e.message}`));
+        return;
+      }
+      const late = Date.now() - started > LISTING_WAIT_MS;
+      if (late && now.message !== STILL_WAITING_FOR_INDEXER) this.setShareState(id, { message: STILL_WAITING_FOR_INDEXER });
+      schedule(late ? Math.max(poll, 30_000) : poll);
+    };
+    const schedule = (ms: number) => {
+      const t = setTimeout(() => void tick(), ms);
+      t.unref?.();
+      this.listingWatchers.set(id, t);
+    };
+    schedule(poll);
+  }
+
   async unshare(name: string): Promise<void> {
     const entry = this.shares.get(name);
     this.shares.delete(name);
+    const watcher = this.listingWatchers.get(name);
+    if (watcher) clearTimeout(watcher);
+    this.listingWatchers.delete(name);
     if (entry && this.engine) {
       const stillUsed = new Set([...this.shares.values()].flatMap((s) => s.infohashes));
       for (const h of entry.infohashes) if (!stillUsed.has(h)) await this.engine.remove(h).catch(() => {});
@@ -2363,6 +2516,9 @@ export class Core {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
+    for (const t of this.listingWatchers.values()) clearTimeout(t);
+    this.listingWatchers.clear();
     if (this.announceTimer) clearInterval(this.announceTimer);
     this.announceTimer = null;
     if (this.reachTimer) clearInterval(this.reachTimer);
@@ -2372,6 +2528,24 @@ export class Core {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+/** What an indexer would answer for a listing it doesn't have yet: just the signed manifest, nobody sharing. */
+function ownListingDetail(m: SignedManifest): ModelDetail {
+  const entry: CatalogEntry = {
+    filesId: m.body.filesId,
+    name: m.body.name,
+    kind: m.body.kind,
+    license: m.body.license,
+    licenseRedistributable: false,
+    totalSize: m.body.files.reduce((n, f) => n + f.size, 0),
+    manifestHash: m.manifestHash,
+    publishers: [m.body.publisher],
+    attesters: [m.body.publisher],
+    upstreamVerified: null,
+    seeders: 0,
+  };
+  return { entry, manifests: [m], seeders: [], torrents: [] };
+}
 
 /** Destinations as the page shows them: the Halo Catalog folder first, then the Hugging Face cache, Ollama, another folder. */
 export function viewTargets(t: InstallTargetKind[]): GetTarget[] {

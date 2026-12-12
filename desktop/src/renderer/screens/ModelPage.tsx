@@ -5,7 +5,7 @@ import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type Downl
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
-import { AddressLink, ChainTime, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceText, shortDate, TrustNote } from "./catalogParts.js";
+import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceText, shortDate, TrustNote } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -34,6 +34,15 @@ export function ModelPage({
   const [reload, setReload] = useState(0);
   const [vouchOpen, setVouchOpen] = useState(false);
   const [vouch, setVouch] = useState<VouchStatus | null>(null);
+
+  // Another model opened in the same page: start on its model card again, with nothing carried over.
+  useEffect(() => {
+    setTab("card");
+    setVouchOpen(false);
+    setVouch(null);
+    setDetail(null);
+    setReload(0);
+  }, [item.filesId]);
 
   useEffect(() => {
     let alive = true;
@@ -735,8 +744,8 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
               </span>
               <span>licence {m.license}</span>
               {m.tx ? (
-                <span title="When the transaction was included on Base (the chain's clock).">
-                  on Base <ChainTime tx={m.tx} />
+                <span title="When the transaction was included in a block (the chain's clock).">
+                  <OnChain /> <ChainTime tx={m.tx} />
                 </span>
               ) : (
                 m.blockNumber !== null && <span>block {m.blockNumber.toLocaleString("en-US")}</span>
@@ -855,7 +864,7 @@ function VouchSection({ detail, vouch, vouching, open, onOpen, onCancel, onConfi
               <AddressLink address={p.address} label={p.label} copy={false} />
               {p.trusted && <span className="badge badge-verified">Trusted</span>}
               {p.you && <span className="pill">You</span>}
-              {p.pending && <span className="pill" title="Confirmed on Base; the indexer hasn't listed it yet.">Pending confirmation</span>}
+              {p.pending && <span className="pill" title="Confirmed on-chain; the indexer hasn't listed it yet.">Pending confirmation</span>}
               {p.tx && <TxLink tx={p.tx} label={null} />}
             </li>
           ))}
@@ -869,7 +878,7 @@ function VouchSection({ detail, vouch, vouching, open, onOpen, onCancel, onConfi
       {mineNow?.phase === "error" && <Notice tone="error">{mineNow.message}</Notice>}
       {mineNow?.phase === "done" && mineNow.txHash && (
         <p className="small ok" data-vouch-done>
-          Vouch confirmed on Base. <TxLink tx={{ txHash: mineNow.txHash, url: mineNow.txUrl ?? null, blockNumber: null, blockTime: null }} />
+          Vouch confirmed <OnChain />. <TxLink tx={{ txHash: mineNow.txHash, url: mineNow.txUrl ?? null, blockNumber: null, blockTime: null }} />
         </p>
       )}
       {vouching && mineNow && (

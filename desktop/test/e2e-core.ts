@@ -14,7 +14,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProvider, parseEther, Wallet } from "ethers";
 import { latestBlock, readRegistryEvents } from "../../src/registry.js";
-import { Core, type SpendRequest } from "../src/main/core.js";
+import { createServer } from "node:http";
+import { Core, WAITING_FOR_FINALITY, type CoreOptions, type SpendRequest } from "../src/main/core.js";
 import { confirmText, feeText, testConfirmAnswer } from "../src/main/confirm.js";
 import { DEFAULT_SETTINGS } from "../src/main/settings.js";
 import type { Settings } from "../src/shared/api.js";
@@ -25,6 +26,7 @@ import { ggufBytes } from "../../test/gguf-fixture.js";
 const ANVIL_KEYS = [
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
   "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+  "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a",
 ];
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../..");
@@ -57,9 +59,10 @@ function cli(args: string[], env: Record<string, string> = {}, background = fals
 const spends: SpendRequest[] = [];
 let spendAnswer = true;
 
-function makeCore(dataDir: string, settings: Settings, key: string) {
+function makeCore(dataDir: string, settings: Settings, key: string, extra: Partial<CoreOptions> = {}) {
   const wallet = new Wallet(key);
   return new Core({
+    ...extra,
     confirmSpend: async (req) => {
       spends.push(req);
       return spendAnswer;
@@ -176,6 +179,7 @@ async function consumer() {
 
 async function main() {
   const work = mkdtempSync(join(tmpdir(), "hm-e2e-"));
+  process.env.E2E_WORK = work;
   const base = 30000 + Math.floor(Math.random() * 20000);
   const rpc = `http://127.0.0.1:${base}`;
   const ix = `http://127.0.0.1:${base + 1}`;
@@ -241,7 +245,8 @@ async function main() {
     for (const need of ["Name: tiny:latest", "Licence (your statement): Apache-2.0", "Files ID: 0x", "Listing hash: 0x", "public and permanent", `Signed and paid by this app's wallet: ${asked.from}`, `Sent to the registry ${registry}`, "Cost: about "]) {
       if (!shown.detail.includes(need)) throw new Error(`the confirmation should show "${need}":\n${shown.detail}`);
     }
-    if (shown.button !== "Sign and publish" || !/^Publish "tiny:latest" on Base\?$/.test(shown.message)) throw new Error(`bad confirmation wording: ${JSON.stringify(shown)}`);
+    // The chain is named as it is: this is a local chain, not Base.
+    if (shown.button !== "Sign and publish" || shown.message !== 'Publish "tiny:latest" on chain 31337?' || !shown.detail.includes(`Sent to the registry ${registry} on chain 31337`)) throw new Error(`bad confirmation wording: ${JSON.stringify(shown)}`);
     // The scripted answer for tests is ignored by a packaged app.
     if (testConfirmAnswer(true, "accept") !== null || testConfirmAnswer(false, "accept") !== true || testConfirmAnswer(false, "cancel") !== false || testConfirmAnswer(false, undefined) !== null || testConfirmAnswer(false, "yes") !== null) throw new Error("test confirmation override is wrong");
     if (!/^about 0\.0000021 ETH at current fees/.test(feeText(2_100_000_000_000n)) || !/couldn't be estimated/.test(feeText(null))) throw new Error(`bad fee text: ${feeText(2_100_000_000_000n)}`);
@@ -282,6 +287,80 @@ async function main() {
     const sharedGguf = await waitFor(async () => (await a.listModels()).find((x) => x.id === fm.id && (x.shareState === "sharing" || x.shareState === "error")), "gguf sharing");
     if (sharedGguf.shareState !== "sharing") throw new Error(`gguf share failed: ${sharedGguf.shareMessage}`);
     await waitFor(async () => (await a.catalog("")).items.find((i) => i.format === "gguf" && i.seeders > 0), "gguf seed claim visible");
+
+    // The indexers read up to Base's safe block, so a listing published a moment ago isn't on them
+    // yet. Here a proxy in front of the indexer answers "unknown model" until told otherwise. Sharing
+    // must start at once from the listing built here, say it's waiting, and never switch itself off.
+    console.log("Core B: share a new model while the indexer doesn't list it yet");
+    let lagging = true;
+    const proxy = createServer((req, res) => {
+      if (lagging && req.method === "GET" && req.url?.startsWith("/models/")) return void res.writeHead(404, { "content-type": "application/json" }).end('{"error":"unknown model"}');
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const headers: Record<string, string> = {};
+        for (const h of ["content-type", "accept"]) if (typeof req.headers[h] === "string") headers[h] = req.headers[h] as string;
+        const body = chunks.length ? new Uint8Array(Buffer.concat(chunks)) : undefined;
+        fetch(`${ix}${req.url}`, { method: req.method, headers, ...(body ? { body } : {}) }).then(
+          async (r) => res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json" }).end(Buffer.from(await r.arrayBuffer())),
+          () => res.writeHead(502).end(),
+        );
+      });
+    });
+    await new Promise<void>((r) => proxy.listen(base + 2, "127.0.0.1", () => r()));
+    try {
+      const folderB = join(work, "lmstudio-b", "org", "Lag-GGUF");
+      mkdirSync(folderB, { recursive: true });
+      writeFileSync(join(folderB, "e2e-lag-Q4_K_M.gguf"), ggufBytes({ arch: "qwen2", fileType: 15, dataBytes: 80 * 1024 }));
+      const settingsB: Settings = { ...settingsA, indexers: [`http://127.0.0.1:${base + 2}`], listenPort: base + 14, modelFolders: [join(work, "lmstudio-b")], downloadDir: join(work, "halo-b"), trusted: [] };
+      const dataB = join(work, "data-b");
+      const lagModel = async (core: Core) => (await core.listModels()).find((x) => x.source === "folder" && x.name.includes("e2e-lag"));
+      const b = makeCore(dataB, settingsB, ANVIL_KEYS[2]!, { listingPollMs: 300 });
+      const lag = await lagModel(b);
+      if (!lag) throw new Error("Core B should list its folder model");
+      const before = await publishedCount();
+      const states: string[] = [];
+      const watch = setInterval(() => void lagModel(b).then((x) => x && states.push(x.shareState), () => {}), 100);
+      await b.share(lag.id, "MIT");
+      clearInterval(watch);
+      const waiting = (await lagModel(b))!;
+      if (waiting.shareState !== "sharing" || waiting.shareMessage !== WAITING_FOR_FINALITY) throw new Error(`a model just published should be shared at once and say it's waiting: ${JSON.stringify({ s: waiting.shareState, m: waiting.shareMessage })}`);
+      if (states.includes("error") || states.includes("off")) throw new Error(`Share must never switch off while the indexer catches up; saw ${[...new Set(states)].join(", ")}`);
+      if ((await publishedCount()) !== before + 1) throw new Error("it should have been published exactly once");
+      if (!waiting.sentTx) throw new Error("the publish transaction should be shown while waiting");
+      // Still waiting several polls later: still sharing.
+      await sleep(1500);
+      const still = (await lagModel(b))!;
+      if (still.shareState !== "sharing" || still.shareMessage !== WAITING_FOR_FINALITY) throw new Error(`still waiting, still sharing: ${JSON.stringify({ s: still.shareState, m: still.shareMessage })}`);
+      // Quit and reopen before the indexer has it: sharing resumes from the remembered listing, without publishing again.
+      await b.stop();
+      const b2 = makeCore(dataB, settingsB, ANVIL_KEYS[2]!, { listingPollMs: 300 });
+      b2.restore([lag.id]);
+      const resumed = await waitFor(async () => {
+        const x = await lagModel(b2);
+        if (x?.shareState === "error") throw new Error(`after a restart Share went to an error: ${x.shareMessage}`);
+        return x?.shareState === "sharing" ? x : null;
+      }, "sharing resumes after a restart");
+      if (resumed.shareMessage !== WAITING_FOR_FINALITY) throw new Error(`after a restart it should still say it's waiting: ${resumed.shareMessage}`);
+      // Toggling it off and on while waiting neither publishes again nor asks for a licence again.
+      await b2.unshare(lag.id);
+      await b2.share(lag.id);
+      const toggled = (await lagModel(b2))!;
+      if (toggled.shareState !== "sharing" || (await publishedCount()) !== before + 1) throw new Error(`off and on while waiting: ${JSON.stringify({ s: toggled.shareState, m: toggled.shareMessage })}, ${await publishedCount()} publishes`);
+      // The indexer catches up: the note goes away, the model is listed and its seeder is counted.
+      lagging = false;
+      const listed = await waitFor(async () => {
+        const x = await lagModel(b2);
+        return x?.shareState === "sharing" && x.shareMessage === null ? x : null;
+      }, "the waiting note clears once the indexer lists it", 30_000);
+      if (Object.keys(JSON.parse(readFileSync(join(dataB, "own-listings.json"), "utf8"))).length !== 0) throw new Error("a listed model no longer needs remembering");
+      await waitFor(async () => (await b2.catalog("")).items.find((i) => i.filesId === listed.filesId && i.seeders > 0), "Core B's seeder counted after the indexer caught up", 60_000);
+      console.log("Core B: shared at once, said it was waiting, survived a restart, and was listed when the indexer caught up");
+      await b2.stop();
+    } finally {
+      proxy.close();
+      proxy.closeAllConnections();
+    }
 
     console.log("Core C (separate process): download");
     const rootC = join(work, "ollama-c");
@@ -335,6 +414,17 @@ async function main() {
     for (const c of children) c.kill();
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+// Stopped from outside (Ctrl-C, a CI timeout): the finally in main() still runs, so the mesh and the temp folder go away.
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  if (process.argv[2] === "consumer") break; // the child owns nothing
+  process.once(sig, () => {
+    for (const c of children) c.kill();
+    const work = process.env.E2E_WORK;
+    if (work) rmSync(work, { recursive: true, force: true });
+    process.exit(130);
+  });
 }
 
 (process.argv[2] === "consumer" ? consumer() : main()).then(

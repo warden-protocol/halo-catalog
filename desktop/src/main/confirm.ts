@@ -1,4 +1,5 @@
 import { formatEther } from "ethers";
+import { chainName } from "../shared/api.js";
 import type { SpendRequest } from "./core.js";
 
 /** Answers confirmation dialogs in tests ("accept" or "cancel"). Honoured only by an app that is not packaged. */
@@ -20,8 +21,6 @@ export function feeText(wei: bigint | null): string {
   return `about ${shown} ETH at current fees, plus Base's small data fee`;
 }
 
-const CHAINS: Record<number, string> = { 8453: "Base", 84532: "Base Sepolia" };
-
 /** Strip anything that could restyle or reflow a native dialog's text; cap each line. */
 function plain(s: string, max = 200): string {
   const clean = s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ");
@@ -30,7 +29,7 @@ function plain(s: string, max = 200): string {
 
 /** What the native dialog says before the wallet signs: what, with which wallet, where to, and about how much. */
 export function confirmText(req: SpendRequest): { message: string; detail: string; button: string; touchId: string } {
-  const chain = req.chainId !== null ? (CHAINS[req.chainId] ?? `chain ${req.chainId}`) : "the configured network";
+  const chain = req.chainId !== null ? chainName(req.chainId) : "the configured network";
   const detail = [
     ...req.lines.map((l) => plain(l)),
     "",

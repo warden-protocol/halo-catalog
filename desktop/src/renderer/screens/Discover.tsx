@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
 import { api, Empty, errorText, Notice, Progress } from "../ui.js";
-import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText, TrustNote } from "./catalogParts.js";
+import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, OnChain, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText, TrustNote } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
 type Sort = "seeded" | "recent" | "name" | "size";
@@ -300,7 +300,7 @@ function CatalogRow({ item, download, onOpen }: { item: CatalogItem; download?: 
       </button>
       {item.proof && (
         <div className="model-row-proof small muted" data-row-proof>
-          Published on Base{exactTime(item.proof.blockTime) ? ` · ${exactTime(item.proof.blockTime)}` : ""} · <TxLink tx={item.proof} label="tx" />
+          Published <OnChain />{exactTime(item.proof.blockTime) ? ` · ${exactTime(item.proof.blockTime)}` : ""} · <TxLink tx={item.proof} label="tx" />
         </div>
       )}
     </li>

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { LICENSE_STATEMENT_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type SourceView, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Toggle } from "../ui.js";
 import { ReachPanel, useReach } from "../reach.js";
-import { exactTime, TxLink } from "./catalogParts.js";
+import { exactTime, OnChain, TxLink } from "./catalogParts.js";
 
 export const LICENSES = [
   "llama3.3",
@@ -253,16 +253,18 @@ function ChainLine({ m }: { m: LocalModel }) {
   if (m.sentTx) {
     return (
       <div className="row-sub small" data-sent-tx={m.sentTx.txHash}>
-        <span className="ok">{m.sentTx.kind === "source" ? "Source published on Base." : "Published on Base."}</span>
+        <span className="ok">
+          {m.sentTx.kind === "source" ? "Source published" : "Published"} <OnChain />.
+        </span>
         <TxLink tx={m.sentTx} />
-        <span className="muted"> The indexer lists it in about a minute.</span>
+        <span className="muted"> The indexer lists it once the chain has finalised it (a few minutes).</span>
       </div>
     );
   }
   if (!m.proof) return null;
   return (
     <div className="row-sub small muted" data-proof={m.proof.txHash}>
-      You published it on Base{exactTime(m.proof.blockTime) ? ` · ${exactTime(m.proof.blockTime)}` : ""}
+      You published it <OnChain />{exactTime(m.proof.blockTime) ? ` · ${exactTime(m.proof.blockTime)}` : ""}
       <TxLink tx={m.proof} />
     </div>
   );
@@ -278,6 +280,13 @@ function StatusLine({ m }: { m: LocalModel }) {
       return (
         <span className="ok">
           <span className="dot dot-ok" /> Sharing
+          {/* Published from here a moment ago: shared already, listed once the chain has finalised it. */}
+          {m.shareMessage && (
+            <span className="busy-text" data-share-waiting>
+              {" · "}
+              {m.shareMessage}
+            </span>
+          )}
         </span>
       );
     case "error":

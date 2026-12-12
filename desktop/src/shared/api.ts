@@ -26,6 +26,11 @@ export interface Settings {
   trusted: TrustedPublisher[];
   /** Built-in trusted publishers the user removed (so they aren't added back on the next start). */
   dismissedTrusted?: string[];
+  /**
+   * Saved settings that couldn't be read at start-up and were reset to their defaults, in plain
+   * words ("listening port"). Set by the app, never saved; gone after the next save.
+   */
+  resetOnLoad?: string[];
   /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
   dht: boolean;
   /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
@@ -66,6 +71,16 @@ export interface BalanceInfo {
   /** Rough count of publishes the balance pays for; null if gas price is unknown. */
   enoughForPublish: boolean;
   error?: string;
+}
+
+/** The chain's name as the app says it: "Base", "Base Sepolia", else "chain <id>". */
+export function chainName(chainId: number): string {
+  return chainId === 8453 ? "Base" : chainId === 84532 ? "Base Sepolia" : `chain ${chainId}`;
+}
+
+/** "on Base", "on Base Sepolia", "on chain 31337"; "on-chain" while the chain isn't known. */
+export function onChainText(chainId: number | null | undefined): string {
+  return typeof chainId === "number" && chainId > 0 ? `on ${chainName(chainId)}` : "on-chain";
 }
 
 /** A transaction on Base: a publish or a vouch. The transaction is the on-chain proof. */

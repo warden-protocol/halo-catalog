@@ -1,5 +1,5 @@
 // Pieces shared by the Halo Catalog list and a model's page.
-import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
+import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, onChainText, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
 import { api, CopyButton, formatBytes, shortAddress, timeAgo } from "../ui.js";
 
@@ -258,12 +258,13 @@ export function ChainTime({ tx }: { tx: ChainTxView }) {
   return tx.blockNumber !== null ? <span className="muted">block {tx.blockNumber.toLocaleString("en-US")}</span> : null;
 }
 
-/** "On-chain proof · Published on Base · <exact time> · Transaction 0x… · View on Base". */
-export function ProofLine({ proof, lead = "Published on Base" }: { proof: ProofView; lead?: string }) {
+/** "On-chain proof · Published on Base · <exact time> · Transaction 0x… · View on Base" (the chain is named, whichever it is). */
+export function ProofLine({ proof, lead }: { proof: ProofView; lead?: string }) {
+  const where = onChainText(useChainId());
   return (
     <div className="proof-line small" data-proof={proof.txHash}>
       <strong>On-chain proof</strong>
-      <span>{lead}</span>
+      <span>{lead ?? `Published ${where}`}</span>
       <ChainTime tx={proof} />
       <TxLink tx={proof} />
     </div>
@@ -296,6 +297,11 @@ export function useChainId(): number | null {
     };
   }, []);
   return id;
+}
+
+/** "on Base" / "on Base Sepolia" / "on chain <id>": the chain this app is actually pointed at ("on-chain" until known). */
+export function OnChain() {
+  return <>{onChainText(useChainId())}</>;
 }
 
 /** An address: its short form opens its Basescan page (when the chain has one), with a copy button. Plain text if malformed. */
