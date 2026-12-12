@@ -25,6 +25,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
   const [models, setModels] = useState<LocalModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -96,6 +97,14 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                 <div className="row-sub">
                   <StatusLine m={m} />
                 </div>
+                {m.officialSource && (
+                  <div className="row-sub small" data-official-source>
+                    <span className="ok">
+                      <span className="dot dot-ok" /> Official release: {m.officialSource}
+                    </span>
+                  </div>
+                )}
+                <AddSourceLine m={m} onAdd={() => setAdding(m.id)} />
                 <SourceCheck id={m.id} />
               </div>
               <Toggle
@@ -107,11 +116,77 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
               />
               {publishing === m.id && <PublishPanel model={m} wallet={wallet} onCancel={() => setPublishing(null)} onPublish={(lic) => void toggle(m, true, lic)} />}
               {m.shareState === "needs-gas" && wallet && <FundPanel wallet={wallet} onRetry={() => void toggle(m, true, m.suggestedLicense)} />}
+              {adding === m.id && m.addSource && (
+                <AddSourcePanel
+                  model={m}
+                  wallet={wallet}
+                  onCancel={() => setAdding(null)}
+                  onConfirm={() => {
+                    setAdding(null);
+                    setError(null);
+                    api()
+                      .addSource(m.id)
+                      .then(setModels, (e) => setError(errorText(e)));
+                  }}
+                />
+              )}
             </li>
           );
         })}
       </ul>
     </section>
+  );
+}
+
+/** A published model nobody can verify yet, whose files match a known release: offer to name it. */
+function AddSourceLine({ m, onAdd }: { m: LocalModel; onAdd: () => void }) {
+  if (m.sourceState === "publishing") return <div className="row-sub small busy-text">{m.sourceMessage ?? "Publishing its official source…"}</div>;
+  if (m.sourceState === "done") return <div className="row-sub small ok">{m.sourceMessage}</div>;
+  if (!m.addSource && m.sourceState !== "error") return null;
+  return (
+    <div className="row-sub small" data-add-source>
+      {m.sourceState === "error" && <span className="err">{m.sourceMessage} </span>}
+      {m.addSource && (
+        <>
+          <span className="muted">On the network but unverified, though its files match {m.addSource.label}. </span>
+          <button type="button" className="link small" data-action="add-source" onClick={onAdd}>
+            Add its official source
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AddSourcePanel({ model, wallet, onCancel, onConfirm }: { model: LocalModel; wallet: WalletInfo | null; onCancel: () => void; onConfirm: () => void }) {
+  const [balance, setBalance] = useState<BalanceInfo | null>(null);
+  useEffect(() => {
+    void api().balance().then(setBalance, () => {});
+  }, []);
+  const broke = balance !== null && !balance.error && !balance.enoughForPublish;
+  return (
+    <div className="panel" data-panel="add-source">
+      <h4>Add its official source</h4>
+      <p>
+        This model is on the network, but its listing doesn't say where it comes from, so other people see it as unverified. This Mac checked that
+        every file is exactly {model.addSource?.label}.
+      </p>
+      <p>
+        Adding the source publishes one more signed listing for these same files, with the same name and licence, now naming that release. Every
+        app and indexer can then check the files against it, and the model shows as verified. It's one small transaction on Base, paid from this
+        app's wallet.
+      </p>
+      {balance?.error && <Notice tone="warn">{balance.error}</Notice>}
+      {broke && wallet && <FundPanel wallet={wallet} inline />}
+      <div className="actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" data-action="confirm-add-source" disabled={broke} onClick={onConfirm}>
+          Publish the source
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -194,7 +269,11 @@ function PublishPanel({ model, wallet, onCancel, onPublish }: { model: LocalMode
       <p>
         {model.filesId ? "Nobody has shared this exact model yet. Sharing it" : "If nobody has shared these exact files yet, sharing them"} first publishes
         a signed list of its files, so downloaders can check every byte. That's one small transaction on Base, paid from your wallet.
-        {model.upstream ? ` It records that the files come from ${model.upstream} on Hugging Face, so others can see they match the original.` : ""}
+        {model.officialSource
+          ? ` It records that the files are ${model.officialSource}, so everyone can check they match the original.`
+          : model.upstream
+            ? ` If the files match ${model.upstream} exactly, that source is recorded too, so everyone can check them against the original.`
+            : ""}
       </p>
       <label className="field">
         <span>Licence</span>

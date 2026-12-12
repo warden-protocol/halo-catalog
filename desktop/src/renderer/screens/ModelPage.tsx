@@ -1,7 +1,7 @@
 // One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
 import { useEffect, useState } from "react";
-import type { CatalogItem, DownloadStatus, GetTarget, IndexerConsistency, ModelDetailView, ReadmeView } from "../../shared/api.js";
+import type { CatalogItem, DownloadStatus, GetTarget, IndexerConsistency, ModelDetailView, ReadmeView, UpstreamRefView, VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
@@ -17,6 +17,7 @@ export function ModelPage({
   onBack,
   onOpenDownloads,
   onOpenSettings,
+  onChanged,
 }: {
   item: CatalogItem;
   consistency: IndexerConsistency | null;
@@ -24,14 +25,19 @@ export function ModelPage({
   onBack: () => void;
   onOpenDownloads: () => void;
   onOpenSettings: () => void;
+  /** Something about this model changed here (a vouch): refresh the list behind the page. */
+  onChanged?: () => void;
 }) {
   const [tab, setTab] = useState<PageTab>("card");
   const [detail, setDetail] = useState<ModelDetailView | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [vouchOpen, setVouchOpen] = useState(false);
+  const [vouch, setVouch] = useState<VouchStatus | null>(null);
 
   useEffect(() => {
     let alive = true;
-    setDetail(null);
+    if (reload === 0) setDetail(null);
     setDetailError(null);
     api()
       .modelDetail(item.filesId)
@@ -42,7 +48,37 @@ export function ModelPage({
     return () => {
       alive = false;
     };
-  }, [item.filesId]);
+  }, [item.filesId, reload]);
+
+  // Vouch progress from the main process (sending, waiting for Base, done).
+  useEffect(
+    () =>
+      api().onVouch((v) => {
+        if (v.filesId.toLowerCase() !== item.filesId.toLowerCase()) return;
+        setVouch(v);
+        if (v.phase === "done") {
+          setReload((n) => n + 1);
+          onChanged?.();
+        }
+      }),
+    [item.filesId, onChanged],
+  );
+
+  const startVouch = (manifestHash: string) => {
+    setVouch({ filesId: item.filesId, manifestHash, phase: "checking" });
+    api()
+      .vouch(item.filesId, manifestHash)
+      .then(
+        () => setVouchOpen(false),
+        (e) => setVouch({ filesId: item.filesId, manifestHash, phase: "error", message: errorText(e) }),
+      );
+  };
+  const vouching = !!vouch && vouch.phase !== "done" && vouch.phase !== "error";
+  const openVouch = () => {
+    setTab("publishers");
+    setVouchOpen(true);
+  };
+  const vouchProps = { detail, vouch, vouching, open: vouchOpen, onOpen: () => setVouchOpen(true), onCancel: () => setVouchOpen(false), onConfirm: startVouch, onOpenSettings };
 
   // Escape goes back to the list, like the Back link.
   useEffect(() => {
@@ -155,11 +191,11 @@ export function ModelPage({
             {!detail && !detailError && <p className="small muted">Checking signatures, the upstream release and the chat template…</p>}
             {detail && tab === "card" && <ModelCard item={item} detail={detail} />}
             {detail && tab === "files" && <FilesTab detail={detail} />}
-            {detail && tab === "publishers" && <PublishersTab item={item} detail={detail} />}
+            {detail && tab === "publishers" && <PublishersTab item={item} detail={detail} vouch={<VouchSection {...vouchProps} />} />}
             {detail && tab === "template" && <TemplateTab detail={detail} />}
           </div>
         </div>
-        <UsePanel item={item} download={download} onOpenDownloads={onOpenDownloads} onOpenSettings={onOpenSettings} />
+        <UsePanel item={item} download={download} onOpenDownloads={onOpenDownloads} onOpenSettings={onOpenSettings} vouch={detail ? <VouchCompact detail={detail} vouch={vouch} vouching={vouching} onOpen={openVouch} /> : null} />
       </div>
     </section>
   );
@@ -173,7 +209,19 @@ function targetsFor(item: CatalogItem): GetTarget[] {
   return ["halo", "ollama", "folder"];
 }
 
-function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: CatalogItem; download?: DownloadStatus; onOpenDownloads: () => void; onOpenSettings: () => void }) {
+function UsePanel({
+  item,
+  download,
+  onOpenDownloads,
+  onOpenSettings,
+  vouch,
+}: {
+  item: CatalogItem;
+  download?: DownloadStatus;
+  onOpenDownloads: () => void;
+  onOpenSettings: () => void;
+  vouch?: React.ReactNode;
+}) {
   const targets = targetsFor(item);
   const memoryKey = `catalog-${item.format}`;
   const [target, setTarget] = useState<GetTarget>(() => rememberedTarget(memoryKey, targets));
@@ -298,6 +346,7 @@ function UsePanel({ item, download, onOpenDownloads, onOpenSettings }: { item: C
       <button type="button" className="link small" data-action="open-downloads" onClick={onOpenDownloads}>
         See all downloads →
       </button>
+      {vouch}
     </aside>
   );
 }
@@ -356,7 +405,12 @@ function ConfirmUnverified({ filesId, onCancel, onConfirm }: { filesId: string; 
 
 // ── Model card ──────────────────────────────────────────────────────────────
 
-const HUB_NAME = { huggingface: "Hugging Face", modelscope: "ModelScope" } as const;
+const HUB_NAME = { huggingface: "Hugging Face", modelscope: "ModelScope", ollama: "the Ollama library" } as const;
+
+/** "org/repo @ abc1234", or "qwen:0.5b" for the Ollama library (a tag, not a commit). */
+function refText(ref: UpstreamRefView, len = 7): string {
+  return ref.source === "ollama" ? ref.repo : `${ref.repo} @ ${ref.revision.slice(0, len)}`;
+}
 
 function ModelCard({ item, detail }: { item: CatalogItem; detail: ModelDetailView }) {
   const ref = detail.upstreamRef;
@@ -376,7 +430,7 @@ function ModelCard({ item, detail }: { item: CatalogItem; detail: ModelDetailVie
     };
   }, [detail.filesId, ref]);
 
-  if (!ref) return <GeneratedCard item={item} detail={detail} />;
+  if (!ref || ref.source === "ollama") return <GeneratedCard item={item} detail={detail} />;
   const hub = HUB_NAME[ref.source];
   const base = ref.source === "huggingface" ? `https://huggingface.co/${ref.repo}/blob/${ref.revision}/` : null;
   const meta = readme?.meta;
@@ -433,8 +487,9 @@ function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetai
       </h3>
       <p>{whatItIs(item.format)}</p>
       <p className="muted">
-        This page is built from its signed manifest: the publisher didn't link it to a Hugging Face or ModelScope release, so there's no model card
-        to show.
+        {detail.upstreamRef?.source === "ollama"
+          ? `This page is built from its signed manifest. Its official release is ${refText(detail.upstreamRef)} in the Ollama library, which has no model card to show.`
+          : "This page is built from its signed manifest: the publisher didn't link it to a Hugging Face or ModelScope release, so there's no model card to show."}
       </p>
       <dl className="card-facts">
         <dt>Format</dt>
@@ -478,10 +533,7 @@ function FilesTab({ detail }: { detail: ModelDetailView }) {
         {ref ? (
           <>
             {" "}
-            · from {HUB_NAME[ref.source]}{" "}
-            <code>
-              {ref.repo} @ {ref.revision.slice(0, 7)}
-            </code>
+            · from {HUB_NAME[ref.source]} <code>{refText(ref)}</code>
           </>
         ) : null}
         . Each file is downloaded in pieces from the people sharing it and checked against its SHA-256 before it's used.
@@ -529,7 +581,7 @@ function FilesTab({ detail }: { detail: ModelDetailView }) {
 
 // ── Publishers ──────────────────────────────────────────────────────────────
 
-function PublishersTab({ item, detail }: { item: CatalogItem; detail: ModelDetailView }) {
+function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: ModelDetailView; vouch?: React.ReactNode }) {
   const ref = detail.upstreamRef;
   const verdict = detail.revoked
     ? { tone: "error" as const, text: "Revoked by its publisher." }
@@ -547,9 +599,7 @@ function PublishersTab({ item, detail }: { item: CatalogItem; detail: ModelDetai
           <>
             <div className="upstream-line">
               <span>{HUB_NAME[ref.source]}</span>
-              <code>
-                {ref.repo} @ {ref.revision.slice(0, 12)}
-              </code>
+              <code>{refText(ref, 12)}</code>
               <button type="button" className="link small" onClick={() => void api().openHubLink(ref.url).catch(() => undefined)}>
                 Open ↗
               </button>
@@ -610,6 +660,143 @@ function PublishersTab({ item, detail }: { item: CatalogItem; detail: ModelDetai
         ))}
       </ul>
       <p className="small muted">Vouches from addresses you don't trust are shown for information only: addresses are free, so they never make a model verified.</p>
+      {vouch}
+    </div>
+  );
+}
+
+// ── Vouching ────────────────────────────────────────────────────────────────
+
+type VouchSectionProps = {
+  detail: ModelDetailView | null;
+  vouch: VouchStatus | null;
+  vouching: boolean;
+  open: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+  onConfirm: (manifestHash: string) => void;
+  onOpenSettings: () => void;
+};
+
+function vouchPhaseText(v: VouchStatus): string {
+  switch (v.phase) {
+    case "checking":
+      return "Checking the listing…";
+    case "sending":
+      return "Sending the vouch from this app's wallet…";
+    case "confirming":
+      return "Sent. Waiting for Base to confirm it…";
+    default:
+      return "";
+  }
+}
+
+/** Who vouched (trusted first), and "Vouch for this model" with a plain confirmation. */
+function VouchSection({ detail, vouch, vouching, open, onOpen, onCancel, onConfirm, onOpenSettings }: VouchSectionProps) {
+  if (!detail) return null;
+  const v = detail.vouch;
+  const shownHash = v.manifestHash.toLowerCase();
+  const mineNow = vouch && vouch.manifestHash.toLowerCase() === shownHash ? vouch : null;
+  return (
+    <div className="vouch-box" data-panel="vouch">
+      <h5>Vouched by</h5>
+      {v.vouchedBy.length === 0 ? (
+        <p className="small muted">Nobody has vouched for this listing yet.</p>
+      ) : (
+        <ul className="vouchers" data-list="vouchers">
+          {v.vouchedBy.map((p) => (
+            <li key={p.address} className="small" data-voucher={p.address}>
+              {p.label ? <strong>{p.label}</strong> : <code title={p.address}>{shortAddress(p.address)}</code>}
+              {p.trusted && <span className="badge badge-verified">Trusted</span>}
+              {p.you && <span className="pill">You</span>}
+              {p.pending && <span className="pill" title="Confirmed on Base; the indexer hasn't listed it yet.">Pending confirmation</span>}
+            </li>
+          ))}
+          {v.others > 0 && (
+            <li className="small muted">
+              and {v.others} other address{v.others === 1 ? "" : "es"}
+            </li>
+          )}
+        </ul>
+      )}
+      {mineNow?.phase === "error" && <Notice tone="error">{mineNow.message}</Notice>}
+      {vouching && mineNow && (
+        <p className="small busy-text" data-vouch-phase={mineNow.phase}>
+          {vouchPhaseText(mineNow)}
+        </p>
+      )}
+      {!vouching && v.mine === "pending" && (
+        <p className="small ok">
+          You vouched for it. {v.walletTrusted ? "It counts as verified for you already; " : ""}the indexer will list it shortly.
+        </p>
+      )}
+      {!vouching && !open && v.available && (
+        <button type="button" className="btn btn-ghost" data-action="vouch" onClick={onOpen}>
+          Vouch for this model
+        </button>
+      )}
+      {!vouching && !v.available && v.reason && v.mine !== "pending" && <p className="small muted" data-vouch-reason>{v.reason}</p>}
+      {!vouching && open && v.available && (
+        <div className="panel" data-panel="confirm-vouch">
+          <h4>Vouch for this model?</h4>
+          <p>
+            Your address signs, on Base, that these exact files match this listing (<code>{detail.name}</code>, licence {detail.license}). Only vouch if
+            you have checked that yourself.
+          </p>
+          <p>
+            It costs a tiny transaction fee, paid in ETH from this app's wallet
+            {v.wallet ? (
+              <>
+                {" "}
+                (<code>{shortAddress(v.wallet)}</code>)
+              </>
+            ) : null}
+            .
+          </p>
+          <p>
+            It makes the model Verified for people who trust your address. Anyone can vouch, but a vouch only counts for the people who trust that
+            address{v.walletTrusted ? " (you trust your own address, so it counts for you)" : ""}.
+          </p>
+          <div className="actions">
+            <button type="button" className="btn btn-ghost" onClick={onCancel}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" data-action="confirm-vouch" onClick={() => onConfirm(v.manifestHash)}>
+              Vouch
+            </button>
+          </div>
+          <p className="small muted">
+            No ETH yet? The wallet address is in{" "}
+            <button type="button" className="link small" onClick={onOpenSettings}>
+              Settings
+            </button>
+            ; send a small amount of ETH on Base to it.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The short version for the Use this model panel: a count and a link to the full section. */
+function VouchCompact({ detail, vouch, vouching, onOpen }: { detail: ModelDetailView; vouch: VouchStatus | null; vouching: boolean; onOpen: () => void }) {
+  const v = detail.vouch;
+  const trusted = v.vouchedBy.filter((p) => p.trusted).map((p) => p.label ?? shortAddress(p.address));
+  const total = v.vouchedBy.length + v.others;
+  return (
+    <div className="use-vouch small" data-panel="vouch-compact">
+      <span className="muted">
+        {total === 0 ? "No vouches yet." : `Vouched by ${trusted.length ? trusted.join(", ") : `${total} address${total === 1 ? "" : "es"}`}${trusted.length && total > trusted.length ? ` and ${total - trusted.length} more` : ""}.`}
+      </span>{" "}
+      {vouching && vouch ? (
+        <span className="busy-text">{vouchPhaseText(vouch)}</span>
+      ) : v.mine === "pending" ? (
+        <span className="ok">Your vouch is pending confirmation.</span>
+      ) : v.available ? (
+        <button type="button" className="link small" data-action="open-vouch" onClick={onOpen}>
+          Vouch for this model
+        </button>
+      ) : null}
     </div>
   );
 }

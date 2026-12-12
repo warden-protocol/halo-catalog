@@ -98,6 +98,7 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet, onOpenDownloads }: {
         onBack={() => setOpenItem(null)}
         onOpenDownloads={onOpenDownloads}
         onOpenSettings={onOpenSettings}
+        onChanged={() => setTick((n) => n + 1)}
       />
     );
   }

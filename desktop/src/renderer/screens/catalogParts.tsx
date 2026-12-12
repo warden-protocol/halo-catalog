@@ -38,6 +38,7 @@ export function upstreamLabel(upstream: string | null): string | null {
   if (!upstream) return null;
   if (upstream.startsWith("modelscope:")) return "ModelScope";
   if (upstream.startsWith("huggingface:")) return "Hugging Face";
+  if (upstream.startsWith("ollama:")) return "the Ollama library";
   return "where it was published";
 }
 
@@ -85,6 +86,11 @@ export function ItemBadges({ item }: { item: CatalogItem }) {
   return (
     <>
       <TrustBadge trust={item.trust} />
+      {item.vouchPending && (
+        <span className="badge badge-vouched" title="You vouched for it from this app. It counts here already; the indexer lists it after the transaction is picked up.">
+          Your vouch · pending
+        </span>
+      )}
       {item.upstreamCheck === "match" && item.trust.kind !== "verified-upstream" && (
         <span className="badge badge-vouched" title="This Mac checked that every file matches the official release it names.">
           Official upstream

@@ -172,6 +172,13 @@ async function catalogScreens(wc, js) {
   await waitFor(() => js("document.querySelectorAll('[data-list=manifests] li').length === 2"), "publishers tab");
   assert.match(await text(js, "[data-panel=details]"), /Verified: published or vouched for by Test Lab/);
   assert.match(await text(js, "[data-panel=details]"), /different names or licences/);
+  // Vouching: who vouched, and why this app can't vouch here (no registry configured in this test).
+  await waitFor(() => js("!!document.querySelector('[data-panel=vouch]')"), "vouch section");
+  assert.match(await text(js, "[data-panel=vouch]"), /Vouched by.*Nobody has vouched/);
+  assert.match(await text(js, "[data-vouch-reason]"), /no registry address/);
+  assert.equal(await count(js, "[data-action=vouch]"), 0, "no vouch button without a registry");
+  assert.match(await text(js, "[data-panel=vouch-compact]"), /No vouches yet/);
+  assert.match(await js(`window.haloModels.vouch(${q(remoteId)}, "0x1234").then(() => 'ok', (e) => e.message)`), /Bad request/);
   await click(js, "[data-model-tab=card]");
   await shot(wc, "model-page.png");
   await click(js, "[data-model-tab=template]");
@@ -286,7 +293,7 @@ async function run(win) {
   assert.deepEqual(activity.points, { points: 0, passed: 0, failed: 0 });
   const settings = await js("window.haloModels.getSettings()");
   assert.deepEqual(settings.indexers, [indexerUrl]);
-  assert.deepEqual(settings.trusted, [{ address: TRUSTED, label: "Test Lab" }]);
+  assert.deepEqual(settings.trusted, [{ address: TRUSTED, label: "Test Lab", builtIn: true }]);
   assert.equal(settings.dht, true);
   const badTrust = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, trusted: [{ address: '0xnope', label: 'x' }] })).then(() => 'saved', (e) => e.message)");
   assert.match(badTrust, /valid 0x/);
@@ -296,6 +303,14 @@ async function run(win) {
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("!!document.querySelector('#save-settings')"), "settings form");
   await waitFor(() => js("document.querySelectorAll('[data-testid=trusted-list] li').length === 1"), "trusted publishers listed");
+  assert.match(await text(js, "[data-testid=trusted-list] li"), /Test Lab.*Built in/, "a built-in publisher shows its label");
+  // Removing a built-in publisher sticks; adding it back clears that.
+  const removed = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, trusted: [] }))");
+  assert.deepEqual(removed.trusted, []);
+  assert.deepEqual(removed.dismissedTrusted, [TRUSTED]);
+  const restored = await js(`window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, trusted: [{ address: ${q(TRUSTED)}, label: "" }] }))`);
+  assert.deepEqual(restored.trusted, [{ address: TRUSTED, label: "Test Lab", builtIn: true }]);
+  assert.deepEqual(restored.dismissedTrusted, []);
 
   // The download folder: set (here from the test environment), shown with Change… and Show in Finder, always the first model folder.
   assert.equal(settings.downloadDir, downloadDir);

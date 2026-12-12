@@ -1922,3 +1922,43 @@ details summary {
 .publisher strong {
   white-space: nowrap;
 }
+
+/* Vouching: who vouched for the listing shown, and the confirmation */
+.vouch-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.vouch-box h5 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--slate);
+}
+.vouch-box .panel {
+  align-self: stretch;
+}
+.vouchers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vouchers li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.use-vouch {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+}

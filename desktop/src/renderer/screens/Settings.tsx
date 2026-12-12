@@ -398,7 +398,14 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
           {trusted.map((t) => (
             <li key={t.address} className="row">
               <div className="row-main">
-                <div className="row-title">{t.label || "No name"}</div>
+                <div className="row-title">
+                  {t.label || "No name"}
+                  {t.builtIn && (
+                    <span className="pill" title="Comes with this build of Halo Catalog. You can remove it.">
+                      Built in
+                    </span>
+                  )}
+                </div>
                 <div className="row-sub small muted">
                   <code>{t.address}</code>
                 </div>
