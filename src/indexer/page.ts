@@ -64,6 +64,12 @@ header.top{border-bottom:1px solid var(--line)}
 .btn-get:active{transform:scale(.97)}
 @media (hover:hover) and (pointer:fine){.btn-get:hover{filter:brightness(.94)}}
 .cta-note{color:var(--muted);font-size:13px}
+.magnet{margin-left:6px;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--slate);font:500 11.5px/1 var(--sans);cursor:pointer;vertical-align:middle;transition:transform 160ms var(--ease-out),border-color 150ms ease,color 150ms ease}
+.magnet:active{transform:scale(.96)}
+.magnet.done{color:var(--ok);border-color:var(--ok)}
+@media (hover:hover) and (pointer:fine){.magnet:hover{border-color:var(--slate);color:var(--ink)}}
+.magnet.wide{margin:0;height:30px;padding:0 12px;font-size:12.5px}
+.files-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:12.5px}
 .btn-open{width:100%;justify-content:center;margin:2px 0 8px}
 .small-note{color:var(--muted);font-size:13px;margin:0 0 6px}
 .seed-note{margin:10px 0 0}
@@ -328,6 +334,17 @@ function extLink(url, text, title) {
   return h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: title || null }, text, icon("ext"));
 }
 /** An address: linked to the block explorer when the chain has one, plus a copy button. */
+function magnetButton(value, label, wide) {
+  const b = h("button", { class: "magnet" + (wide ? " wide" : ""), type: "button", title: label, "aria-label": label }, wide ? label : "Magnet");
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const text = b.textContent;
+    try { await navigator.clipboard.writeText(value); b.textContent = "Copied"; b.classList.add("done"); }
+    catch { b.title = "Copying isn't allowed here"; }
+    setTimeout(() => { b.textContent = text; b.classList.remove("done"); }, 1400);
+  });
+  return b;
+}
 function addr(a) {
   const url = addressUrl(chainId(), a);
   return h("span", { class: "addr", title: a }, url ? extLink(url, shortAddr(a), "View this address on " + chainName(chainId())) : shortAddr(a), copyButton(a, "address"));
@@ -520,6 +537,32 @@ function fileRole(f) {
   return String(f.mediaType || "").replace(/^application\/(vnd\.)?/, "");
 }
 
+/**
+ * A magnet link for one file's torrent: the infohash from the signed manifest, a readable name
+ * and the size. When the official source is known it adds that download as a web seed (ws=), so
+ * any torrent client can fetch it even with nobody seeding; piece hashes still check every byte.
+ * No trackers and no peer addresses: peers are found over the DHT.
+ */
+function magnetFor(f, up) {
+  const ih = f.torrent && String(f.torrent.infohash || "").toLowerCase();
+  if (!ih || !/^[0-9a-f]{40}$/.test(ih)) return null;
+  const parts = ["xt=urn:btih:" + ih, "dn=" + encodeURIComponent(String(f.path).split("/").pop() || ih)];
+  if (Number.isSafeInteger(f.size) && f.size > 0) parts.push("xl=" + f.size);
+  const ws = webSeedFor(f, up);
+  if (ws) parts.push("ws=" + encodeURIComponent(ws));
+  return "magnet:?" + parts.join("&");
+}
+function webSeedFor(f, up) {
+  if (!up || !/^[\w.-]+\/[\w.-]+$/.test(up.repo || "")) return null;
+  const path = String(f.path);
+  if (up.source === "ollama") return /^[0-9a-f]{64}$/.test(f.sha256) ? "https://registry.ollama.ai/v2/" + up.repo + "/blobs/sha256:" + f.sha256 : null;
+  if (!/^[0-9a-f]{40}$/.test(up.revision || "") || path.startsWith("blobs/") || /(^|\/)\.\.(\/|$)/.test(path)) return null;
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  if (up.source === "huggingface") return "https://huggingface.co/" + up.repo + "/resolve/" + up.revision + "/" + encoded;
+  if (up.source === "modelscope") return "https://modelscope.cn/models/" + up.repo + "/resolve/" + up.revision + "/" + encoded;
+  return null;
+}
+
 function card(title, sub, ...body) {
   const key = typeof sub === "object" && sub && !(sub instanceof Node) ? sub : null;
   if (key) sub = key.sub;
@@ -602,9 +645,11 @@ async function renderModel(filesId) {
       : h("td", { class: "path", title: f.path }, String(f.path), h("span", { class: "muted", text: fileRole(f), title: f.mediaType })),
     h("td", { class: "num", text: size(f.size) }),
     h("td", { class: "nowrap", title: f.sha256 }, lead(f.sha256, 10), copyButton(f.sha256, "SHA-256")),
-    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), served.has(f.torrent.infohash) ? h("span", { class: "muted", title: "This indexer serves the .torrent metadata (not the file)" }, " · .torrent") : null] : h("span", { class: "muted" }, "none")),
+    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), magnetFor(f, up) ? magnetButton(magnetFor(f, up), "Copy magnet link") : null] : h("span", { class: "muted" }, "none")),
   ));
+  const magnets = files.map((f) => magnetFor(f, up)).filter(Boolean);
   const filesCard = card("Files", { cls: "c-files", sub: "SHA-256 signed by the publisher" },
+    magnets.length > 1 ? h("div", { class: "files-actions" }, magnetButton(magnets.join("\n"), "Copy all " + magnets.length + " magnet links", true), h("span", { class: "muted" }, "Open in any torrent client; each file is one torrent.")) : null,
     h("div", { class: "scroll" }, h("table", null,
       h("thead", null, h("tr", null, ["File", "Size", "SHA-256", "Torrent"].map((t, i) => h("th", { class: i === 1 ? "num" : null, text: t })))),
       h("tbody", null, rows.length ? rows : h("tr", null, h("td", { colspan: "4", class: "muted", text: "No files listed." }))),
