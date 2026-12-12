@@ -175,11 +175,29 @@ export interface ChallengeRow {
   error?: string;
 }
 
+/** Can other testers open a connection to this Mac? */
+export interface Reachability {
+  /** checking: test running · reachable: others can connect · blocked: router refuses incoming · unknown: no indexer answered */
+  state: "checking" | "reachable" | "blocked" | "unknown";
+  /** The port other testers dial. */
+  port: number | null;
+  /** Public IP as the indexer sees it. */
+  publicIp: string | null;
+  /** This Mac's address on the local network (what a router's port-forwarding page asks for). */
+  lanIp: string | null;
+  /** True when the router accepted the automatic (UPnP / NAT-PMP) port-forwarding request. */
+  routerOpened: boolean;
+  /** Steps to forward the port by hand, shown when blocked. */
+  help: string | null;
+  checkedAt: number | null;
+}
+
 export interface Activity {
   seeding: SeedingRow[];
   uploadedTotal: number;
   peersTotal: number;
   endpoint: string | null;
+  reach: Reachability;
   points: PointsInfo | null;
   challenges: ChallengeRow[];
   indexerErrors: string[];
@@ -225,6 +243,8 @@ export interface HaloModelsApi {
   copy(text: string): Promise<void>;
   onModelsChanged(cb: (models: LocalModel[]) => void): () => void;
   onDownload(cb: (status: DownloadStatus) => void): () => void;
+  /** Re-run the router port opening and the reachability test. */
+  checkReach(): Promise<Reachability>;
 }
 
 export const IPC = {
@@ -245,6 +265,7 @@ export const IPC = {
   removeFolder: "hm:remove-folder",
   downloads: "hm:downloads",
   activity: "hm:activity",
+  checkReach: "hm:check-reach",
   getSettings: "hm:get-settings",
   saveSettings: "hm:save-settings",
   copy: "hm:copy",

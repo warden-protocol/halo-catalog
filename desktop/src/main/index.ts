@@ -267,6 +267,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet) {
   });
   handle(IPC.downloads, () => core.downloads());
   handle(IPC.activity, async () => core.activity((await wallet.signer()).address));
+  handle(IPC.checkReach, () => core.checkReach());
   handle(IPC.getSettings, () => settings.get());
   handle(IPC.saveSettings, async (raw) => {
     const prev = settings.get();

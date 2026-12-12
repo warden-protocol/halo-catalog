@@ -101,7 +101,7 @@ export function App() {
         </div>
       </aside>
       <main className="content" id="content">
-        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} />}
+        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
         {tab === "discover" && <DiscoverScreen onOpenSettings={() => setTab("settings")} />}
         {tab === "activity" && <ActivityScreen />}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}

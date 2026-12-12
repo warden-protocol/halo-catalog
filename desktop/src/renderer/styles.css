@@ -939,3 +939,25 @@ details summary {
 [data-panel="hf"] .search {
   margin: 0;
 }
+
+/* Reachability (Activity) */
+.reach-panel {
+  display: grid;
+  gap: 10px;
+}
+.reach-steps {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-control);
+}
+.reach-steps p,
+.reach-steps ol {
+  margin: 0;
+}
+.reach-steps ol {
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}

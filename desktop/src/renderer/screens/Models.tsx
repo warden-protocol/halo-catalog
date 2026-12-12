@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BalanceInfo, LocalModel, ModelSource, OllamaStatus, WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Toggle } from "../ui.js";
+import { ReachPanel, useReach } from "../reach.js";
 
 export const LICENSES = [
   "llama3.3",
@@ -19,7 +20,8 @@ export const LICENSES = [
 
 const BUSY = new Set(["checking", "publishing", "starting"]);
 
-export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ollama: OllamaStatus | null }) {
+export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: WalletInfo | null; ollama: OllamaStatus | null; onOpenActivity: () => void }) {
+  const reach = useReach();
   const [models, setModels] = useState<LocalModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState<string | null>(null);
@@ -66,6 +68,7 @@ export function ModelsScreen({ wallet, ollama }: { wallet: WalletInfo | null; ol
         </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
+      <ReachPanel reach={reach} compact onOpenActivity={onOpenActivity} />
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
         <Empty title="No models yet">

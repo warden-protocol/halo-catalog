@@ -1,3 +1,4 @@
+import { ReachPanel } from "../reach.js";
 import { api, Empty, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
 
 export function ActivityScreen() {
@@ -17,6 +18,7 @@ export function ActivityScreen() {
           {e}
         </Notice>
       ))}
+      {data && sharing > 0 && <ReachPanel reach={data.reach} />}
       <div className="tiles">
         <Tile label="Sharing" value={`${sharing} model${sharing === 1 ? "" : "s"}`} />
         <Tile label="Uploaded" value={formatBytes(data?.uploadedTotal ?? 0)} />
@@ -26,7 +28,6 @@ export function ActivityScreen() {
       {data?.points && (
         <p className="small muted">
           {data.points.passed} spot check{data.points.passed === 1 ? "" : "s"} passed, {data.points.failed} missed.
-          {data.endpoint ? ` Others reach you at ${data.endpoint}.` : ""}
         </p>
       )}
 

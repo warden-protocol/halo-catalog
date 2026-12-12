@@ -29,6 +29,7 @@ const api: HaloModelsApi = {
   removeFolder: (path) => invoke(IPC.removeFolder, String(path)),
   downloads: () => invoke(IPC.downloads),
   activity: () => invoke(IPC.activity),
+  checkReach: () => invoke(IPC.checkReach),
   getSettings: () => invoke(IPC.getSettings),
   saveSettings: (s) => invoke(IPC.saveSettings, s),
   copy: (text) => invoke(IPC.copy, String(text)),

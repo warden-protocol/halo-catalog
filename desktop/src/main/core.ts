@@ -31,6 +31,7 @@ import type { InstallTarget } from "../../../src/install.js";
 import { buildOllamaManifest, computeFilesId, licenseIsRedistributable, type GgufFileInput, type Upstream } from "../../../src/manifest.js";
 import { blobPath, listLocalModels, MEDIA_MODEL, MEDIA_PROJECTOR, modelsRoot, parseModelName, readOllamaManifest } from "../../../src/ollama.js";
 import { readTorrent } from "../../../src/torrent.js";
+import { isPrivateAddress, localIPv4, openRouterPort, routerHelp, type PortMapping } from "../../../src/reach.js";
 import type {
   Activity,
   BalanceInfo,
@@ -42,6 +43,7 @@ import type {
   HfListingView,
   LocalModel,
   OllamaStatus,
+  Reachability,
   Settings,
   ShareState,
 } from "../shared/api.js";
@@ -87,6 +89,10 @@ export class Core {
   private engine: TorrentEngine | null = null;
   private engineStarting: Promise<TorrentEngine> | null = null;
   private engineError: string | null = null;
+  private portMapping: PortMapping | null = null;
+  private reach: Reachability = { state: "unknown", port: null, publicIp: null, lanIp: null, routerOpened: false, help: null, checkedAt: null };
+  private reachRun: Promise<Reachability> | null = null;
+  private reachTimer: NodeJS.Timeout | null = null;
   private shares = new Map<string, ShareEntry>();
   private filesIdCache = new Map<string, { size: number; filesId: string | null; ggufFilesId: string | null; notShareable: string | null }>();
   private catalogCache: { at: number; key: string; entries: CatalogEntry[]; unreachable: string[] } | null = null;
@@ -331,6 +337,7 @@ export class Core {
             : await createEngine({ engine: "webtorrent", port: s.listenPort, advertise: this.advertiseHost() });
         this.engine = engine;
         this.engineError = null;
+        void this.checkReach();
         return engine;
       } catch (err) {
         this.engineError = friendlyEngineError((err as Error).message, s);
@@ -340,6 +347,75 @@ export class Core {
       }
     })();
     return this.engineStarting;
+  }
+
+  // ── Reachability ────────────────────────────────────────────────────────
+  // Other testers can only download from this Mac if they can connect to it. The
+  // engine listens on a LAN address (192.168.x.x), so: ask the router to forward the
+  // port (UPnP / NAT-PMP), learn the public IP from the indexers, and have them try
+  // to connect back. Seed claims advertise the public address only once it's proven
+  // reachable; until then the LAN address still works for testers on the same network.
+
+  /** The "host:port" put in seed claims. */
+  private announcedEndpoint(): string | null {
+    const local = this.engine?.endpoint() ?? null;
+    if (!local || this.opts.settings().advertiseHost) return local;
+    if (this.reach.state === "reachable" && this.reach.publicIp && this.reach.port) {
+      const host = this.reach.publicIp.includes(":") ? `[${this.reach.publicIp}]` : this.reach.publicIp;
+      return `${host}:${this.reach.port}`;
+    }
+    return local;
+  }
+
+  /** Open the router port (once per engine) and test reachability. Concurrent calls share one run. */
+  checkReach(): Promise<Reachability> {
+    this.reachRun ??= this.runReachCheck().finally(() => {
+      this.reachRun = null;
+    });
+    if (!this.reachTimer) {
+      this.reachTimer = setInterval(() => void this.checkReach(), 10 * 60_000);
+      this.reachTimer.unref?.();
+    }
+    return this.reachRun;
+  }
+
+  private async runReachCheck(): Promise<Reachability> {
+    const local = this.engine?.endpoint();
+    const port = local ? Number(local.slice(local.lastIndexOf(":") + 1)) : NaN;
+    const lanIp = localIPv4();
+    if (!Number.isInteger(port) || port <= 0) {
+      this.reach = { state: "unknown", port: null, publicIp: null, lanIp, routerOpened: false, help: null, checkedAt: Date.now() };
+      return this.reach;
+    }
+    const before = this.announcedEndpoint();
+    this.reach = { ...this.reach, state: "checking", port, lanIp };
+
+    // Transmission maps its own port; only the built-in engine needs us to ask the router.
+    if (!this.portMapping && this.opts.settings().engine.kind !== "transmission") {
+      this.portMapping = await openRouterPort(port, { description: "Halo Models" });
+      this.log(this.portMapping.mapped ? `router opened port ${port}` : `router did not open port ${port} (no UPnP / NAT-PMP)`);
+    }
+    const routerOpened = Boolean(this.portMapping?.mapped);
+
+    let publicIp: string | null = null;
+    let reachable: boolean | null = null;
+    const indexer = this.indexer();
+    if (indexer) {
+      const results = await indexer.reach(port).catch(() => []);
+      for (const r of results) {
+        if (!r.ok || !r.value) continue;
+        if (!isPrivateAddress(r.value.ip)) publicIp ??= r.value.ip;
+        reachable = Boolean(reachable) || r.value.reachable;
+        if (r.value.reachable && !isPrivateAddress(r.value.ip)) publicIp = r.value.ip;
+      }
+    }
+    publicIp ??= this.portMapping?.externalIp ?? null;
+
+    const state: Reachability["state"] = reachable === null ? "unknown" : reachable && publicIp ? "reachable" : "blocked";
+    this.reach = { state, port, publicIp, lanIp, routerOpened, help: state === "blocked" ? routerHelp(port, lanIp) : null, checkedAt: Date.now() };
+    // Re-announce straight away when the address others should dial changed.
+    if (this.announcedEndpoint() !== before) void this.announce().catch((e: Error) => this.log(`announce: ${e.message}`));
+    return this.reach;
   }
 
   /** Called after Settings are saved: restart the engine if anything it depends on changed. */
@@ -356,6 +432,10 @@ export class Core {
   private async stopEngine() {
     const e = this.engine;
     this.engine = null;
+    const mapping = this.portMapping;
+    this.portMapping = null;
+    await mapping?.close();
+    this.reach = { ...this.reach, state: "unknown", routerOpened: false, checkedAt: null };
     for (const s of this.shares.values()) s.infohashes = [];
     if (e) await e.stop().catch(() => {});
   }
@@ -539,7 +619,7 @@ export class Core {
 
   private async announce(): Promise<void> {
     const indexer = this.indexer();
-    const endpoint = this.engine?.endpoint();
+    const endpoint = this.announcedEndpoint();
     const infohashes = [...new Set([...this.shares.values()].flatMap((s) => (s.state === "sharing" ? s.infohashes : [])))];
     if (!indexer || !endpoint || infohashes.length === 0) return;
     const signer = (await this.opts.signer()) as unknown as Signer;
@@ -759,7 +839,8 @@ export class Core {
       seeding,
       uploadedTotal: stats.uploaded,
       peersTotal: stats.peers,
-      endpoint: this.engine?.endpoint() ?? null,
+      endpoint: this.announcedEndpoint(),
+      reach: this.reach,
       points,
       challenges,
       indexerErrors,
@@ -769,6 +850,8 @@ export class Core {
   async stop(): Promise<void> {
     if (this.announceTimer) clearInterval(this.announceTimer);
     this.announceTimer = null;
+    if (this.reachTimer) clearInterval(this.reachTimer);
+    this.reachTimer = null;
     await this.stopEngine();
   }
 }
