@@ -72,7 +72,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
         <Empty title="No models yet">
-          Get one from Hugging Face, the Ollama library or ModelScope in Get a model, download one other testers share in Discover, or add a
+          Get one from Hugging Face, the Ollama library or ModelScope in Get a model, download one from the Halo Catalog, or add a
           folder with model files (such as LM Studio's or your Hugging Face cache) in Settings, and it will show up here.
         </Empty>
       )}

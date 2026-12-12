@@ -55,10 +55,10 @@ export function DiscoverScreen({ onOpenSettings, onOpenGet }: { onOpenSettings: 
     <section className="screen" id="discover">
       <header className="screen-head">
         <div>
-          <h2>Discover</h2>
+          <h2>Halo Catalog</h2>
           <p className="sub">
-            Models other testers share. Downloads come straight from them and are checked file by file before installing. Looking for something
-            new?{" "}
+            Models available on Halo, shared by people on the network. Verified ones come first. Downloads come peer to peer, straight from
+            the people sharing them, and every file is checked before it's installed. Looking for something new?{" "}
             <button type="button" className="link" onClick={onOpenGet}>
               Get a model
             </button>{" "}

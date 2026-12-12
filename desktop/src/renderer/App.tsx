@@ -15,7 +15,7 @@ type Tab = "models" | "get" | "discover" | "downloads" | "activity" | "settings"
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
   { id: "models", label: "My models", hint: "Share what you have" },
   { id: "get", label: "Get a model", hint: "Hugging Face, Ollama, ModelScope, links" },
-  { id: "discover", label: "Discover", hint: "Shared by testers" },
+  { id: "discover", label: "Catalog", hint: "On Halo, downloads peer to peer" },
   { id: "downloads", label: "Downloads", hint: "Speeds and progress" },
   { id: "activity", label: "Activity", hint: "Sharing and points" },
   { id: "settings", label: "Settings", hint: "Network and wallet" },

@@ -301,7 +301,7 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
     <fieldset className="form" data-section="trusted">
       <legend>Trusted publishers</legend>
       <p className="small muted">
-        Models published or vouched for by these addresses show as Verified in Discover and come first. Anyone can publish anything, so
+        Models published or vouched for by these addresses show as Verified in the Catalog and come first. Anyone can publish anything, so
         everything else stays visible, marked Unverified, and asks before downloading. A model also counts as verified when this Mac checks
         that its files are exactly the official release (on Hugging Face, ModelScope or the Ollama library).
       </p>
