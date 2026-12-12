@@ -152,6 +152,14 @@ td.nowrap{white-space:nowrap}
 .hist .muted,.muted{color:var(--muted)}
 .hist .reason{margin-top:4px;color:var(--slate);font-family:var(--sans);overflow-wrap:anywhere}
 .verdict{display:flex;gap:8px;align-items:flex-start;margin-top:10px;color:var(--slate)}
+.proof{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:8px 0 0;font:12.5px/1.6 var(--mono);color:var(--slate);font-variant-numeric:tabular-nums}
+.proof .k{font:600 12.5px/1.6 var(--sans);color:var(--ink)}
+.proof .sep{color:var(--line)}
+.tx{white-space:nowrap}
+.tx a,.addr a{display:inline-flex;align-items:center;gap:3px}
+.tx .icon,.addr .icon{width:12px;height:12px;vertical-align:-1px}
+.vouches{list-style:none;margin:6px 0 0;padding:0 0 0 12px;border-left:2px solid var(--line)}
+.vouches li{padding:2px 0;border:0;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
 footer{border-top:1px solid var(--line);color:var(--muted);font:12px/1.6 var(--mono);padding:18px 0 28px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:6px 18px}
 .skeleton{height:68px;border:1px solid var(--line);border-radius:8px;background:linear-gradient(90deg,var(--paper),var(--paper-2),var(--paper));background-size:200% 100%;animation:sh 1.4s linear infinite}
@@ -169,8 +177,28 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 18px}
 }
 `;
 
+/**
+ * Block explorer links, built only from validated values (0x + 64 hex for a transaction, 0x + 40
+ * hex for an address) and only for Base (8453) and Base Sepolia (84532). Part of the page script;
+ * exported so tests can run it on its own.
+ */
+export const CHAIN_LINKS = String.raw`
+function explorerBase(chainId) { return chainId === 8453 ? "https://basescan.org" : chainId === 84532 ? "https://sepolia.basescan.org" : null; }
+function isTxHash(h) { return typeof h === "string" && /^0x[0-9a-fA-F]{64}$/.test(h); }
+function isAddress(a) { return typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a); }
+function txUrl(chainId, h) { const b = explorerBase(chainId); return b && isTxHash(h) ? b + "/tx/" + h.toLowerCase() : null; }
+function addressUrl(chainId, a) { const b = explorerBase(chainId); return b && isAddress(a) ? b + "/address/" + a : null; }
+function chainName(chainId) { return chainId === 8453 ? "Base" : chainId === 84532 ? "Base Sepolia" : chainId ? "chain " + chainId : "chain"; }
+/** Exact local date and time of a unix timestamp, or null. */
+function exactTime(t) {
+  if (typeof t !== "number" || !Number.isFinite(t) || t <= 0) return null;
+  return new Date(t * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+}
+`;
+
 const SCRIPT = String.raw`(() => {
 "use strict";
+${CHAIN_LINKS}
 const $app = document.getElementById("app");
 const $stats = document.getElementById("stats");
 const KIND = { files: "GGUF", repo: "Repo snapshot", ollama: "Ollama" };
@@ -232,10 +260,13 @@ function blockAge(block) {
   if (!bt || !Number.isFinite(block)) return null;
   return (hl.syncedBlock - block) * bt;
 }
-function publishedText(block) {
+/** "3 d ago" from the block's real time; estimated from the block number only when the time isn't known. */
+function publishedText(block, time) {
+  if (typeof time === "number" && time > 0) return ago(Date.now() / 1000 - time);
   const a = blockAge(block);
   return a == null ? "block " + block : ago(a);
 }
+function chainId() { return state.health ? state.health.chainId : null; }
 function splitName(name) {
   name = String(name || "");
   const i = name.lastIndexOf("/");
@@ -249,6 +280,12 @@ function firstBlock(e) {
   const ms = e.manifests || [];
   return ms.length ? Math.min(...ms.map((m) => m.blockNumber)) : 0;
 }
+/** Block time of the first manifest, when the indexer knows it. */
+function firstTime(e) {
+  const ms = (e.manifests || []).slice().sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+  const t = ms.length ? ms[0].blockTime : e.proof ? e.proof.blockTime : null;
+  return typeof t === "number" ? t : null;
+}
 function lastBlock(e) {
   const ms = e.manifests || [];
   return ms.length ? Math.max(...ms.map((m) => m.blockNumber)) : 0;
@@ -259,6 +296,7 @@ const ICONS = {
   copy: ["M9 9h10v10H9z", "M5 15V5h10"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],
   back: ["M14.5 6l-6 6 6 6"],
+  ext: ["M14 5h5v5", "M19 5l-8 8", "M17 14v5H5V7h5"],
 };
 function icon(name, cls) {
   const NS = "http://www.w3.org/2000/svg";
@@ -280,7 +318,29 @@ function copyButton(value, label) {
   });
   return b;
 }
-function addr(a) { return h("span", { class: "addr", title: a }, shortAddr(a), copyButton(a, "address")); }
+function extLink(url, text, title) {
+  return h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: title || null }, text, icon("ext"));
+}
+/** An address: linked to the block explorer when the chain has one, plus a copy button. */
+function addr(a) {
+  const url = addressUrl(chainId(), a);
+  return h("span", { class: "addr", title: a }, url ? extLink(url, shortAddr(a), "View this address on " + chainName(chainId())) : shortAddr(a), copyButton(a, "address"));
+}
+/** A transaction: "tx 0x1234…abcd" linked to the explorer, plus a copy button. Nothing for an invalid hash. */
+function txNode(hash, label) {
+  if (!isTxHash(hash)) return null;
+  const url = txUrl(chainId(), hash);
+  const text = short(hash.toLowerCase(), 6, 4);
+  return h("span", { class: "tx", title: hash },
+    h("span", { class: "muted" }, (label || "tx") + " "),
+    url ? extLink(url, text, "View the transaction on " + chainName(chainId())) : text,
+    copyButton(hash.toLowerCase(), "transaction hash"));
+}
+/** "Mar 3, 2026, 14:02:11 CET", or the block number while the time isn't known. */
+function whenNode(block, time) {
+  const t = exactTime(time);
+  return t ? h("span", { text: t, title: "Block " + block }) : h("span", { class: "muted", text: "block " + block });
+}
 
 function badges(e) {
   const out = [];
@@ -356,7 +416,7 @@ function rowFor(e) {
       h("span", { text: size(e.totalSize) }),
       h("span", { title: e.licenseRedistributable ? "Licence permits redistribution" : "Licence may restrict redistribution" }, h("span", { class: "muted" }, "licence "), e.license),
       h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
-      h("span", { text: "published " + publishedText(firstBlock(e)), title: "First published at block " + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
+      h("span", { text: "published " + publishedText(firstBlock(e), firstTime(e)), title: (exactTime(firstTime(e)) ? "First published " + exactTime(firstTime(e)) + ", block " : "First published at block ") + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
     ),
   );
   a.addEventListener("click", (ev) => {
@@ -454,6 +514,38 @@ function card(title, sub, ...body) {
   return h("section", { class: "card" + (key ? " " + key.cls : "") }, h("h2", null, h("span", { text: title }), sub ? h("small", { text: sub }) : null), ...body);
 }
 
+/**
+ * "On-chain proof: Published on Base · <exact time> · tx 0x1234…abcd · by <publisher>". The
+ * transaction that first published the manifest this page is named by; its calldata carries the
+ * whole signed manifest. Omitted when the indexer doesn't report it (older indexers).
+ */
+function proofLine(e, d) {
+  let p = e.proof;
+  if (!p || !isTxHash(p.txHash)) {
+    const m = (e.manifests || []).find((x) => x.manifestHash === e.manifestHash && isTxHash(x.txHash));
+    p = m ? { txHash: m.txHash, blockNumber: m.blockNumber, blockTime: m.blockTime, publisher: m.publisher, sender: m.sender } : null;
+  }
+  if (!p) return null;
+  const sender = isAddress(p.sender) && String(p.sender).toLowerCase() !== String(p.publisher).toLowerCase() ? p.sender : null;
+  return h("div", { class: "proof", "data-proof": "" },
+    h("span", { class: "k" }, "On-chain proof"),
+    h("span", null, "Published on " + chainName(chainId())),
+    h("span", { class: "sep", "aria-hidden": "true" }, "·"), whenNode(p.blockNumber, p.blockTime),
+    h("span", { class: "sep", "aria-hidden": "true" }, "·"), txNode(p.txHash),
+    isAddress(p.publisher) ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), h("span", null, h("span", { class: "muted" }, "signed by "), addr(p.publisher))] : null,
+    sender ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), h("span", null, h("span", { class: "muted" }, "sent by "), addr(sender))] : null,
+  );
+}
+/** Vouches for one manifest, each with its time and transaction. */
+function vouchList(vouches, manifestHash) {
+  const mine = vouches.filter((v) => String(v.manifestHash).toLowerCase() === String(manifestHash).toLowerCase());
+  if (!mine.length) return null;
+  const shown = mine.slice(0, 20);
+  return h("ul", { class: "vouches", "aria-label": "Vouches" },
+    shown.map((v) => h("li", null, h("span", null, h("span", { class: "muted" }, "vouched by "), addr(v.attester)), whenNode(v.blockNumber, v.blockTime), txNode(v.txHash))),
+    mine.length > shown.length ? h("li", { class: "muted" }, "and " + (mine.length - shown.length) + " more") : null);
+}
+
 async function renderModel(filesId) {
   clear($app);
   const back = h("a", { class: "back", href: BASE }, icon("back"), "All models");
@@ -461,7 +553,7 @@ async function renderModel(filesId) {
   $app.append(back, h("div", { class: "skeleton" }));
   if (!/^0x[0-9a-f]{64}$/.test(filesId)) { $app.lastChild.replaceWith(h("div", { class: "note" }, "That is not a model id (expected 0x followed by 64 hex characters).")); return; }
   let d;
-  try { [d] = await Promise.all([getJson("models/" + filesId), healthReady]); }
+  try { const [m, hl] = await Promise.all([getJson("models/" + filesId), healthReady]); d = m; if (hl && !state.health) state.health = hl; }
   catch (err) {
     $app.lastChild.replaceWith(h("div", { class: "note" + (err.status === 404 ? "" : " err") }, err.status === 404 ? "This indexer has no model with that id. It lists only what is published on its registry." : "Could not load the model: " + err.message));
     return;
@@ -484,8 +576,9 @@ async function renderModel(filesId) {
       h("span", null, h("b", { text: size(e.totalSize) }), " · " + files.length + (files.length === 1 ? " file" : " files")),
       h("span", null, "licence ", h("b", { text: e.license })),
       h("span", { class: e.seeders > 0 ? "seeded" : "" }, e.seeders + (e.seeders === 1 ? " proven seeder" : " proven seeders")),
-      h("span", null, "published " + publishedText(firstBlock(e))),
+      h("span", { title: exactTime(firstTime(e)) || null }, "published " + publishedText(firstBlock(e), firstTime(e))),
     ),
+    proofLine(e, d),
   );
 
   // Files
@@ -506,6 +599,8 @@ async function renderModel(filesId) {
 
   // Manifests and revocations
   const revs = d.revocations || [];
+  const oc = d.onChain || { manifests: [], vouches: [], revocations: [] };
+  const revRef = new Map((oc.revocations || []).map((r) => [String(r.manifestHash).toLowerCase(), r]));
   const hist = (e.manifests || []).slice().sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex).map((m) => {
     const why = revs.filter((r) => r.body && Array.isArray(r.body.revokes) && r.body.revokes.includes(m.manifestHash) && String(r.body.publisher).toLowerCase() === String(m.publisher).toLowerCase());
     return h("li", null,
@@ -517,11 +612,19 @@ async function renderModel(filesId) {
       h("div", { class: "line1" },
         h("span", null, h("span", { class: "muted" }, "name "), h("span", { text: m.name })),
         h("span", null, h("span", { class: "muted" }, "licence "), h("span", { text: m.license })),
-        h("span", { class: "muted", text: "block " + m.blockNumber + " · " + publishedText(m.blockNumber) }),
         m.attesters && m.attesters.length ? h("span", { class: "muted", title: m.attesters.join("\n") }, m.attesters.length + " attester" + (m.attesters.length === 1 ? "" : "s")) : null,
       ),
+      h("div", { class: "line1" },
+        h("span", null, h("span", { class: "muted" }, "signed on-chain "), whenNode(m.blockNumber, m.blockTime)),
+        txNode(m.txHash),
+      ),
       h("div", { class: "line1 muted", title: m.manifestHash }, "manifest " + short(m.manifestHash, 10, 6), copyButton(m.manifestHash, "manifest hash")),
-      why.map((r) => h("div", { class: "reason" }, "Revocation reason: ", h("span", { text: r.body.reason || "(none given)" }))),
+      vouchList(oc.vouches || [], m.manifestHash),
+      why.map((r) => {
+        const ref = revRef.get(String(r.manifestHash).toLowerCase());
+        return h("div", { class: "reason" }, "Revocation reason: ", h("span", { text: r.body.reason || "(none given)" }),
+          ref ? h("div", { class: "line1" }, h("span", null, h("span", { class: "muted" }, "revoked "), whenNode(ref.blockNumber, ref.blockTime)), txNode(ref.txHash)) : null);
+      }),
     );
   });
   // Show the manifest that names the model (and any revocations) up front; repeat signatures fold away.
