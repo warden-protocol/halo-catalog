@@ -1,11 +1,11 @@
 # Halo Models — tester guide
 
-Halo Models lets you share the AI models you already have in Ollama with other testers, and download theirs. This is a proof of concept on a test network. It is separate from production Halo.
+Halo Models lets you share the AI models you already have with other testers, download theirs, and get new ones straight from Hugging Face, the Ollama library, ModelScope or a link. It works with whatever you use to run models: Ollama, LM Studio, llama.cpp, transformers or MLX. This is a proof of concept on a test network. It is separate from production Halo.
 
 ## Before you start
 
-1. Install **Ollama** from https://ollama.com/download and open it once.
-2. Have your **indexer address** ready. The test organiser sends it with your invite.
+1. Have your **indexer address** ready. The test organiser sends it with your invite.
+2. Optional: an app to run models, such as Ollama (https://ollama.com/download) or LM Studio. The app doesn't need either to download or share.
 
 ## Install
 
@@ -21,12 +21,19 @@ Halo Models lets you share the AI models you already have in Ollama with other t
 
 ## Using it
 
-- **First run.** The app checks for Ollama and creates a wallet for you. The wallet signs what you share and collects your points. You never need to type a seed phrase.
+- **First run.** The app looks for models on your Mac and creates a wallet for you. The wallet signs what you share and collects your points. You never need to type a seed phrase.
 - **Settings.** Paste the indexer address from your invite and click **Save settings**.
-- **My models.** Switch **Share** on for any model.
+- **My models.** Models in Ollama and in the folders you add in **Settings → Model folders** (LM Studio, the Hugging Face cache, any folder). That includes full safetensors models, not just GGUF files. Switch **Share** on for any model.
   - If other testers already share the same model, it starts sharing straight away. There is no fee.
   - If the model is new to the network, the app first publishes it. Publishing costs a very small network fee (well under one cent), paid in ETH on Base. If your wallet is empty, the app shows your wallet address. Ask the organiser for a little test ETH.
-- **Discover.** Search the catalog and click **Download**. Every file is checked against the publisher's signed fingerprint before the model goes into Ollama. When it finishes, copy the `ollama run …` command into Terminal.
+- **Get a model.** Pick where it comes from:
+  - **Hugging Face:** start typing (for example "qwen" or "llama 3.2") or paste a model name or link. For GGUF models, the app recommends a size that fits your Mac's memory. For full models (safetensors), it lists the files it will download. Files that could run code (pickle `.bin`/`.pt`, Python) are skipped, and the app says why.
+  - **Ollama library:** type a name like `llama3.2:3b`. You don't need the Ollama app for this.
+  - **ModelScope:** paste a name like `Qwen/Qwen2.5-0.5B-Instruct`.
+  - **Direct link:** paste an https link to a `.gguf` or `.safetensors` file. If the website lists the SHA-256, paste that too.
+  Then choose where it goes: **Ollama**, the **Hugging Face cache** (used by transformers, MLX, vLLM and LM Studio) or **a folder**. When it's done, you can share it straight away.
+  - Gated models (Llama, Gemma and others) need a Hugging Face token: accept the licence on huggingface.co, then paste a read token in **Settings → Hugging Face**.
+- **Discover.** Models other testers share. Click **Download**: every file is checked against the publisher's signed fingerprint. If nobody is sharing a model right now but it came from Hugging Face or ModelScope, the files come from there instead, checked the same way.
 - **Activity.** Shows what you're sharing and your points. Now and then the network asks you for a random piece of a model you share. Each answer earns points.
 - **Closing the window** doesn't stop sharing. Halo Models stays in the menu bar (the ring icon at the top of the screen). To stop completely, choose **Quit Halo Models** from that menu.
 

@@ -6,7 +6,7 @@ This runs on its own test mesh and is **separate from production Halo**: nothing
 
 ## Status
 
-Everything below is built and tested: 63 unit and integration tests, plus `npm run mesh`, which runs the full flow end to end with real processes.
+Everything below is built and tested: 87 unit and integration tests, plus `npm run mesh`, which runs the full flow end to end with real processes.
 
 | Piece | Where |
 |---|---|
@@ -19,6 +19,9 @@ Everything below is built and tested: 63 unit and integration tests, plus `npm r
 | `publish` / `seed` / `pull` / `indexer` / `attest` / `deploy-registry` CLI | `src/cli.ts`, `src/commands/` |
 | Plain GGUF files (LM Studio, Hugging Face cache, any folder): scan, share in place, install into Ollama | `src/gguf.ts`, `src/folders.ts`, `src/install.ts` |
 | Direct Hugging Face downloads, pinned to a commit and checked against HF's SHA-256 | `src/hf.ts` |
+| Sources: Hugging Face (any repo, plus search), the Ollama library, ModelScope, a plain link | `src/sources/`, `src/download.ts` |
+| File safety policy for repository files (safetensors header check, pickle and code refused) | `src/safety.ts` |
+| Repository snapshots (kind `"repo"`), the Hugging Face cache layout, upstream fallback | `src/manifest.ts`, `src/hfcache.ts`, `src/repos.ts`, `src/upstream.ts` |
 | macOS app for testers | `desktop/` |
 
 ### What `npm run mesh` proves
@@ -60,6 +63,56 @@ The layers are the weights (`application/vnd.ollama.image.model`, one per split 
 
 **Hugging Face.** `halo-share hf org/repo[@revision]` (or Discover in the app) resolves the revision to a commit and lists the repo's `.gguf` files from the tree API. Their `lfs.oid` is the SHA-256. The download goes straight from `huggingface.co/<repo>/resolve/<commit>/<file>` to this machine, resumes if interrupted, and is refused unless its SHA-256 matches. The model installs as `hf.co/<org>/<repo>:<quant>`, Ollama's own naming. Sharing it afterwards records `upstream: <repo>@<commit>`. The indexer's witness marks a `"files"` manifest as upstream-verified only if *every* file (all split parts and projectors) is in that repo at that commit. Gated repos, which need a Hugging Face login, are not supported yet.
 
+### Getting models from anywhere
+
+Halo Models works with any downloader and any runtime. A model can come from four sources, all downloaded straight to this machine (Halo hosts nothing) and all verified before anything is installed:
+
+| Source | Spec | Pinned to | Verified by |
+|---|---|---|---|
+| Hugging Face | `hf:org/repo[@rev]`, any huggingface.co / hf.co link (incl. `/blob/`, `/resolve/`, `?revision=`) | the resolved commit | LFS files: `lfs.oid` (SHA-256). Small non-LFS files: the git blob id (sha1 of `blob <len>\0` + content); their SHA-256 is computed for the manifest |
+| Ollama library | `ollama:llama3.1:8b`, `user/model:tag`, ollama.com links | the manifest bytes (its SHA-256) | every layer is named by its SHA-256 |
+| ModelScope | `modelscope:org/repo[@rev]`, modelscope.cn links | the branch's commit sha | the SHA-256 ModelScope lists for every file |
+| Direct link | any `https://…/file.gguf` or `.safetensors` | — | the expected SHA-256 if given; it is always computed and printed |
+
+A Hugging Face repo offers each GGUF quantization separately (as before) and, for safetensors models, a **whole-repo snapshot**: config, tokenizer, chat template, licence and every `*.safetensors` shard. `--include` / `--exclude` globs narrow it; a `*.safetensors.index.json` that names a missing shard marks the snapshot incomplete. Ollama library models install into Ollama's store without the Ollama app (blobs plus the manifest, byte for byte), or have their GGUF weights extracted to a folder.
+
+ModelScope's API was checked against the live service: `GET /api/v1/models/<id>/revisions` gives `{Revision, Sha}` per branch and tag, `GET /api/v1/models/<id>/repo/files?Revision=<sha>&Recursive=true` lists `{Path, Size, Sha256, IsLFS, Type}`, and `GET /models/<id>/resolve/<sha>/<path>` serves the bytes.
+
+**Gated models.** Set `HF_TOKEN` (or paste a token in the app's Settings, where it is kept in the keychain). The token is only sent to huggingface.co: redirects are followed by hand and never carry it to the CDN. Without a token, a gated repo hides its fingerprints, and the app says it needs one instead of showing an empty model.
+
+**Finding a model.** The app (and `src/sources/hfsearch.ts`) searches `GET https://huggingface.co/api/models?search=…&sort=downloads|trendingScore&filter=gguf|safetensors&expand[]=…`, shows popular models before you type, marks well-known labs and quantizers and gated repos, and recommends a GGUF size: Q4_K_M when it fits in 75% of this machine's memory, otherwise the largest that fits.
+
+**Install targets.** `ollama` (GGUF models), `hf-cache` and `folder`. The Hugging Face cache target writes huggingface_hub's own layout, so transformers, vLLM, MLX and LM Studio find the model without downloading it again:
+
+```
+~/.cache/huggingface/hub/models--<org>--<name>/blobs/<etag>               # SHA-256 for LFS files, git blob id otherwise
+~/.cache/huggingface/hub/models--<org>--<name>/snapshots/<commit>/<path>   # relative symlink to ../../blobs/<etag>
+~/.cache/huggingface/hub/models--<org>--<name>/refs/main                   # the commit
+```
+
+A fresh download from the Hub moves `refs/<branch>`; a copy from peers only creates a missing ref. Folder saves keep relative paths in `<folder>/<repo name>/` and leave a hidden `.halo-source.json` with the upstream, so sharing the folder later records where it came from.
+
+### File safety policy
+
+Repository files are allowed only if they are plain data:
+
+- weights: `*.safetensors` (header checked: 8-byte little-endian length, a JSON table, tensor offsets inside the file) and `*.gguf` (magic bytes);
+- `*.json` (must parse), `tokenizer.model` and other SentencePiece models, `*.tiktoken`, `merges.txt` / `vocab.txt` and other `.txt`, `*.jinja` chat templates, `*.md`, `LICENSE` / `NOTICE`.
+
+Refused, with the reason shown: pickle formats (`.bin`, `.pt`, `.pth`, `.ckpt`, `.pkl`, `.joblib`, `.npy`, …), which run code when loaded, and program code (`.py`, `.sh`, `.so`, `.js`, `.ipynb`, …). Anything else (`.h5`, `.onnx`, images) is skipped as not on the list. Non-weights files are capped at 64 MiB. Paths must be relative, without `..`, hidden segments or unusual characters, at most 8 levels deep, and unique ignoring case.
+
+### Repository snapshots: manifest kind `"repo"`
+
+A third manifest kind holds a multi-file snapshot. Each file keeps its relative path and carries a `role` (`weights`, `config`, `tokenizer`, `template`, `docs`) and a media type that must match its name; `format` is `"safetensors"` or `"gguf"` after the weights; the optional upstream is `{source: "huggingface" | "modelscope", repo, revision: <40-hex commit>, ref?}`. `filesId` is still the SHA-256 over the sorted `(sha256, size)` pairs. It is signed with its own EIP-712 primary type, which names the kind:
+
+```
+ModelRepoManifest(bytes32 manifestHash, bytes32 filesId, string kind, string name, string license)
+```
+
+Kinds `"ollama"` and `"files"`, their typed data and existing signatures are unchanged (a fixture signed by the previous code is verified in the tests). Seeding still uses one torrent per distinct file named `sha256-<hex>`, so a tokenizer or shard shared by several models is one swarm. HF cache snapshots and plain model folders (a folder with `config.json` and `*.safetensors`, such as LM Studio's MLX models) are found by `scan` / `seed --folder` and shared in place. The indexer accepts the new kind with no configuration change (an indexer started before this change must be restarted to run the new code); its witness checks every file at its path: LFS SHA-256s from Hugging Face's listing, small files fetched (within a budget) and hashed, or ModelScope's listed SHA-256s.
+
+**Upstream fallback.** When a file has no seeders, or peers stall (2 minutes without data, 15 seconds when nobody claims to seed it) or send bad bytes, `pull` downloads it from the manifest's upstream instead: the Hugging Face or ModelScope repo at the signed commit, or the Ollama library for a library model. It is checked against the signed SHA-256 like peer data. `--no-upstream` turns this off. BitTorrent web seeds (BEP-19) are not used yet.
+
 ### Transport plan: reuse the user's own torrent client
 
 There is one single-file torrent per blob, named `sha256-<hex>`. Pointing a torrent client's download directory at `~/.ollama/models/blobs` therefore makes **any** client seed in place, with no copying. It also deduplicates blobs that several models share.
@@ -84,6 +137,21 @@ npm run cli -- verify llama.manifest.json --files
 ```
 
 Plain GGUF files: `scan` also lists LM Studio and Hugging Face cache models (add more with `--folder <dir>`); `manifest --gguf <file>` and `publish --gguf <file>` share one; `seed --folder <dir>` seeds them; `pull <name> --to <folder>` saves a GGUF model's files into a folder instead of Ollama; `hf <org/repo> [--get <quant|file>] [--to <folder>]` downloads from Hugging Face.
+
+Any source:
+
+```bash
+npm run cli -- get hf:Qwen/Qwen2.5-0.5B-Instruct                  # whole safetensors repo → Hugging Face cache
+npm run cli -- get hf:bartowski/Llama-3.2-3B-Instruct-GGUF --get Q4_K_M   # one GGUF → Ollama
+npm run cli -- get ollama:llama3.2:3b [--to <folder>]               # Ollama library, no Ollama app needed
+npm run cli -- get modelscope:Qwen/Qwen2.5-0.5B-Instruct --to ~/models
+npm run cli -- get https://example.org/model-Q4_K_M.gguf --sha256 <hex>
+npm run cli -- get hf:org/repo --list                              # what would be downloaded, and what is refused and why
+npm run cli -- publish --repo ~/.cache/huggingface/hub/models--org--name/snapshots/<commit> --license apache-2.0 ...
+npm run cli -- pull org/name --indexer <url> [--hf-cache | --to <folder>] [--no-upstream]
+```
+
+`get <spec>` is `pull --from <spec>`; targets are `--ollama`, `--hf-cache` or `--to <folder>` (default: Ollama for GGUF, the Hugging Face cache for Hugging Face snapshots). `--upstream` for `publish` also accepts `modelscope:org/repo@<commit>`.
 
 Use `--keystore <path>` with `HALO_SHARE_PASSPHRASE` to sign with an encrypted keystore, such as a Halo operator keystore. Use `--upstream org/repo@<commit>` to record the Hugging Face source. Use `--fast` to trust Ollama's blob names instead of re-hashing every file.
 
