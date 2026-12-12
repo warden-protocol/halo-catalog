@@ -118,6 +118,22 @@ export function validateSettings(input: unknown): Settings {
   };
 }
 
+/**
+ * Older test builds saved a temporary Cloudflare quick-tunnel address as the indexer. Those
+ * addresses stop working when the tunnel restarts, so drop them on load, and fall back to the
+ * built-in indexers when nothing usable is left.
+ */
+export function migrateIndexers(s: Settings): Settings {
+  const kept = s.indexers.filter((u) => {
+    try {
+      return !new URL(u).hostname.endsWith(".trycloudflare.com");
+    } catch {
+      return false;
+    }
+  });
+  return { ...s, indexers: kept.length ? kept : [...DEFAULT_SETTINGS.indexers] };
+}
+
 export class SettingsStore {
   private current: Settings = { ...DEFAULT_SETTINGS };
   private readonly file: string;
@@ -129,7 +145,7 @@ export class SettingsStore {
   async load(): Promise<Settings> {
     try {
       const raw = JSON.parse(await readFile(this.file, "utf8"));
-      this.current = validateSettings({ ...DEFAULT_SETTINGS, ...raw });
+      this.current = migrateIndexers(validateSettings({ ...DEFAULT_SETTINGS, ...raw }));
     } catch {
       this.current = { ...DEFAULT_SETTINGS };
     }
