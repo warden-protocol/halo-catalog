@@ -182,8 +182,10 @@ export interface HfSearchItem {
 }
 
 export interface HfSearchView {
-  /** Set when the input was a repo id or link: open it directly. */
+  /** Set when the input was a link: open it directly. */
   ref: string | null;
+  /** Set when the input looks like a repo id ("org/name"): offered as "Open org/name", next to the search results. */
+  suggest: string | null;
   /** True when no search words were given and these are popular models. */
   popular: boolean;
   results: HfSearchItem[];

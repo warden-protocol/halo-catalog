@@ -152,6 +152,12 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       onOpen(results[active]!.id);
     }
   };
+  const onEnterNoResults = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && !results.length && view?.suggest) {
+      e.preventDefault();
+      onOpen(view.suggest);
+    }
+  };
 
   return (
     <div className="finder">
@@ -165,7 +171,10 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
           aria-label="Search Hugging Face"
           id="hf-search"
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={onKey}
+          onKeyDown={(e) => {
+            onKey(e);
+            onEnterNoResults(e);
+          }}
         />
         <div className="segmented" role="radiogroup" aria-label="Format">
           {(["gguf", "safetensors", "any"] as const).map((f) => (
@@ -184,8 +193,13 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
         A repo name like <code>org/model</code> or any huggingface.co link opens it directly.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
+      {view?.suggest && (
+        <button type="button" className="btn btn-ghost" data-open-repo={view.suggest} onClick={() => onOpen(view.suggest!)} disabled={busy === view.suggest}>
+          {busy === view.suggest ? "Opening…" : `Open ${view.suggest} →`}
+        </button>
+      )}
       <h3 className="section-title">{view?.popular ? "Popular right now" : query.trim() ? (searching ? "Searching…" : `Results for “${query.trim()}”`) : "Loading…"}</h3>
-      {view && results.length === 0 && !searching && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any”.</Notice>}
+      {view && results.length === 0 && !searching && !view.suggest && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any”.</Notice>}
       <ul className="results" ref={listRef} role="listbox" aria-label="Models on Hugging Face" data-testid="hf-results">
         {results.map((r, i) => (
           <ResultRow key={r.id} item={r} active={i === active} busy={busy === r.id} onHover={() => setActive(i)} onOpen={() => onOpen(r.id)} />

@@ -904,9 +904,11 @@ export class Core {
   async hfSearch(req: HfSearchRequest): Promise<HfSearchView> {
     const query = req.query.trim();
     const ref = hfRefFromPaste(query);
-    if (ref) return { ref: `${ref.repo}${ref.revision !== "main" ? `@${ref.revision}` : ""}${ref.file ? `#${ref.file}` : ""}`, popular: false, results: [] };
+    const spec = ref ? `${ref.repo}${ref.revision !== "main" ? `@${ref.revision}` : ""}${ref.file ? `#${ref.file}` : ""}` : null;
+    // A pasted link opens straight away; a bare "org/name" may still be half-typed, so it's offered next to the results.
+    if (spec && /^(https?:\/\/|hf:|(www\.)?(huggingface\.co|hf\.co)\/)/i.test(query)) return { ref: spec, suggest: null, popular: false, results: [] };
     const results = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: 24 }, { token: this.opts.hfToken?.() });
-    return { ref: null, popular: !query, results };
+    return { ref: null, suggest: spec, popular: !query, results };
   }
 
   /** List what can be downloaded from a source, with the variant advice for this Mac. */
