@@ -1228,7 +1228,20 @@ details summary {
   border: 1px solid var(--line);
   border-radius: var(--radius-tag);
 }
+.net-graph { position: relative; }
 .net-grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.net-baseline { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.net-idle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
 .net-area { fill: var(--action); opacity: 0.12; }
 .net-line-down { fill: none; stroke: var(--action); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .net-line-up { fill: none; stroke: var(--ok); stroke-width: 2; vector-effect: non-scaling-stroke; }

@@ -178,34 +178,66 @@ function DownloadRow({ d, onOpenModels }: { d: DownloadStatus; onOpenModels?: ()
   );
 }
 
-/** Download and upload speed over the last 90 seconds, Steam style. */
+/** Download and upload speed over the last 90 seconds, Steam style. Calm when nothing moves. */
 function NetGraph({ history }: { history: TransferSample[] }) {
   const W = 600;
   const H = 96;
-  const max = Math.max(64 * 1024, ...history.map((s) => Math.max(s.down, s.up)));
+  const BASE = H - 4;
+  const peak = Math.max(0, ...history.map((s) => Math.max(s.down, s.up)));
+  const idle = peak < 1;
+  const max = Math.max(64 * 1000, peak);
   const x = (i: number) => (W * (HISTORY_SECONDS - history.length + i)) / (HISTORY_SECONDS - 1);
-  const y = (v: number) => H - 4 - (v / max) * (H - 12);
-  const line = (key: "down" | "up") => history.map((s, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(s[key]).toFixed(1)}`).join(" ");
-  const area = history.length > 1 ? `${line("down")} L${x(history.length - 1).toFixed(1)},${H} L${x(0).toFixed(1)},${H} Z` : "";
+  const y = (v: number) => BASE - (v / max) * (H - 12);
   return (
-    <div className="net-graph">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Download and upload speed over the last 90 seconds">
-        {[0.25, 0.5, 0.75].map((f) => (
-          <line key={f} className="net-grid" x1="0" x2={W} y1={H * f} y2={H * f} />
-        ))}
-        {history.length > 1 && (
+    <div className={`net-graph${idle ? " idle" : ""}`} data-graph={idle ? "idle" : "traffic"}>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={idle ? "No traffic in the last 90 seconds" : "Download and upload speed over the last 90 seconds"}>
+        {!idle && [0.25, 0.5, 0.75].map((f) => <line key={f} className="net-grid" x1="0" x2={W} y1={H * f} y2={H * f} />)}
+        <line className="net-baseline" x1="0" x2={W} y1={BASE} y2={BASE} />
+        {!idle && (
           <>
-            <path className="net-area" d={area} />
-            <path className="net-line-down" d={line("down")} />
-            <path className="net-line-up" d={line("up")} />
+            {trafficRuns(history, "down").map((run) => (
+              <path key={`a${run[0]}`} className="net-area" d={`${linePath(run, history, "down", x, y)} L${x(run.at(-1)!).toFixed(1)},${BASE} L${x(run[0]!).toFixed(1)},${BASE} Z`} />
+            ))}
+            {trafficRuns(history, "down").map((run) => (
+              <path key={`d${run[0]}`} className="net-line-down" d={linePath(run, history, "down", x, y)} />
+            ))}
+            {trafficRuns(history, "up").map((run) => (
+              <path key={`u${run[0]}`} className="net-line-up" d={linePath(run, history, "up", x, y)} />
+            ))}
           </>
         )}
       </svg>
+      {idle && <div className="net-idle small muted">No traffic in the last {HISTORY_SECONDS} s</div>}
       <div className="net-axis small muted">
-        <span>90 s ago</span>
-        <span>top {formatRate(max)}</span>
+        <span>{HISTORY_SECONDS} s ago</span>
+        {!idle && <span>top {formatRate(max)}</span>}
         <span>now</span>
       </div>
     </div>
   );
+}
+
+/**
+ * Index runs where something moved, so idle stretches draw no coloured line along the floor. A run
+ * keeps one zero sample on each side, so a burst rises from and falls back to the baseline.
+ */
+export function trafficRuns(history: TransferSample[], key: "down" | "up"): number[][] {
+  const runs: number[][] = [];
+  let run: number[] = [];
+  for (let i = 0; i < history.length; i++) {
+    const moving = history[i]![key] > 0;
+    const edge = (history[i - 1]?.[key] ?? 0) > 0 || (history[i + 1]?.[key] ?? 0) > 0;
+    if (moving || edge) run.push(i);
+    else if (run.length) {
+      runs.push(run);
+      run = [];
+    }
+  }
+  if (run.length) runs.push(run);
+  // A lone point can't make a line.
+  return runs.filter((r) => r.length > 1);
+}
+
+function linePath(run: number[], history: TransferSample[], key: "down" | "up", x: (i: number) => number, y: (v: number) => number): string {
+  return run.map((i, n) => `${n === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(history[i]![key]).toFixed(1)}`).join(" ");
 }

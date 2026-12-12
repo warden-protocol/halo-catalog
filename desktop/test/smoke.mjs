@@ -330,6 +330,12 @@ async function run(win) {
   // Downloads: the screen, the sidebar meter and the live totals answer.
   await js("document.querySelector('[data-tab=downloads]').click()");
   await waitFor(() => js("!!document.querySelector('#downloads .net-panel') && !!document.querySelector('.net-meter')"), "downloads screen");
+  // Nothing moving: a calm graph, no coloured lines and no scale label.
+  await sleep(2500);
+  assert.equal(await js("document.querySelector('.net-graph').dataset.graph"), "idle");
+  assert.equal(await count(js, ".net-graph .net-line-down, .net-graph .net-line-up, .net-graph .net-area"), 0, "no lines drawn for zero traffic");
+  assert.equal(await text(js, ".net-idle"), "No traffic in the last 90 s");
+  assert.doesNotMatch(await text(js, ".net-axis"), /top/, "no scale label while idle");
   // Speed limits save, show up in the live totals, and bad values are refused.
   const limited = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 5000000, uploadLimit: 1000000 }))");
   assert.equal(limited.downloadLimit, 5000000);
