@@ -1,4 +1,5 @@
 import { getAddress, isAddress, verifyTypedData, type Signer, type TypedDataDomain } from "ethers";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalHash, SHA256_HEX, sha256File } from "./hash.js";
 import { isPartialDownload, splitGgufName } from "./gguf.js";
@@ -710,8 +711,60 @@ export async function verifyFilesOnDisk(m: SignedManifest, root: string): Promis
   return failed;
 }
 
+const REDISTRIBUTABLE_LOWER = new Set([...REDISTRIBUTABLE_LICENSES].map((l) => l.toLowerCase()));
+
+/** On the fixed list, whatever the case ("apache-2.0" is how model cards write "Apache-2.0"). */
+/**
+ * Re-hash a manifest's files wherever that kind of model lives on this machine, and say what was
+ * found. Each file is looked for in `places` in order (the first that exists is the one checked):
+ *   kind "ollama": the Ollama models root (blobs/sha256-<hex>);
+ *   kind "files":  the folder given, else the Ollama blob with that hash (a GGUF installed into Ollama);
+ *   kind "repo":   the folder given (or its <name> subfolder), else the Hugging Face cache snapshot.
+ */
+export async function verifyManifestFiles(
+  m: SignedManifest,
+  where: { root: string; folder?: string; hfCache?: string },
+): Promise<{ ok: string[]; failed: string[]; missing: string[]; searched: string[] }> {
+  const b = m.body;
+  const ok: string[] = [];
+  const failed: string[] = [];
+  const missing: string[] = [];
+  const up = upstreamOf(b);
+  const repoLeaf = b.name.split("/").filter(Boolean).at(-1) ?? "";
+  const snapshot = b.kind === "repo" && where.hfCache && up?.source === "huggingface" && /^[\w.-]+\/[\w.-]+$/.test(up.repo) ? join(where.hfCache, `models--${up.repo.split("/").join("--")}`, "snapshots", up.revision) : null;
+  const searched = b.kind === "ollama" ? [where.root] : [...(where.folder ? [where.folder] : []), ...(b.kind === "files" ? [join(where.root, "blobs")] : snapshot ? [snapshot] : [])];
+  for (const f of b.files) {
+    const rel = f.path.split("/");
+    const places =
+      b.kind === "ollama"
+        ? [join(where.root, ...rel)]
+        : b.kind === "files"
+          ? [...(where.folder ? [join(where.folder, ...rel)] : []), join(where.root, "blobs", `sha256-${f.sha256}`)]
+          : [...(where.folder ? [join(where.folder, ...rel), join(where.folder, repoLeaf, ...rel)] : []), ...(snapshot ? [join(snapshot, ...rel)] : [])];
+    let found: string | null = null;
+    for (const p of places) {
+      if (await stat(p).then((st) => st.isFile(), () => false)) {
+        found = p;
+        break;
+      }
+    }
+    if (!found) {
+      missing.push(f.path);
+      continue;
+    }
+    try {
+      await checkManifestFileOnDisk(b.kind, found, f);
+      if ((await sha256File(found)) === f.sha256) ok.push(f.path);
+      else failed.push(f.path);
+    } catch {
+      failed.push(f.path);
+    }
+  }
+  return { ok, failed, missing, searched };
+}
+
 export function licenseIsRedistributable(license: string): boolean {
-  return REDISTRIBUTABLE_LICENSES.has(license);
+  return REDISTRIBUTABLE_LOWER.has(license.trim().toLowerCase());
 }
 
 // ── Revocations (kind "revoke") ──────────────────────────────────────────────

@@ -61,7 +61,9 @@ export class TransmissionEngine implements TorrentEngine {
       if (this.opts.username !== undefined) {
         headers.authorization = `Basic ${Buffer.from(`${this.opts.username}:${this.opts.password ?? ""}`).toString("base64")}`;
       }
-      const res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify({ method, arguments: args }) });
+      const res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify({ method, arguments: args }) }).catch(() => {
+        throw new Error(`Couldn't reach Transmission at ${this.url}. Start it with remote access turned on (or set HALO_TRANSMISSION_URL), or use the built-in engine.`);
+      });
       if (res.status === 409) {
         this.sessionId = res.headers.get("x-transmission-session-id") ?? "";
         await res.body?.cancel();

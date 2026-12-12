@@ -6,11 +6,16 @@ import { parseArgs } from "node:util";
 import {
   buildOllamaManifest,
   signManifest,
-  verifyFilesOnDisk,
   verifyManifest,
   type SignedManifest,
 } from "./manifest.js";
+import { stat } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
+import { verifyManifestFiles } from "./manifest.js";
+import { friendlyError, requireAddress, requireHex32 } from "./errors.js";
+import { hfHubCache } from "./hfcache.js";
+import { formatSize } from "./units.js";
+import { manifestPath, parseModelName, formatModelRef } from "./ollama.js";
 import { detectModelFolders, HashCache, hashModelFiles, scanGgufFolder } from "./folders.js";
 import { scanRepoFolder } from "./repos.js";
 import { downloadHfModel, hfToken, listHfGguf, parseHfRef } from "./hf.js";
@@ -34,9 +39,12 @@ const usage = () => `halo-share — share open-weight models peer-to-peer (proof
 Commands:
   scan [--folder <dir> ...]             List local Ollama models, plus .gguf models and safetensors model
                                         folders in LM Studio, the Hugging Face cache and any --folder
-  get <source> [...]                    Same as pull --from <source>: download straight from Hugging Face
+  get <source> [--get <quant|file>] [--list] [--to <folder> | --hf-cache | --ollama] [--sha256 <hex>] [...]
+                                        Same as pull --from <source>: download straight from Hugging Face
                                         (hf:org/repo), the Ollama library (ollama:llama3.2:3b), ModelScope
-                                        (modelscope:org/repo) or an https:// link, verified, then installed
+                                        (modelscope:org/repo) or an https:// link, verified, then installed.
+                                        --list shows what is there (files that can't make a model are marked);
+                                        --sha256 refuses anything that doesn't have that SHA-256
   manifest <model> --license <id>       Build and sign a manifest for a local Ollama model
            [--upstream <hf-repo>@<commit>] [--out <file>] [--keystore <path>] [--fast]
   manifest --gguf <file.gguf> --license <id> [--name <ollama-name>] [...]
@@ -44,7 +52,10 @@ Commands:
   hf <org/repo[@revision]> [--get <file|quant>] [--to <folder>] [--name <ollama-name>]
                                         List a Hugging Face repo's GGUF models; --get downloads one,
                                         checks its SHA-256 and installs it into Ollama (or --to a folder)
-  verify <manifest.json> [--files]      Verify signature and hashes (--files re-hashes the blobs on disk)
+  verify <manifest.json> [--files [--folder <dir>]]
+                                        Verify signature and hashes. --files re-hashes the files on disk:
+                                        an Ollama model in the Ollama folder; a GGUF listing in --folder or
+                                        among Ollama's blobs; a repository in --folder or the Hugging Face cache
   whoami [--keystore <path>]            Show the publisher address
   deploy-registry --rpc <url>           Deploy a new ownerless ModelRegistry (prints its address)
   attest <filesId> <manifestHash> --rpc <url> --registry <addr>
@@ -56,7 +67,9 @@ Commands:
                                         Which shared models contain this file, and whether it is identical
                                         to the source a listing names (checked from here against that source)
   indexer --rpc <url> --registry <addr> [--from-block N] [--db file] [--port P] [--hf-witness]
-                                        Run an indexer (anyone can; they all rebuild from the chain)
+                                        Run an indexer (anyone can; they all rebuild from the chain). It starts
+                                        at the registry's deploy block unless --from-block says otherwise;
+                                        "indexer --help" lists every option
 
 Sharing:
   ${PUBLISH_USAGE.trim()}
@@ -69,12 +82,23 @@ Environment:
   HF_HUB_CACHE / HF_HOME   Hugging Face cache (default ~/.cache/huggingface/hub)
   HF_TOKEN                 Hugging Face token for gated models (sent to huggingface.co only, never logged)
   HALO_SHARE_PRIVATE_KEY   Dev-only signing key; otherwise use --keystore + HALO_SHARE_PASSPHRASE
+  HALO_MODELS_INDEXERS     Indexers to use when --indexer isn't given (comma-separated)
+  HALO_MODELS_RPC / HALO_MODELS_REGISTRY   Defaults for publish --rpc / --registry
+  HALO_MODELS_TRUSTED      Publishers you trust (0xaddr[:label],...), as --trusted
+  HALO_MODELS_DHT=0        Don't look for peers on the DHT (as --no-dht)
+  HALO_MODELS_LSD=0        Don't look for peers on the local network (as --no-lsd)
+  HALO_TRANSMISSION_URL    Transmission's RPC address for --engine transmission (and _USER, _PASS)
 `;
 
-function gib(bytes: number): string {
-  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
-}
+const gib = formatSize;
 
+/** A local Ollama model by name, or an error that says where it looked. */
+async function requireLocalModel(root: string, name: string): Promise<void> {
+  const ref = parseModelName(name);
+  if (await stat(manifestPath(root, ref)).then(() => true, () => false)) return;
+  const have = (await listLocalModels(root)).map((m) => m.name);
+  throw new Error(`no Ollama model called ${formatModelRef(ref)} under ${root}.${have.length ? ` Here: ${have.slice(0, 8).join(", ")}${have.length > 8 ? ", …" : ""}.` : " No models are installed there."} Run "halo-share scan" to list what can be shared.`);
+}
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -155,6 +179,7 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (!name || !values.license) throw new Error("usage: manifest <model> --license <id>  |  manifest --gguf <file> --license <id>");
+      await requireLocalModel(root, name);
       console.error(`${licenseStatement(values.license)}. ${LICENSE_STATEMENT_NOTE}`);
       const signer = await loadSigner(values.keystore);
       const body = await buildOllamaManifest(root, name, await signer.getAddress(), {
@@ -182,12 +207,15 @@ async function main(argv: string[]): Promise<number> {
       console.log(`signature ok  publisher ${publisher}`);
       console.log(`model ${m.body.name}  licence ${m.body.license}  files ${m.body.files.length}`);
       if (values.files) {
-        const failed = await verifyFilesOnDisk(m, root);
-        if (failed.length) {
-          console.error(`FAILED: ${failed.join(", ")}`);
-          return 1;
+        const folder = values.folder?.[0] ? resolve(values.folder[0]) : undefined;
+        const r = await verifyManifestFiles(m, { root, folder, hfCache: hfHubCache() });
+        if (r.failed.length) console.error(`FAILED: ${r.failed.join(", ")}`);
+        if (r.missing.length) {
+          const hint = m.body.kind === "ollama" ? "" : folder ? "" : " Pass --folder <dir> to say where the files are.";
+          console.error(`NOT FOUND: ${r.missing.join(", ")} (looked in ${r.searched.join(", ") || "no folder"}).${hint}`);
         }
-        console.log("all files match");
+        if (r.failed.length || r.missing.length) return 1;
+        console.log(`all ${r.ok.length} file(s) match`);
       }
       return 0;
     }
@@ -237,6 +265,9 @@ async function main(argv: string[]): Promise<number> {
       if (!filesId || !manifestHash || !values.rpc || !values.registry) {
         throw new Error("usage: attest <filesId> <manifestHash> --rpc <url> --registry <addr>");
       }
+      requireHex32(filesId, "filesId");
+      requireHex32(manifestHash, "manifestHash");
+      requireAddress(values.registry, "--registry");
       const signer = await connectSigner(values.rpc, values.keystore);
       console.log(await attestManifest(values.registry, signer, filesId, manifestHash));
       return 0;
@@ -244,6 +275,9 @@ async function main(argv: string[]): Promise<number> {
     case "revoke": {
       const [filesId, hashes] = positionals;
       if (!filesId || !hashes || !values.rpc || !values.registry) throw new Error("usage: revoke <filesId> <manifestHash>[,...] --rpc <url> --registry <addr> [--reason <text>]");
+      requireHex32(filesId, "filesId");
+      for (const h of hashes.split(",")) requireHex32(h, "manifestHash");
+      requireAddress(values.registry, "--registry");
       const signer = await connectSigner(values.rpc, values.keystore);
       const signed = await signRevocation(buildRevocation(filesId, hashes.split(","), await signer.getAddress(), values.reason ?? ""), signer);
       console.log(`revocation ${signed.manifestHash}`);
@@ -268,14 +302,25 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       console.log(usage());
-      return cmd && cmd !== "help" ? 1 : 0;
+      if (cmd && !["help", "--help", "-h"].includes(cmd)) {
+        console.error(`error: unknown command "${cmd}"`);
+        return 1;
+      }
+      return 0;
   }
 }
 
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (err: unknown) => {
-    console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
+    const argv = process.argv.slice(2);
+    const flag = (name: string) => {
+      const i = argv.indexOf(name);
+      return i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+    };
+    const action = argv[0] === "attest" ? "vouch" : argv[0] === "revoke" ? "revoke" : argv[0] === "deploy-registry" ? "deploy the registry" : "publish";
+    console.error(`error: ${friendlyError(err, { action, rpc: flag("--rpc") ?? process.env.HALO_MODELS_RPC, ...(flag("--engine") === "transmission" ? { transmissionUrl: process.env.HALO_TRANSMISSION_URL ?? "http://127.0.0.1:9091/transmission/rpc" } : {}) })}`);
+    if (process.env.HALO_MODELS_DEBUG) console.error(err);
     process.exit(1);
   },
 );
