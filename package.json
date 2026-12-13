@@ -1,5 +1,5 @@
 {
-  "name": "halo-models",
+  "name": "halo-catalog",
   "version": "0.0.1",
   "private": true,
   "description": "Share open-weight models peer-to-peer with signed, hash-verified manifests",

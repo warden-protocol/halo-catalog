@@ -866,7 +866,7 @@ async function renderModel(filesId) {
     h("div", { class: "step", text: "Halo Catalog app" }),
     h("a", { class: "btn-get btn-open", href: "halo-catalog://model/" + e.filesId }, "Open in Halo Catalog"),
     h("p", { class: "small-note" }, "Opens this model in the app, ready to download. Don't have it yet? ",
-      h("a", { href: "https://github.com/warden-protocol/halo-models", rel: "noopener noreferrer", target: "_blank" }, "Get the Halo Catalog app"), "."),
+      h("a", { href: "https://github.com/warden-protocol/halo-catalog", rel: "noopener noreferrer", target: "_blank" }, "Get the Halo Catalog app"), "."),
     h("div", { class: "step", text: "Command line" }),
     h("div", { class: "cmd" }, h("code", { text: pullCmd.replace(" --indexer ", "\n--indexer ") }), copyButton(pullCmd, "command")),
     e.revoked ? h("p", { class: "err" }, "Every manifest for these files was revoked by its publisher. Clients warn before installing it.") : null,
@@ -978,7 +978,7 @@ const HTML = `<!doctype html>
 <li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
 </ul>
 <div class="cta">
-<a class="btn-get" href="https://github.com/warden-protocol/halo-models" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
+<a class="btn-get" href="https://github.com/warden-protocol/halo-catalog" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
 <span class="cta-note">macOS app, and a Docker image for Linux servers. Linux and Windows apps are planned.</span>
 </div>
 <p class="about-indexer">Anyone can run an indexer; this is one. It reads the catalog from Base, checks signatures and the sources listings name, and lists what it finds. It hosts no model files: it provides magnet links and .torrent files, and downloads come from other people's apps or straight from the named source.</p>
