@@ -269,7 +269,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           {NO_WARRANTY_NOTE}
         </p>
         <p className="small muted">
-          Halo Catalog is a proof of concept on Base mainnet. Listings you publish are public and permanent, and people you share with can see your IP address. Licences shown are each publisher's own
+          Halo Catalog uses the Base network. Listings you publish are public and permanent, and people you share with can see your IP address. Licences shown are each publisher's own
           statement. "Matches source" means: {MATCH_NOTE.charAt(0).toLowerCase() + MATCH_NOTE.slice(1)}
         </p>
       </fieldset>

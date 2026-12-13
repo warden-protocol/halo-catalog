@@ -110,7 +110,7 @@ export function App() {
           <img className="brand-mark" src="./assets/halo-mark.svg" alt="" />
           <div>
             <div className="brand-name">Halo Catalog</div>
-            <div className="brand-sub">proof of concept · {version ? `v${version}` : ""}</div>
+            <div className="brand-sub">{version ? `v${version}` : ""}</div>
           </div>
         </div>
         <nav className="nav" aria-label="Sections">

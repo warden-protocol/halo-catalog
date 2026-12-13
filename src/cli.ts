@@ -34,7 +34,7 @@ import { listFlag } from "./engine/index.js";
 import { findSource, parseTrustedList, trustMap } from "./trust.js";
 import { connectSigner, loadSigner } from "./wallet.js";
 
-const usage = () => `halo-share — share open-weight models peer-to-peer (proof of concept)
+const usage = () => `halo-share — share open-weight models peer-to-peer
 
 Commands:
   scan [--folder <dir> ...]             List local Ollama models, plus .gguf models and safetensors model

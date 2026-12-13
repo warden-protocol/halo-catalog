@@ -2,7 +2,7 @@
   "name": "halo-models",
   "version": "0.0.1",
   "private": true,
-  "description": "Proof of concept: share open-weight models peer-to-peer with signed, hash-verified manifests",
+  "description": "Share open-weight models peer-to-peer with signed, hash-verified manifests",
   "type": "module",
   "bin": {
     "halo-share": "dist/cli.js"
