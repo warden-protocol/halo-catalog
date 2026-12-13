@@ -2269,3 +2269,271 @@ details summary {
   gap: 8px;
   flex: none;
 }
+
+/*
+ * Phones and narrow windows (the server build's page; the Mac app's window is never this narrow).
+ * The sidebar becomes a header with the name and a tab bar along the bottom, where a thumb reaches;
+ * the screen in between scrolls. Everything that sat side by side stacks or wraps.
+ */
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .sidebar {
+    display: contents;
+  }
+  .brand {
+    grid-row: 1;
+    padding: 10px 14px;
+    /* Room for Sign out, which sits over this bar. */
+    padding-right: 110px;
+    background: var(--mist);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+  }
+  .brand > div {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  /* The speed and the wallet are on Activity and Settings; the bar has no room for them. */
+  .net-meter,
+  .sidebar-foot {
+    display: none;
+  }
+  .signout {
+    top: 7px;
+    right: 10px;
+  }
+  .nav {
+    grid-row: 3;
+    flex-direction: row;
+    gap: 2px;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+    background: var(--mist);
+    border-top: 1px solid var(--line);
+  }
+  .nav-item {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 48px;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 6px 2px;
+  }
+  .nav-label {
+    font-size: 12px;
+    line-height: 1.2;
+  }
+  .nav-hint {
+    display: none;
+  }
+  .content {
+    grid-row: 2;
+    min-width: 0;
+    padding: 18px 14px 28px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .screen,
+  .screen-wide {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .screen-head {
+    padding-bottom: 14px;
+  }
+  .screen-head h2 {
+    font-size: 23px;
+  }
+  .sub {
+    font-size: 14px;
+  }
+
+  /* Forms: one thing per line, and 16px type so a phone doesn't zoom in on focus. */
+  fieldset {
+    min-width: 0;
+    padding: 14px;
+  }
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+    min-width: 0;
+    font-size: 16px;
+  }
+  .field-row {
+    flex-wrap: wrap;
+  }
+  .field-row > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .field {
+    min-width: 0;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+  /* Every choice stays in view: the row wraps onto a second line instead of scrolling out of sight. */
+  .segmented {
+    display: flex;
+    flex-wrap: wrap;
+    align-self: stretch;
+  }
+  .segmented button {
+    flex: 1 1 auto;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .signin-field,
+  .signin-field input,
+  .signin-card .btn {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Rows and cards: text wraps, buttons drop below it. */
+  .row {
+    padding: 12px 14px;
+  }
+  .row-main {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .row-title,
+  .model-name,
+  .row-sub,
+  .address,
+  .secret code,
+  code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .row-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+  }
+  .card,
+  .model-row,
+  .panel,
+  .option {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .card-head,
+  .section-row,
+  .result {
+    flex-wrap: wrap;
+  }
+  .result {
+    padding: 12px 14px;
+  }
+  .result-main {
+    flex: 1 1 100%;
+  }
+  .result-main .model-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .result > *,
+  .result-tags {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .net-panel {
+    padding: 14px;
+  }
+  .net-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* The catalog: one model per line, names and marks wrap instead of being cut. */
+  .model-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-row-btn {
+    min-width: 0;
+    padding: 12px 14px;
+  }
+  .model-row-top {
+    align-items: flex-start;
+  }
+  .model-row-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .badge {
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .model-row-meta > *,
+  .model-row-btn > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .filter-row {
+    gap: 8px 14px;
+  }
+  .filter-row label,
+  .sort {
+    min-width: 0;
+  }
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .ask-card {
+    padding: 18px 16px;
+  }
+  .update-notice {
+    margin-bottom: 12px;
+  }
+}
+/* Tablets and small laptop windows: the sidebar stays, the screen gets less padding and the catalog one column. */
+@media (min-width: 761px) and (max-width: 1000px) {
+  .content {
+    padding: 36px 24px 48px;
+  }
+  .model-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-row-name,
+  .badge {
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+/* Fingers need a bigger target than a pointer does. */
+@media (pointer: coarse) {
+  .check input,
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+  .btn,
+  .segmented button,
+  select {
+    min-height: 40px;
+  }
+  .btn-small {
+    min-height: 36px;
+  }
+}
