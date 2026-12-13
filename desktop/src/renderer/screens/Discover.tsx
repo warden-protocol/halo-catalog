@@ -217,8 +217,8 @@ export function DiscoverScreen({
           No catalog is set up yet. Add an indexer address in{" "}
           <button type="button" className="link" onClick={onOpenSettings}>
             Settings
-          </button>{" "}
-          (your test organiser will give you one).
+          </button>
+          .
         </Notice>
       )}
       {result && result.unreachable.length > 0 && <Notice tone="warn">Couldn't reach {result.unreachable.join(", ")}. Showing what the others returned.</Notice>}

@@ -98,7 +98,7 @@ export function networkError(err: unknown, host: string): Error {
   const code = e?.cause?.code ?? "";
   if (CERT_ERRORS.has(code)) {
     return new DownloadError(
-      `Your network is intercepting the secure connection to ${host} (it answered with a certificate that isn't genuine), so the download was stopped. This is usually an internet provider or network block. Try another network or a VPN, or get the model from other testers in the Catalog.`,
+      `Your network is intercepting the secure connection to ${host} (it answered with a certificate that isn't genuine), so the download was stopped. This is usually an internet provider or network block. Try another network or a VPN, or get the model from other people in the Catalog.`,
     );
   }
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return new DownloadError(`Couldn't find ${host}. Check your internet connection.`);

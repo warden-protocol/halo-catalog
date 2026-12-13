@@ -67,7 +67,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
           <h2>My models</h2>
           <p className="sub">
             Models on this Mac: in your Halo Catalog folder, in the folders you add in Settings (LM Studio, the Hugging Face cache, any folder)
-            {ollama?.modelsDirExists ? ` and in Ollama (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other testers.
+            {ollama?.modelsDirExists ? ` and in Ollama (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other people.
             Files are shared where they are; nothing is copied. {ON_SERVER ? "Sharing keeps running on the server when you close this page." : "Sharing keeps running from the menu bar when you close this window."}
           </p>
         </div>
@@ -401,7 +401,7 @@ function FundPanel({ wallet, inline, onRetry }: { wallet: WalletInfo; inline?: b
       <h4>Your wallet needs a little ETH on Base</h4>
       <p>
         Publishing a new model costs a network fee of well under one US cent at current fees, paid in ETH on the Base network. Send a small amount (0.0005 ETH is
-        plenty for many publishes) to your wallet address below — ask the test organiser if you don't have any.
+        plenty for many publishes) to your wallet address below.
       </p>
       <div className="address">
         <code>{wallet.address}</code>

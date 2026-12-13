@@ -46,7 +46,7 @@ export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void 
           <h2>Get a model</h2>
           <p className="sub">
             Download a model straight from where it's published into your Halo Catalog folder. Every file is checked against its fingerprint before
-            it's saved, and you can share it with other testers afterwards. Open it in LM Studio, llama.cpp, Ollama, transformers, MLX, or anything
+            it's saved, and you can share it with other people afterwards. Open it in LM Studio, llama.cpp, Ollama, transformers, MLX, or anything
             that reads model files.
           </p>
         </div>
@@ -571,7 +571,7 @@ function Done({ download }: { download: DownloadStatus }) {
       {download.shareNote && <span className="small muted">{download.shareNote}</span>}
       {download.shareId && !shared && (
         <div className="share-offer" data-panel="get-share">
-          <span className="small">Share it with other testers?</span>
+          <span className="small">Share it with other people?</span>
           <LicencePicker modelId={download.shareId} value={license} onChange={setLicense} compact />
           <button
             type="button"

@@ -1,7 +1,7 @@
 /**
  * Reachability helpers for seeders behind a home router.
  *
- * Other testers can only download from you if they can open a connection to your
+ * Other people can only download from you if they can open a connection to your
  * BitTorrent port. That needs (1) the address the internet sees, not the Mac's
  * 192.168.x.x LAN address, and (2) the router forwarding the port to this Mac.
  * openRouterPort asks the router to forward it automatically (UPnP / NAT-PMP);
@@ -71,7 +71,7 @@ export function isPrivateAddress(ip: string): boolean {
 /** Plain-language steps for forwarding the port by hand. */
 export function routerHelp(port: number, lanIp: string | null): string {
   return [
-    `Your router isn't letting other testers connect to you. Downloading still works; to share, forward port ${port} to this Mac:`,
+    `Your router isn't letting other people connect to you. Downloading still works; to share, forward port ${port} to this Mac:`,
     `1. Open your router's admin page (often http://192.168.1.1 or http://192.168.0.1, or your router's app).`,
     `2. Find "Port forwarding" (sometimes under Advanced, NAT or Firewall).`,
     `3. Add a rule: TCP port ${port} → ${lanIp ?? "this Mac's local address"}, port ${port}.`,

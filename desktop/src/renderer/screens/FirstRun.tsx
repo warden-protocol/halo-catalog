@@ -22,7 +22,7 @@ export function FirstRun({
         <div className="spectrum-rule hero-rule" aria-hidden="true" />
         <h1>Welcome to Halo Catalog</h1>
         <p className="lead">
-          Download open-weight models from Hugging Face, the Ollama library, ModelScope or other testers, keep them in one place, and share the
+          Download open-weight models from Hugging Face, the Ollama library, ModelScope or other people, keep them in one place, and share the
           ones you have. Every download is checked file by file before it's saved. Running models is up to the app you like: LM Studio,
           llama.cpp, Ollama, transformers or MLX.
         </p>

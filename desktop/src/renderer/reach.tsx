@@ -8,7 +8,7 @@ export function useReach(ms = 5000): Reachability | null {
 }
 
 /**
- * Can other testers connect to this Mac? Shows the result and, when the router blocks
+ * Can other people connect to this Mac? Shows the result and, when the router blocks
  * incoming connections, the exact port-forwarding steps plus a "Check again" button.
  * `compact` renders only a one-line warning (used on My models), nothing when fine.
  */
@@ -35,7 +35,7 @@ export function ReachPanel({ reach, compact = false, onOpenActivity }: { reach: 
     if (r.state !== "blocked") return null;
     return (
       <Notice tone="warn">
-        Other testers can't connect to you yet, so only people on your own network can download from you. Your router is blocking port {r.port}.{" "}
+        Other people can't connect to you yet, so only people on your own network can download from you. Your router is blocking port {r.port}.{" "}
         {onOpenActivity && (
           <button type="button" className="link" onClick={onOpenActivity}>
             How to fix it
@@ -45,12 +45,12 @@ export function ReachPanel({ reach, compact = false, onOpenActivity }: { reach: 
     );
   }
 
-  if (r.state === "checking") return <Notice>Checking whether other testers can connect to you…</Notice>;
-  if (r.state === "unknown") return <Notice>Couldn't check whether other testers can connect to you (no indexer answered). Sharing still works on your own network.</Notice>;
+  if (r.state === "checking") return <Notice>Checking whether other people can connect to you…</Notice>;
+  if (r.state === "unknown") return <Notice>Couldn't check whether other people can connect to you (no indexer answered). Sharing still works on your own network.</Notice>;
   if (r.state === "reachable") {
     return (
       <Notice tone="ok">
-        Other testers can connect to you at <code>{r.publicIp}:{r.port}</code>
+        Other people can connect to you at <code>{r.publicIp}:{r.port}</code>
         {r.routerOpened ? ". Your router opened the port automatically." : "."}
       </Notice>
     );
@@ -58,7 +58,7 @@ export function ReachPanel({ reach, compact = false, onOpenActivity }: { reach: 
   return (
     <div className="reach-panel">
       <Notice tone="warn">
-        Other testers can't connect to you yet. Downloading works, but only people on your own network can download from you until port {r.port} is
+        Other people can't connect to you yet. Downloading works, but only people on your own network can download from you until port {r.port} is
         open on your router.
       </Notice>
       <div className="reach-steps">

@@ -50,7 +50,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
       <header className="screen-head">
         <div>
           <h2>Settings</h2>
-          <p className="sub">Most testers only need to paste the indexer address from their invite. Leave the rest as it is unless you've been asked to change it.</p>
+          <p className="sub">The defaults work for most people. Change these only if you run your own indexer or want another network address.</p>
         </div>
       </header>
 
@@ -163,7 +163,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
             <SpeedLimit id="upload-limit" label="Upload limit" value={form.uploadLimit} onChange={(uploadLimit) => set({ uploadLimit })} />
           </div>
           <small className="hint">
-            The download limit covers everything together: Hugging Face, the Ollama library, ModelScope, links and other testers. The upload limit
+            The download limit covers everything together: Hugging Face, the Ollama library, ModelScope, links and other people. The upload limit
             is what you share with others. With a lower upload limit you still count as a seeder, as long as you answer spot checks in time. Changes apply as soon
             as you save.
           </small>
@@ -241,7 +241,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         ) : (
           <div className="panel danger" data-panel="backup">
             <h4>Keep this secret</h4>
-            <p>Anyone with these words can use your wallet. Write them down somewhere safe and never share them — not even with the test organisers.</p>
+            <p>Anyone with these words can use your wallet. Write them down somewhere safe and never share them, not even with someone who says they are from Halo.</p>
             {backup.mnemonic && (
               <div className="secret">
                 <code>{backup.mnemonic}</code>

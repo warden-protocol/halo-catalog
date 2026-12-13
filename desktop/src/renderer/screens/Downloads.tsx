@@ -4,7 +4,7 @@ import { formatEta, formatRate, HISTORY_SECONDS, isActive, type TransferSample, 
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Progress, timeAgo } from "../ui.js";
 
 const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
-  peers: "From testers",
+  peers: "From other people",
   huggingface: "Hugging Face",
   modelscope: "ModelScope",
   ollama: "Ollama library",
@@ -80,7 +80,7 @@ export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) 
       </div>
 
       <h3 className="section-title">Running</h3>
-      {active.length === 0 && <p className="muted small">Nothing downloading. Get a model from Hugging Face, the Ollama library or other testers and it shows up here.</p>}
+      {active.length === 0 && <p className="muted small">Nothing downloading. Get a model from Hugging Face, the Ollama library or other people and it shows up here.</p>}
       <ul className="list">
         {active.map((d) => (
           <DownloadRow key={d.filesId} d={d} />
