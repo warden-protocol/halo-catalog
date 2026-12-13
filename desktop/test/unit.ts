@@ -194,6 +194,19 @@ async function main() {
     assert.equal(c.myVouches.has(hash), false);
   });
 
+  await check("downloads graph: the speed history is kept by the engine, capped at 90 samples", () => {
+    const before = core.transferStats().history.length;
+    for (let i = 0; i < 200; i++) core.sampleTransfer();
+    const t = core.transferStats();
+    assert.equal(t.history.length, 90, `was ${before}, expected the cap`);
+    assert.deepEqual(t.history[0], { down: 0, up: 0 });
+    assert.equal(t.peakDownload, 0);
+    assert.equal(t.peakUpload, 0);
+    // What a screen gets is a copy: drawing it can't change what the next screen gets.
+    t.history.length = 0;
+    assert.equal(core.transferStats().history.length, 90);
+  });
+
   await check("vouch and add-source: an unknown model is 'not listed', an unreachable indexer is 'can't be reached'", async () => {
     const { createServer } = await import("node:http");
     const server = createServer((req, res) => {

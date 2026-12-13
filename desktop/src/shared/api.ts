@@ -450,6 +450,22 @@ export interface TransferStats {
   /** The configured limits in bytes per second (0 = none). */
   downloadLimit: number;
   uploadLimit: number;
+  /**
+   * Download and upload speed, one sample a second, oldest first, for the last
+   * TRANSFER_HISTORY_SECONDS. Kept by the engine, not by the screen, so the graph is still there
+   * after leaving the Downloads screen or reloading the page.
+   */
+  history: TransferSample[];
+  /** The highest speeds seen since the last time nothing was downloading or uploading for a whole graph. */
+  peakDownload: number;
+  peakUpload: number;
+}
+
+export const TRANSFER_HISTORY_SECONDS = 90;
+
+export interface TransferSample {
+  down: number;
+  up: number;
 }
 
 export interface HfModelView {

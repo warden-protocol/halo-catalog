@@ -131,10 +131,11 @@ import type {
   SourceListingView,
   SourceLookupRequest,
   TransferStats,
+  TransferSample,
   VouchStatus,
   VouchView,
 } from "../shared/api.js";
-import { chainName } from "../shared/api.js";
+import { chainName, TRANSFER_HISTORY_SECONDS } from "../shared/api.js";
 import { modelFoldersOf } from "./settings.js";
 
 type AppWallet = Wallet | HDNodeWallet;
@@ -284,6 +285,10 @@ export class Core {
   private abortById = new Map<string, AbortController>();
   private uploadSample: { at: number; bytes: number; rate: number } | null = null;
   private announceTimer: NodeJS.Timeout | null = null;
+  /** One speed sample a second for the Downloads graph, kept here so it outlives the screen. */
+  private transferHistory: TransferSample[] = [];
+  private transferPeaks = { down: 0, up: 0 };
+  private transferTimer: NodeJS.Timeout | null = null;
   private readonly log: (msg: string) => void;
   private readonly hashCache: HashCache;
   private hashCacheLoaded: Promise<unknown>;
@@ -321,6 +326,8 @@ export class Core {
 
   constructor(private readonly opts: CoreOptions) {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
+    this.transferTimer = setInterval(() => this.sampleTransfer(), 1000);
+    this.transferTimer.unref?.();
     this.hashCache = new HashCache(join(opts.dataDir, "gguf-hashes.json"));
     this.hashCacheLoaded = this.hashCache.load();
     this.linkDir = join(opts.dataDir, "seed-links");
@@ -2144,8 +2151,22 @@ export class Core {
     this.opts.onDownload(out);
   }
 
+  /** Add this second's speeds to the graph's history (also called by tests). */
+  sampleTransfer(): void {
+    const now = this.currentTransfer();
+    this.transferHistory.push({ down: now.downloadRate, up: now.uploadRate });
+    if (this.transferHistory.length > TRANSFER_HISTORY_SECONDS) this.transferHistory.splice(0, this.transferHistory.length - TRANSFER_HISTORY_SECONDS);
+    // Peaks belong to the traffic on the graph: once a whole graph has gone by with nothing moving, they start again.
+    if (this.transferHistory.every((s) => s.down < 1 && s.up < 1)) this.transferPeaks = { down: 0, up: 0 };
+    this.transferPeaks = { down: Math.max(this.transferPeaks.down, now.downloadRate), up: Math.max(this.transferPeaks.up, now.uploadRate) };
+  }
+
   /** Network totals for the Downloads screen; cheap enough to poll every second. */
   transferStats(): TransferStats {
+    return { ...this.currentTransfer(), history: [...this.transferHistory], peakDownload: this.transferPeaks.down, peakUpload: this.transferPeaks.up };
+  }
+
+  private currentTransfer(): Omit<TransferStats, "history" | "peakDownload" | "peakUpload"> {
     const now = Date.now();
     let downloadRate = 0;
     let active = 0;
@@ -2566,6 +2587,8 @@ export class Core {
     this.announceTimer = null;
     if (this.reachTimer) clearInterval(this.reachTimer);
     this.reachTimer = null;
+    if (this.transferTimer) clearInterval(this.transferTimer);
+    this.transferTimer = null;
     await this.stopEngine();
   }
 }
