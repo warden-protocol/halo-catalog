@@ -48,6 +48,11 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     const sha256 = typeof r.sha256 === "string" && r.sha256.trim() ? r.sha256.trim().slice(0, 80) : undefined;
     return core.sourceLookup({ source: r.source as GetSource, input: r.input, ...(sha256 ? { sha256 } : {}) });
   });
+  handle(IPC.sourceCatalogStatus, (raw) => {
+    const r = raw as { key?: unknown; optionId?: unknown };
+    if (!r || typeof r.key !== "string" || typeof r.optionId !== "string" || r.key.length > 2048 || r.optionId.length > 2048) throw new Error("Bad request");
+    return core.sourceCatalogStatus({ key: r.key, optionId: r.optionId });
+  });
   handle(IPC.sourceDownload, async (raw) => {
     const r = raw as { key?: unknown; optionId?: unknown; target?: unknown };
     if (!r || typeof r.key !== "string" || typeof r.optionId !== "string" || !GET_TARGETS.has(r.target as GetTarget)) throw new Error("Bad request");

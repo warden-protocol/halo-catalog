@@ -276,7 +276,7 @@ export function DiscoverScreen({
   );
 }
 
-function CatalogRow({ item, download, onOpen }: { item: CatalogItem; download?: DownloadStatus; onOpen: () => void }) {
+export function CatalogRow({ item, download, onOpen }: { item: CatalogItem; download?: DownloadStatus; onOpen: () => void }) {
   const params = paramsFromName(item.name, item.upstream);
   const by = publisherText(item.publisherLabel, item.publisher);
   const when = publishedText(item);

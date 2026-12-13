@@ -2168,6 +2168,14 @@ export class Core {
     }
   }
 
+  /** For a result in Get a model, before anything is downloaded: is its largest file already in the catalog? */
+  async sourceCatalogStatus(req: { key: string; optionId: string }): Promise<DownloadCatalogStatus> {
+    const option = this.sourceListings.get(req.key)?.options.find((o) => o.id === req.optionId);
+    const largest = (option?.files ?? []).filter((f) => typeof f.sha256 === "string" && /^[0-9a-f]{64}$/i.test(f.sha256)).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0];
+    if (!largest) return { state: "unknown", checkedAt: Date.now() };
+    return this.catalogStatus({ sha256: largest.sha256!.toLowerCase() }).catch((): DownloadCatalogStatus => ({ state: "unknown", checkedAt: Date.now() }));
+  }
+
   private async catalogStatus(key: { filesId: string } | { sha256: string }): Promise<DownloadCatalogStatus> {
     const indexer = this.indexer();
     const checkedAt = Date.now();

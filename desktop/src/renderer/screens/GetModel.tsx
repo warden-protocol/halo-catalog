@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress } from "../ui.js";
+import { CatalogRow } from "./Discover.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
-const SOURCES: Array<{ id: GetSource; label: string }> = [
+/** Opens a model's page in the Catalog section, for the parts of this screen that point at a listing. */
+const OpenModelContext = createContext<((filesId: string) => void) | null>(null);
+
+/** Where a model can come from: people on Halo (peer to peer), or a place that publishes it. */
+type Origin = GetSource | "halo";
+
+const SOURCES: Array<{ id: Origin; label: string }> = [
+  { id: "halo", label: "Halo Catalog" },
   { id: "huggingface", label: "Hugging Face" },
   { id: "ollama", label: "Ollama library" },
   { id: "modelscope", label: "ModelScope" },
@@ -12,8 +20,8 @@ const SOURCES: Array<{ id: GetSource; label: string }> = [
 ];
 
 
-export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const [source, setSource] = useState<GetSource>("huggingface");
+export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings: () => void; onOpenModel: (filesId: string) => void }) {
+  const [source, setSource] = useState<Origin>("huggingface");
   const [listing, setListing] = useState<SourceListingView | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,13 +48,14 @@ export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void 
   };
 
   return (
+    <OpenModelContext.Provider value={onOpenModel}>
     <section className="screen" id="get">
       <header className="screen-head">
         <div>
           <h2>Get a model</h2>
           <p className="sub">
-            Download a model straight from where it's published into your Halo Catalog folder. Every file is checked against its fingerprint before
-            it's saved, and you can share it with other people afterwards. Open it in LM Studio, llama.cpp, Ollama, transformers, MLX, or anything
+            Download a model from other people on Halo, or straight from where it's published, into your Halo Catalog folder. Every file is checked
+            against its fingerprint before it's saved, and you can share it with other people afterwards. Open it in LM Studio, llama.cpp, Ollama, transformers, MLX, or anything
             that reads model files.
           </p>
         </div>
@@ -86,12 +95,96 @@ export function GetModelScreen({ onOpenSettings }: { onOpenSettings: () => void 
       )}
       {listing ? (
         <ListingPanel listing={listing} downloads={downloads} onBack={() => setListing(null)} />
+      ) : source === "halo" ? (
+        <CatalogFinder downloads={downloads} onOpenModel={onOpenModel} onOpenSettings={onOpenSettings} />
       ) : source === "huggingface" ? (
         <HfFinder busy={loading} onOpen={(input) => void open("huggingface", input)} />
       ) : (
         <SimpleLookup key={source} source={source} busy={loading !== null} onLookup={(input, sha) => void open(source, input, sha)} />
       )}
     </section>
+    </OpenModelContext.Provider>
+  );
+}
+
+// ── Halo Catalog: models other people share, downloaded peer to peer ──────────
+
+/**
+ * The same listings as the Catalog section, with the same marks and warnings, found from here.
+ * Picking one opens its page, where the peer-to-peer download starts.
+ */
+function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: Record<string, DownloadStatus>; onOpenModel: (filesId: string) => void; onOpenSettings: () => void }) {
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<CatalogItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [noIndexers, setNoIndexers] = useState(false);
+  useEffect(() => {
+    void api()
+      .getSettings()
+      .then((s) => setNoIndexers(s.indexers.length === 0));
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => {
+      api()
+        .catalog(query)
+        .then(
+          (r) => {
+            if (!alive) return;
+            // People sharing first: those start at once. Verified before unverified among equals.
+            setItems([...r.items].sort((a, b) => Number(b.seeders > 0) - Number(a.seeders > 0) || Number(b.verified) - Number(a.verified) || b.seeders - a.seeders || a.name.localeCompare(b.name)));
+            setError(null);
+          },
+          (e) => alive && setError(errorText(e)),
+        );
+    }, 250);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+  }, [query]);
+  const sharing = items?.filter((i) => i.seeders > 0).length ?? 0;
+  return (
+    <div data-panel="get-halo" className="get-halo">
+      <div className="field-row">
+        <input
+          type="search"
+          value={query}
+          className="search"
+          placeholder="Search models shared on Halo"
+          aria-label="Search models shared on Halo"
+          spellCheck={false}
+          autoFocus
+          id="halo-search"
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      <p className="small muted">
+        Models other people on Halo share. They download peer to peer from the people sharing them; when nobody is, a model that names its source
+        comes from there instead. Each is signed by its publisher and every file is checked.
+      </p>
+      {noIndexers && (
+        <Notice tone="warn">
+          No catalog is set up yet. Add an indexer address in{" "}
+          <button type="button" className="link" onClick={onOpenSettings}>
+            Settings
+          </button>
+          .
+        </Notice>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      <h3 className="section-title">
+        {items === null ? "Loading…" : query.trim() ? `Results for “${query.trim()}”` : `On Halo now · ${items.length} model${items.length === 1 ? "" : "s"}, ${sharing} being shared`}
+      </h3>
+      {items && items.length === 0 && !noIndexers && (
+        <p className="small muted">{query.trim() ? "Nothing in the catalog matches that. Try another source above." : "The catalog is empty."}</p>
+      )}
+      <ul className="model-list" data-list="get-halo">
+        {items?.map((item) => (
+          <CatalogRow key={item.filesId} item={item} download={downloads[item.filesId]} onOpen={() => onOpenModel(item.filesId)} />
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -449,6 +542,38 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
   );
 }
 
+/** Tells you when what you are about to download from a source is already shared on Halo. */
+function OnHalo({ listing, option }: { listing: SourceListingView; option: GetOptionView }) {
+  const [status, setStatus] = useState<DownloadCatalogStatus | null>(null);
+  const openModel = useContext(OpenModelContext);
+  useEffect(() => {
+    let alive = true;
+    setStatus(null);
+    api()
+      .sourceCatalogStatus({ key: listing.key, optionId: option.id })
+      .then((s) => alive && setStatus(s), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [listing.key, option.id]);
+  if (!status || status.state !== "listed" || !status.filesId) return null;
+  const n = status.seeders ?? 0;
+  const claimed = status.claimedSeeders ?? 0;
+  const who = n > 0 ? `${n} ${n === 1 ? "person is" : "people are"} sharing it now` : claimed > 0 ? `${claimed} ${claimed === 1 ? "person says they are" : "people say they are"} sharing it (not checked yet)` : "nobody is sharing it right now";
+  return (
+    <div className="download-catalog small" data-on-halo={status.filesId}>
+      <span className={n > 0 ? "seeders-on" : "muted"}>
+        Already on Halo{status.name ? ` as ${status.name}` : ""} · {who}
+      </span>
+      {openModel && (
+        <button type="button" className="link" onClick={() => openModel(status.filesId!)}>
+          {n > 0 ? "Get it from people on Halo" : "See it in the catalog"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function OptionCard({ listing, option, download, embedded }: { listing: SourceListingView; option: GetOptionView; download?: DownloadStatus; embedded?: boolean }) {
   // The last destination used for this kind of download, when it's offered here; else the Halo Catalog folder.
   const memoryKey = option.kind === "file" ? `file-${/safetensors$/i.test(option.label) ? "safetensors" : "gguf"}` : option.kind;
@@ -512,6 +637,7 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
       )}
       {option.kind === "file" && <p className="small muted">{option.files[0]?.role === "weights" && /safetensors$/i.test(option.label) ? "A single safetensors file. It's saved to a folder." : "A GGUF model file."}</p>}
 
+      {!option.unavailable && <OnHalo listing={listing} option={option} />}
       {download?.phase === "error" && <Notice tone="error">Download failed: {download.message}</Notice>}
       {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
       {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
