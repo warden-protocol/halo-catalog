@@ -1,6 +1,6 @@
 import { NO_WARRANTY_NOTE, type OllamaStatus, type WalletInfo } from "../../shared/api.js";
 import { tildePath, useDownloadDir } from "../targets.js";
-import { api, shortAddress } from "../ui.js";
+import { api, ON_SERVER, shortAddress } from "../ui.js";
 
 export function FirstRun({
   ollama,
@@ -61,7 +61,7 @@ export function FirstRun({
               {wallet && (
                 <p>
                   We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share. It stays on
-                  this Mac{wallet.keychainProtected ? ", locked by your keychain" : ""}. You can view a backup later in Settings. Listings you
+                  this Mac{wallet.keychainProtected ? (ON_SERVER ? ", sealed with this server's password" : ", locked by your keychain") : ""}. You can view a backup later in Settings. Listings you
                   publish are public and permanent, and people you share with can see your IP address.
                 </p>
               )}

@@ -979,7 +979,7 @@ const HTML = `<!doctype html>
 </ul>
 <div class="cta">
 <a class="btn-get" href="https://github.com/warden-protocol/halo-models" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
-<span class="cta-note">macOS today. Linux, Windows and Docker builds are planned.</span>
+<span class="cta-note">macOS app, and a Docker image for Linux servers. Linux and Windows apps are planned.</span>
 </div>
 <p class="about-indexer">Anyone can run an indexer; this is one. It reads the catalog from Base, checks signatures and the sources listings name, and lists what it finds. It hosts no model files: it provides magnet links and .torrent files, and downloads come from other people's apps or straight from the named source.</p>
 </section>

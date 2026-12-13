@@ -9,6 +9,11 @@ declare global {
 
 export const api = (): HaloModelsApi => window.haloModels;
 
+// Set when the interface is built for the server (Docker): the same screens, reached from a
+// browser. The build also rewrites "this Mac" to "this server" in the screens' text (scripts/build.cjs).
+declare const __HALO_SERVER__: boolean | undefined;
+export const ON_SERVER = typeof __HALO_SERVER__ !== "undefined" && __HALO_SERVER__ === true;
+
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];

@@ -3,7 +3,7 @@ const path = require("node:path");
 const pkg = require("../package.json");
 require("esbuild").buildSync({
   absWorkingDir: path.resolve(__dirname, ".."),
-  entryPoints: ["test/unit.ts", "test/e2e-core.ts"],
+  entryPoints: ["test/unit.ts", "test/e2e-core.ts", "test/server.ts"],
   outdir: "dist-test",
   outExtension: { ".js": ".mjs" },
   bundle: true,
@@ -11,6 +11,7 @@ require("esbuild").buildSync({
   format: "esm",
   target: "node22",
   external: Object.keys(pkg.dependencies),
+  define: { __HALO_VERSION__: JSON.stringify(pkg.version) },
   banner: { js: 'import { createRequire as __hmCreateRequire } from "node:module"; const require = __hmCreateRequire(import.meta.url);' },
   logLevel: "warning",
 });

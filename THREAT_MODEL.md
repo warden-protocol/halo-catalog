@@ -49,6 +49,21 @@ What Halo Catalog protects, from whom, by which check, and what it does not prot
 | Electron fuses, sandboxed renderer, strict CSP, sanitised model cards, error boundary | Another program driving the app's binary as Node; a model card running script, navigating the window or blanking it | A vulnerability in Electron itself |
 | Rate limits, body caps, torrent store ceiling, caller IP only from a keyed proxy | Cheap exhaustion of an indexer | A determined, distributed flood |
 
+## The server (Docker) build
+
+The Mac app's page can only talk to its own process. The server's page is reached over a network, so it has what the Mac app gets from the operating system built in:
+
+| Check | Stops | Does not stop |
+|---|---|---|
+| A password; sessions in an HttpOnly, SameSite=Strict cookie; wrong passwords slowed down per address and overall | Anyone on the network using the wallet or the downloads; guessing the password at a useful rate | Someone who knows the password. A weak password, eventually |
+| Same-origin checks on every request that changes anything (Origin, Sec-Fetch-Site, and a header only the page's own script sends) | Another website driving the API through the signed-in person's browser | A malicious browser extension |
+| The password again for anything the wallet signs and for the wallet's backup, asked in the page; no page open means no | A stolen session cookie being enough to spend or to read the key | Someone who has the password |
+| Secrets in `/data` sealed with a key derived from the password (scrypt, AES-256-GCM) | A copy of the data volume giving up the wallet | A copy of the volume plus the password, or the running container's memory |
+| Folders limited to the mounted models folders, links that lead out refused | The interface being used to write elsewhere in the container | Whatever is mounted into those folders |
+| Runs as an ordinary user; the interface's files are the only thing served without a session | A flaw in the server becoming root in the container | A container given more than it needs (privileged, the Docker socket) |
+
+Not covered: the interface is plain HTTP, so on a network you don't trust the password and the session can be read in transit. Put it behind HTTPS before reaching it from outside.
+
 ## What a seeder reveals
 
 - **To everyone:** the wallet address that published a listing (on-chain, permanent), and, to anyone who downloads from it or looks in the DHT, the IP address that seeds a file.

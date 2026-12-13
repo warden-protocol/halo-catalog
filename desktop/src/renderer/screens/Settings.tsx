@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, errorText, Notice } from "../ui.js";
+import { api, CopyButton, errorText, Notice, ON_SERVER } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 
 export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
@@ -148,10 +148,12 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
               a seeder. With the built-in engine you are.
             </small>
           )}
-          <label className="check">
-            <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
-            <span>Start Halo Catalog when I log in (it opens in the menu bar)</span>
-          </label>
+          {!ON_SERVER && (
+            <label className="check">
+              <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
+              <span>Start Halo Catalog when I log in (it opens in the menu bar)</span>
+            </label>
+          )}
         </fieldset>
 
         <fieldset data-section="speed">
@@ -221,8 +223,8 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </div>
         )}
         <p className="small muted">
-          Your wallet lives only on this Mac{wallet?.keychainProtected ? " and is locked with your macOS keychain" : ""}. If you delete the app's data
-          without a backup, the wallet is gone.
+          Your wallet lives only on this Mac{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
+          without a backup, the wallet is gone.{ON_SERVER ? " A backup is shown in this browser: only ask for it over HTTPS or on a network you trust." : ""}
         </p>
         {!backup ? (
           <button
@@ -287,8 +289,7 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
       <legend>Download folder</legend>
       <p className="small muted">
         Models you download are saved here, each in a folder of its own, unless you pick another place when you download. It's always one of your
-        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too. Tip: drag the
-        folder into Finder's sidebar to keep it one click away.
+        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.{ON_SERVER ? "" : " Tip: drag the folder into Finder's sidebar to keep it one click away."}
       </p>
       <div className="address" data-testid="download-dir">
         <code>{tildePath(dir)}</code>
@@ -313,7 +314,8 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
         >
           Change…
         </button>
-        <button
+        {!ON_SERVER && (
+          <button
           type="button"
           className="btn btn-ghost"
           data-action="show-download-dir"
@@ -326,6 +328,7 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
         >
           Show in Finder
         </button>
+        )}
       </div>
     </fieldset>
   );
@@ -491,7 +494,7 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
       <legend>Hugging Face</legend>
       <p className="small muted">
         Some models (Llama, Gemma and others) are gated: Hugging Face asks you to accept their licence first. To download those, accept the licence
-        on huggingface.co, then paste a read token from your Hugging Face settings here. It's kept in your keychain and only ever sent to Hugging
+        on huggingface.co, then paste a read token from your Hugging Face settings here. It's {ON_SERVER ? "sealed with this server's password" : "kept in your keychain"} and only ever sent to Hugging
         Face.
       </p>
       {isSet ? (

@@ -1,12 +1,12 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
-import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { IPC, OLLAMA_DOWNLOAD_URL, type DownloadStatus, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type VouchStatus } from "../shared/api.js";
-import { Core, explorerLink, hubLink, type SpendRequest } from "./core.js";
+import { IPC, type DownloadStatus, type VouchStatus } from "../shared/api.js";
+import { Core, type SpendRequest } from "./core.js";
+import { registerHandlers } from "./handlers.js";
 import { confirmText, TEST_CONFIRM_ENV, testConfirmAnswer } from "./confirm.js";
 import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
-import { SettingsStore, syncsToICloud } from "./settings.js";
+import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
 
@@ -283,216 +283,23 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown) {
   });
 }
 
-const GET_SOURCES = new Set<GetSource>(["huggingface", "ollama", "modelscope", "url"]);
-const GET_TARGETS = new Set<GetTarget>(["halo", "hf-cache", "ollama", "folder"]);
-
 function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore) {
-  handle(IPC.hfSearch, (raw) => {
-    const r = raw as { query?: unknown; format?: unknown };
-    const query = typeof r?.query === "string" ? r.query.slice(0, 300) : "";
-    const format = r?.format === "gguf" || r?.format === "safetensors" ? r.format : "any";
-    return core.hfSearch({ query, format });
-  });
-  handle(IPC.sourceLookup, (raw) => {
-    const r = raw as { source?: unknown; input?: unknown; sha256?: unknown };
-    if (!r || !GET_SOURCES.has(r.source as GetSource) || typeof r.input !== "string" || r.input.length > 2048) throw new Error("Bad request");
-    const sha256 = typeof r.sha256 === "string" && r.sha256.trim() ? r.sha256.trim().slice(0, 80) : undefined;
-    return core.sourceLookup({ source: r.source as GetSource, input: r.input, ...(sha256 ? { sha256 } : {}) });
-  });
-  handle(IPC.sourceDownload, async (raw) => {
-    const r = raw as { key?: unknown; optionId?: unknown; target?: unknown };
-    if (!r || typeof r.key !== "string" || typeof r.optionId !== "string" || !GET_TARGETS.has(r.target as GetTarget)) throw new Error("Bad request");
-    const req = { key: r.key, optionId: r.optionId, target: r.target as GetTarget };
-    if (req.target === "folder") {
-      // The folder always comes from the native picker, never from the page.
-      const dir = await chooseFolder("Save the model in this folder");
-      if (dir) core.sourceDownload(req, dir);
-      return;
-    }
-    core.sourceDownload(req);
-  });
-  handle(IPC.hfTokenSet, () => tokens.isSet());
-  handle(IPC.setHfToken, async (raw) => {
-    if (raw !== null && (typeof raw !== "string" || raw.length > 300)) throw new Error("Bad request");
-    await tokens.set(raw as string | null);
-    return tokens.isSet();
-  });
-  handle(IPC.version, () => app.getVersion());
-  handle(IPC.ollamaStatus, () => core.ollamaStatus());
-  handle(IPC.openOllamaDownload, () => shell.openExternal(OLLAMA_DOWNLOAD_URL));
-  handle(IPC.wallet, async () => {
-    const w = await wallet.signer();
-    return { address: w.address, keychainProtected: wallet.keychainProtected() };
-  });
-  handle(IPC.balance, async () => core.balance((await wallet.signer()).address));
-  handle(IPC.showBackup, async () => {
-    // The page can ask, but only a person at this Mac can say yes: the secret never leaves the main process otherwise.
-    const ok = await confirmNative(
-      "Show this wallet's backup?",
-      "The backup is the wallet's recovery phrase and private key. Anyone who sees them can sign and spend as you. Only continue if you asked for this yourself and nobody is looking over your shoulder.",
-      "Show the backup",
-      "show the wallet backup",
-    );
-    if (!ok) throw new Error("Cancelled.");
-    return wallet.backup();
-  });
-  handle(IPC.listModels, () => core.listModels());
-  handle(IPC.setShare, async (raw) => {
-    const req = raw as ShareRequest;
-    if (!req || typeof req.name !== "string" || typeof req.on !== "boolean") throw new Error("Bad request");
-    const license = typeof req.license === "string" ? req.license.trim().slice(0, 64) : undefined;
-    const current = settings.get();
-    const shared = new Set(current.shared);
-    if (req.on) {
-      shared.add(req.name);
-      await settings.save({ ...current, shared: [...shared] });
-      // Publishing can take a while; progress arrives through modelsChanged.
-      void core.share(req.name, license).catch(async (err: Error) => {
-        console.error(`share ${req.name}: ${err.message}`);
-        await core.unshare(req.name);
-        const s = settings.get();
-        await settings.save({ ...s, shared: s.shared.filter((n) => n !== req.name) });
-        send(IPC.modelsChanged, (await core.listModels()).map((m) => (m.id === req.name ? { ...m, shareState: "error", shareMessage: err.message } : m)));
-      });
-    } else {
-      shared.delete(req.name);
-      await settings.save({ ...current, shared: [...shared] });
-      await core.unshare(req.name);
-    }
-    return core.listModels();
-  });
-  handle(IPC.catalog, (q) => core.catalog(typeof q === "string" ? q.slice(0, 200) : ""));
-  handle(IPC.download, async (filesId, target, allowUnverified) => {
-    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
-    if (!GET_TARGETS.has(target as GetTarget)) throw new Error("Bad request");
-    const allow = allowUnverified === true;
-    if (target === "folder") {
-      // The folder always comes from the native picker, never from the page.
-      const dir = await chooseFolder("Save the model files in this folder");
-      if (dir) core.download(filesId, { kind: "folder", dir }, allow);
-      return;
-    }
-    core.download(filesId, { kind: target as "halo" | "ollama" | "hf-cache" }, allow);
-  });
-  handle(IPC.modelDetail, (filesId) => {
-    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
-    return core.modelDetail(filesId);
-  });
-  handle(IPC.modelReadme, (filesId) => {
-    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
-    return core.modelReadme(filesId);
-  });
-  handle(IPC.openHubLink, async (raw) => {
-    // Only https pages on Hugging Face or ModelScope; anything else from a model card is refused.
-    const url = typeof raw === "string" ? hubLink(raw) : null;
-    if (!url) throw new Error("Only Hugging Face, ModelScope and Ollama library links open from here.");
-    await shell.openExternal(url);
-  });
-  handle(IPC.openExplorer, async (raw) => {
-    // Only a Basescan transaction (0x + 64 hex) or address (0x + 40 hex) page.
-    const url = typeof raw === "string" ? explorerLink(raw) : null;
-    if (!url) throw new Error("Only Basescan transaction and address pages open from here.");
-    await shell.openExternal(url);
-  });
-  handle(IPC.chainId, () => core.linkChainId());
-  handle(IPC.findSource, (id) => {
-    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
-    return core.findSource(id);
-  });
-  handle(IPC.hfList, (input) => {
-    if (typeof input !== "string" || input.length > 500) throw new Error("Bad request");
-    return core.hfList(input);
-  });
-  handle(IPC.hfDownload, async (raw) => {
-    const req = raw as HfDownloadRequest;
-    if (!req || typeof req.repo !== "string" || typeof req.commit !== "string" || typeof req.modelId !== "string") throw new Error("Bad request");
-    if (req.target === "folder") {
-      const dir = await chooseFolder("Save the model files in this folder");
-      if (dir) core.hfDownload(req, dir);
-      return;
-    }
-    core.hfDownload(req);
-  });
-  handle(IPC.detectFolders, () => core.detectFolders());
-  handle(IPC.addFolder, async (raw) => {
-    let path: string | null;
-    if (typeof raw === "string") {
-      // Only a folder the app itself detected can be added without the picker.
-      path = (await core.detectFolders()).find((f) => f.path === raw)?.path ?? null;
-      if (!path) throw new Error("Bad request");
-    } else {
-      path = await chooseFolder("Add a folder with .gguf model files");
-    }
-    const current = settings.get();
-    if (!path || path === current.downloadDir || current.modelFolders.includes(path)) return current;
-    const next = await settings.save({ ...current, modelFolders: [...current.modelFolders, path] });
-    void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
-    return next;
-  });
-  handle(IPC.removeFolder, async (raw) => {
-    if (typeof raw !== "string") throw new Error("Bad request");
-    const current = settings.get();
-    if (raw === current.downloadDir) throw new Error("The download folder is always shared. Change it under Download folder instead.");
-    const next = await settings.save({ ...current, modelFolders: current.modelFolders.filter((f) => f !== raw) });
-    void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
-    return next;
-  });
-  handle(IPC.chooseDownloadDir, async () => {
-    const current = settings.get();
-    // The folder comes from the native picker only.
-    const dir = await chooseFolder("Choose where Halo Catalog saves downloads");
-    if (!dir || dir === current.downloadDir) return current;
-    const next = await settings.save({ ...current, downloadDir: dir, modelFolders: current.modelFolders.filter((f) => f !== dir) });
-    core.foldersChanged();
-    void core.listModels().then((m) => send(IPC.modelsChanged, m), () => {});
-    return next;
-  });
-  handle(IPC.showDownloadDir, async () => {
-    const dir = settings.get().downloadDir;
-    await mkdir(dir, { recursive: true });
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
-  });
-  handle(IPC.downloadDirICloud, () => syncsToICloud(settings.get().downloadDir));
-  handle(IPC.takeOpenModel, () => {
-    const id = pendingModel;
-    pendingModel = null;
-    return id;
-  });
-  handle(IPC.downloads, () => core.downloads());
-  handle(IPC.transferStats, () => core.transferStats());
-  handle(IPC.cancelDownload, (id) => {
-    if (typeof id !== "string") throw new Error("Bad request");
-    core.cancelDownload(id);
-  });
-  handle(IPC.clearDownloads, () => core.clearDownloads());
-  handle(IPC.activity, async () => core.activity((await wallet.signer()).address));
-  handle(IPC.checkReach, () => core.checkReach());
-  handle(IPC.getSettings, () => settings.get());
-  handle(IPC.saveSettings, async (raw) => {
-    const prev = settings.get();
-    // Shared models, folders and the download folder have their own calls; a settings save never changes them.
-    const next = await settings.save({ ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders, downloadDir: prev.downloadDir });
-    syncLoginItem(next.startAtLogin);
-    await core.applySettings(prev, next);
-    return next;
-  });
-  handle(IPC.vouch, (filesId, manifestHash) => {
-    if (typeof filesId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(filesId)) throw new Error("Bad model id");
-    if (typeof manifestHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(manifestHash)) throw new Error("Bad request");
-    return core.vouch(filesId, manifestHash);
-  });
-  handle(IPC.addSource, async (id) => {
-    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
-    await core.addSource(id);
-    return core.listModels();
-  });
-  handle(IPC.sourceLicense, (id) => {
-    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
-    return core.sourceLicense(id);
-  });
-  handle(IPC.copy, (text) => {
-    if (typeof text !== "string" || text.length > 4096) throw new Error("Bad request");
-    clipboard.writeText(text);
+  registerHandlers(handle, core, settings, wallet, tokens, {
+    version: () => app.getVersion(),
+    chooseFolder,
+    confirm: confirmNative,
+    openExternal: (url) => shell.openExternal(url),
+    showPath: async (dir) => {
+      const err = await shell.openPath(dir);
+      if (err) throw new Error(err);
+    },
+    copy: (text) => clipboard.writeText(text),
+    send,
+    takeOpenModel: () => {
+      const id = pendingModel;
+      pendingModel = null;
+      return id;
+    },
+    syncLoginItem,
   });
 }

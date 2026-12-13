@@ -142,6 +142,12 @@ type AppWallet = Wallet | HDNodeWallet;
 /** Where a catalog download goes. "halo" is a per-model folder inside the download folder. */
 export type CatalogTarget = { kind: "halo" } | { kind: "ollama" } | { kind: "hf-cache" } | { kind: "folder"; dir: string };
 
+/** How messages name the machine this runs on: "this Mac" in the app, "this server" in a container. */
+let THIS_DEVICE = "this Mac";
+export function setDeviceName(name: string): void {
+  THIS_DEVICE = name;
+}
+
 export interface CoreOptions {
   dataDir: string;
   settings: () => Settings;
@@ -1246,7 +1252,7 @@ export class Core {
   private async templateFor(f: ManifestFile, detail: ModelDetail): Promise<{ text: string | null; from: string }> {
     const key = `sha:${f.sha256}`;
     const hit = this.templateCache.get(key);
-    if (hit) return { text: hit.text, from: "this Mac" };
+    if (hit) return { text: hit.text, from: THIS_DEVICE };
     await this.hashCacheLoaded;
     // Only copies whose hash is already known: never hash a big file just to show a template.
     const local = [
@@ -1257,9 +1263,9 @@ export class Core {
       if (!existsSync(p)) continue;
       const text = await templateFromFile(p);
       this.templateCache.set(key, { text, at: Date.now() });
-      return { text, from: "this Mac" };
+      return { text, from: THIS_DEVICE };
     }
-    if (!f.torrent) throw new Error("It isn't on this Mac, and there's no torrent to read it from.");
+    if (!f.torrent) throw new Error(`It isn't on ${THIS_DEVICE}, and there's no torrent to read it from.`);
     const buf = await this.indexer()?.torrent(f.torrent.infohash).catch(() => null);
     if (!buf) throw new Error("Couldn't get its torrent to read the template.");
     // Only the torrent the listing names (its hash tree included) may vouch for pieces read from peers.

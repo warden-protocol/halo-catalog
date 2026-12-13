@@ -210,6 +210,44 @@ scripts/verify.sh <publish tx hash>                                # check a lis
 
 Use `--keystore <path>` with `HALO_SHARE_PASSPHRASE` to sign with an encrypted keystore, such as a Halo operator keystore. Use `--upstream org/repo@<commit>` to record the Hugging Face source. Use `--fast` to trust Ollama's blob names instead of re-hashing every file.
 
+## Run it on a server (Docker)
+
+For a machine that stays on (a home server, a NAS, a Linux box): the same engine and the same screens as the Mac app, opened from a browser. It downloads models into a folder you mount and keeps sharing them.
+
+```sh
+docker build -t halo-catalog .
+docker run -d --name halo-catalog --restart unless-stopped \
+  -e HALO_CATALOG_PASSWORD='a long password' \
+  -e HALO_MODELS_INDEXERS='https://<an indexer>' \
+  -e HALO_MODELS_REGISTRY='0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a' \
+  -e PUID=$(id -u) -e PGID=$(id -g) \
+  -p 8080:8080 -p 6881:6881/tcp -p 6881:6881/udp \
+  -v halo-data:/data -v /srv/models:/models \
+  halo-catalog
+```
+
+Then open `http://<the machine>:8080` and sign in. `docker-compose.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`.
+
+| Setting | What it is |
+|---|---|
+| `HALO_CATALOG_PASSWORD` (or `HALO_CATALOG_PASSWORD_FILE`) | Required, at least 8 characters. Signs you in, and seals the wallet and the Hugging Face token in `/data`. Keep it the same for as long as you keep that volume: a different password can't open the wallet |
+| `HALO_MODELS_INDEXERS`, `HALO_MODELS_REGISTRY`, `HALO_MODELS_RPC`, `HALO_MODELS_TRUSTED` | The catalog to use, as in the Mac app. They are the defaults; what you save in Settings wins |
+| `PUID`, `PGID` | The user the server runs as (default 1000:1000), so files in the models folder belong to you. The container starts as root only to drop to this user; `--user` works too |
+| `/data` | The wallet, settings and state. Small. Back it up, or note the wallet's backup from Settings |
+| `/models` | Where models are downloaded and shared from. Hugging Face cache downloads go to `/models/.cache/huggingface` and Ollama-format models to `/models/ollama` (`HF_HOME`, `OLLAMA_MODELS`) |
+| `HALO_CATALOG_FOLDERS` | More folders the interface may use, separated by `:` (mount them too): an existing Ollama models folder, a Hugging Face cache |
+| `8080` | The web interface (`HALO_CATALOG_PORT`) |
+| `6881` TCP and UDP | Sharing. Forward it on your router to this machine so people outside your network can download from you |
+
+What is different from the Mac app:
+
+- **Folders are typed, not picked**, and only folders inside `/models` or `HALO_CATALOG_FOLDERS` are accepted.
+- **Anything the wallet signs is confirmed with the password** (a first publish, adding a source, a vouch, showing the wallet's backup), in the page. With no page open, nothing is signed.
+- **The interface is served over plain HTTP.** On your own network that is usually fine. To reach it from outside, put it behind a reverse proxy with HTTPS; never expose port 8080 to the internet as it is. The wallet's backup is shown in the browser, so only ask for it over HTTPS or on a network you trust.
+- **One password, one user.** Whoever knows it can use the wallet. Sessions end when the server restarts.
+
+`cd desktop && npm run server` runs the same thing without Docker (Node 22; set the same variables, and `HALO_CATALOG_DATA` / `HALO_CATALOG_MODELS` to folders of yours).
+
 ## Documents
 
 - [VERIFY.md](VERIFY.md): check a listing yourself, step by step, with `cast`, `curl`, `jq` and `shasum`.
@@ -234,7 +272,7 @@ This is a proof of concept. Know these before you rely on it.
 - **Ollama models that name a Hugging Face or ModelScope repo can't be confirmed** against it, by design. Listings published that way before this rule show as unverified until their files are also shared as plain GGUF (`kind "files"`).
 - **The known-orgs list is short and hand-kept.** "Official org" only appears for accounts on it. A real lab that is missing gets no mark and may get a look-alike note.
 - **Old and new versions.** A seeder from this version doesn't answer proof requests from an indexer older than it (no token), so it isn't counted there. Update indexers first.
-- **The Mac app is the only packaged client.** Linux, Windows and Docker builds are planned. The CLI runs anywhere Node 22 does.
+- **A Mac app and a Docker image are the packaged clients.** The Docker image is new and has had far less use than the Mac app. Linux and Windows desktop builds are planned. The CLI runs anywhere Node 22 does.
 - **Built-in engine only for counting.** Seeding with Transmission works, but only the built-in engine answers endpoint proofs, so only it is counted as a seeder.
 - **Gated Hugging Face repos need a token**, and the app can't accept a model's terms for you.
 - **No external audit.** The project has reviewed and attacked its own code (THREAT_MODEL.md). Nobody independent has. The contract has no owner and can't be fixed in place: a flaw there means a successor registry.

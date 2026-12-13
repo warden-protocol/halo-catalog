@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/dist-server
+**/dist-test
+**/release
+.git
+contracts
+test
+desktop/test
+desktop/build
+*.md
+!docker/

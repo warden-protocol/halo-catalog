@@ -233,7 +233,7 @@ test("catalog page wording: 'Matches <source>', a separate Official org mark, th
   }
   for (const there of [
     "Identical to the named source. Not a safety review.",
-    "macOS today. Linux, Windows and Docker builds are planned.",
+    "macOS app, and a Docker image for Linux servers. Linux and Windows apps are planned.",
     "Anyone can run an indexer; this is one.",
     "while someone seeds them or the source a listing names is online",
     "needs an RPC that serves its history, or a snapshot",

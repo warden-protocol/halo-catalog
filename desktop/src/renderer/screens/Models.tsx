@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LICENSE_STATEMENT_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type SourceView, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, Empty, errorText, formatBytes, Notice, Toggle } from "../ui.js";
+import { api, CopyButton, Empty, errorText, formatBytes, Notice, ON_SERVER, Toggle } from "../ui.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, TxLink } from "./catalogParts.js";
 
@@ -68,7 +68,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
           <p className="sub">
             Models on this Mac: in your Halo Catalog folder, in the folders you add in Settings (LM Studio, the Hugging Face cache, any folder)
             {ollama?.modelsDirExists ? ` and in Ollama (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other testers.
-            Files are shared where they are; nothing is copied. Sharing keeps running from the menu bar when you close this window.
+            Files are shared where they are; nothing is copied. {ON_SERVER ? "Sharing keeps running on the server when you close this page." : "Sharing keeps running from the menu bar when you close this window."}
           </p>
         </div>
       </header>
