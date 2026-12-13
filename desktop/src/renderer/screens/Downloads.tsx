@@ -198,12 +198,18 @@ export function catalogText(d: Pick<DownloadStatus, "catalog" | "source" | "phas
   return { text: `In the catalog${as}, but nobody is sharing it right now.${ask}`, on: false };
 }
 
+/** The Halo mark, small, in front of a line that is about the Halo catalog. */
+export function HaloMark() {
+  return <img className="halo-inline" src="./assets/halo-mark.svg" alt="" aria-hidden="true" />;
+}
+
 function CatalogLine({ d, onOpenModel }: { d: DownloadStatus; onOpenModel?: (filesId: string) => void }) {
   const t = catalogText(d);
   if (!t) return null;
   const id = d.catalog?.state === "listed" ? d.catalog.filesId : undefined;
   return (
     <div className="download-catalog small" data-catalog={d.catalog?.state}>
+      {d.catalog?.state === "listed" && <HaloMark />}
       <span className={t.on ? "seeders-on" : "muted"}>{t.text}</span>
       {id && onOpenModel && d.source !== "peers" && (
         <button type="button" className="link" onClick={() => onOpenModel(id)}>
