@@ -197,6 +197,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 18px}
 @media (prefers-reduced-motion:reduce){.skeleton{animation:none}.enter{animation:fade 150ms ease both}.row,.copy{transition:border-color 150ms ease,color 150ms ease}.row:active,.copy:active,.btn-get:active{transform:none}}
 @keyframes fade{from{opacity:0}}
 @media (max-width:560px){
+  /* Long licence statements and source names wrap on a phone, never run off the card. */
+  .row .meta span,.row .badge{white-space:normal;overflow-wrap:anywhere}
   .toolbar{grid-template-columns:minmax(0,1fr)}
   .brand h1{font-size:22px}
   .brand img{width:34px;height:34px}
@@ -518,7 +520,7 @@ const TERMS_NOTE = ${JSON.stringify(LICENSE_TERMS_NOTE)};
 function termsNode(e) {
   const t = e.licenseTerms;
   if (!t || !TERMS[t]) return null;
-  return h("span", { class: t === "open" ? "muted" : "terms-flag", title: TERMS_NOTE[t] }, " \u00b7 " + TERMS[t]);
+  return h("span", { class: t === "open" ? "muted" : "terms-flag", "data-terms": t, title: TERMS_NOTE[t] }, TERMS[t]);
 }
 /** Marks a hybrid torrent: BitTorrent v1 and v2 in one, with a SHA-256 hash tree whose root the manifest signs. */
 function hybridNode(t) {
@@ -537,8 +539,7 @@ function badges(e, info) {
 function licenceNode(e, info) {
   return h("span", { title: "The publisher's own signed statement of the licence. Nobody checks it." },
     h("span", { class: "muted" }, "licence (publisher's statement) "), h("b", { text: e.license }),
-    info.sourceLicense ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null,
-    termsNode(e));
+    info.sourceLicense ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null);
 }
 /** The licence text a listing pins by hash, and whether this indexer found that exact text at the source. */
 function licenceTextNode(e) {
@@ -624,6 +625,7 @@ function rowFor(e) {
       h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
       h("span", { text: size(e.totalSize) }),
       licenceNode(e, info),
+      termsNode(e),
       h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
       h("span", { text: "published " + publishedText(firstBlock(e), firstTime(e)), title: (exactTime(firstTime(e)) ? "First published " + exactTime(firstTime(e)) + ", block " : "First published at block ") + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
     ),
@@ -790,6 +792,7 @@ async function renderModel(filesId) {
       h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
       h("span", null, h("b", { text: size(e.totalSize) }), " · " + files.length + (files.length === 1 ? " file" : " files")),
       licenceNode(e, info),
+      termsNode(e),
       h("span", { class: e.seeders > 0 ? "seeded" : "" }, e.seeders + (e.seeders === 1 ? " proven seeder" : " proven seeders")),
       h("span", { title: exactTime(firstTime(e)) || null }, "published " + publishedText(firstBlock(e), firstTime(e))),
     ),
@@ -908,7 +911,7 @@ async function renderModel(filesId) {
     h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "listing hash"), h("div", { class: "help", text: LISTING_HELP + ". Not a transaction hash." })),
     h("dt", null, "publishers"), h("dd", null, (e.publishers || []).map((p) => h("div", null, addr(p)))),
     h("dt", null, "attesters"), h("dd", { text: String((e.attesters || []).length), title: "Addresses are free: attester counts are shown, never used to rank" }),
-    h("dt", null, "Licence (publisher's statement)"), h("dd", null, h("span", { text: e.license }), termsNode(e), info.sourceLicense ? h("div", { class: "help", text: "source says: " + info.sourceLicense }) : null, licenceTextNode(e), e.licenseTerms && TERMS_NOTE[e.licenseTerms] ? h("div", { class: "help", text: TERMS_NOTE[e.licenseTerms] }) : null, h("div", { class: "help", text: "Stated and signed by the publisher. Check the licence yourself before you use or share the model." })),
+    h("dt", null, "Licence (publisher's statement)"), h("dd", null, h("span", { text: e.license }), e.licenseTerms && TERMS[e.licenseTerms] ? [" \u00b7 ", termsNode(e)] : null, info.sourceLicense ? h("div", { class: "help", text: "source says: " + info.sourceLicense }) : null, licenceTextNode(e), e.licenseTerms && TERMS_NOTE[e.licenseTerms] ? h("div", { class: "help", text: TERMS_NOTE[e.licenseTerms] }) : null, h("div", { class: "help", text: "Stated and signed by the publisher. Check the licence yourself before you use or share the model." })),
   )));
 
   top.classList.add("enter");
