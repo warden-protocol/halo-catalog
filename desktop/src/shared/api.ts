@@ -436,6 +436,8 @@ export interface DownloadStatus {
   etaSeconds?: number | null;
   /** True when the download can be stopped from the Activity screen. */
   cancellable?: boolean;
+  /** A download that stopped before the end and can carry on from the data already on disk (after a restart too). */
+  resumable?: boolean;
   /** Whether these files are in the catalog, and whether anyone is sharing them now. Absent until asked. */
   catalog?: DownloadCatalogStatus;
 }
@@ -732,6 +734,10 @@ export interface HaloModelsApi {
   cancelDownload(id: string): Promise<void>;
   /** Remove finished and failed downloads from the list. */
   clearDownloads(): Promise<DownloadStatus[]>;
+  /** Carry on an unfinished download from what is already on disk. Returns the list as it is now. */
+  resumeDownload(id: string): Promise<DownloadStatus[]>;
+  /** Forget an unfinished download and delete its partial data. Returns the list as it is now. */
+  removeDownload(id: string): Promise<DownloadStatus[]>;
   /** Re-run the router port opening and the reachability test. */
   checkReach(): Promise<Reachability>;
   /** Search Hugging Face (empty query: popular models). A pasted repo id or link comes back as `ref`. */
@@ -800,6 +806,8 @@ export const IPC = {
   transferStats: "hm:transfer-stats",
   cancelDownload: "hm:cancel-download",
   clearDownloads: "hm:clear-downloads",
+  resumeDownload: "hm:resume-download",
+  removeDownload: "hm:remove-download",
   vouch: "hm:vouch",
   vouchEvent: "hm:vouch-event",
   addSource: "hm:add-source",

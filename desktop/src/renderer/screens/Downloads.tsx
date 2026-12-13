@@ -69,7 +69,28 @@ export function NetPanel({ active, totalLeft }: { active: number; totalLeft: num
   );
 }
 
-export function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatus; onOpenModels?: () => void; onOpenModel?: (filesId: string) => void }) {
+export function DownloadRow({
+  d,
+  onOpenModels,
+  onOpenModel,
+  onResume,
+  onRemove,
+}: {
+  d: DownloadStatus;
+  onOpenModels?: () => void;
+  onOpenModel?: (filesId: string) => void;
+  /** For an unfinished download: carry on, or delete its partial data. */
+  onResume?: (id: string) => Promise<void>;
+  onRemove?: (id: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState<"resume" | "remove" | null>(null);
+  const act = (what: "resume" | "remove", run: (id: string) => Promise<void>) => {
+    setBusy(what);
+    setError(null);
+    run(d.filesId)
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setBusy(null));
+  };
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const running = isActive(d);
@@ -83,7 +104,8 @@ export function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatu
     if (eta) details.push(eta);
     if (d.source === "peers") details.push(`${d.peers} peer${d.peers === 1 ? "" : "s"}`);
   } else {
-    if (d.total > 0) details.push(formatBytes(d.phase === "done" ? d.total : d.downloaded));
+    if (d.resumable && d.total > 0) details.push(`${formatBytes(d.downloaded)} of ${formatBytes(d.total)} downloaded`);
+    else if (d.total > 0) details.push(formatBytes(d.phase === "done" ? d.total : d.downloaded));
     if (d.finishedAt) details.push(timeAgo(Math.floor(d.finishedAt / 1000)));
     if (d.phase === "done" && d.startedAt && d.finishedAt && d.finishedAt > d.startedAt && d.total > 0) {
       details.push(`avg ${formatRate(d.total / ((d.finishedAt - d.startedAt) / 1000))}`);
@@ -95,7 +117,7 @@ export function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatu
         <div className="row-title">
           <span className="model-name">{d.name}</span>
           {d.source && <span className="pill">{SOURCE_LABEL[d.source]}</span>}
-          <span className={`pill ${d.phase === "done" ? "pill-teal" : ""} ${d.phase === "error" ? "pill-err" : ""}`}>{PHASE_LABEL[d.phase]}</span>
+          <span className={`pill ${d.phase === "done" ? "pill-teal" : ""} ${d.phase === "error" && !d.resumable ? "pill-err" : ""}`}>{d.resumable ? "Not finished" : PHASE_LABEL[d.phase]}</span>
         </div>
         {running && (
           <div className="download-bar">
@@ -108,7 +130,7 @@ export function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatu
           {d.destination ? ` · to ${d.destination}` : ""}
         </div>
         <CatalogLine d={d} onOpenModel={onOpenModel} />
-        {d.phase === "error" && d.message && d.message !== "Cancelled" && <div className="small err">{d.message}</div>}
+        {d.phase === "error" && d.message && d.message !== "Cancelled" && <div className={d.resumable ? "small muted" : "small err"}>{d.message}</div>}
         {d.phase === "done" && d.message && <div className="small muted">{d.message}</div>}
         {d.warning && <Notice tone="warn">{d.warning}</Notice>}
         {d.note && d.phase !== "error" && <Notice tone="info">{d.note}</Notice>}
@@ -131,6 +153,16 @@ export function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatu
             }}
           >
             {stopping ? "Stopping…" : "Cancel"}
+          </button>
+        )}
+        {d.resumable && onResume && (
+          <button type="button" className="btn btn-small" data-action="resume" disabled={busy !== null} onClick={() => act("resume", onResume)}>
+            {busy === "resume" ? "Resuming…" : "Resume"}
+          </button>
+        )}
+        {d.resumable && onRemove && (
+          <button type="button" className="btn btn-ghost btn-small" data-action="remove" disabled={busy !== null} title="Deletes what was downloaded so far" onClick={() => act("remove", onRemove)}>
+            {busy === "remove" ? "Removing…" : "Remove"}
           </button>
         )}
         {d.phase === "done" && d.runCommand && <CopyButton text={d.runCommand} label="Copy run command" />}

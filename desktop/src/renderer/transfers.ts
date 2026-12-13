@@ -3,7 +3,7 @@ import { TRANSFER_HISTORY_SECONDS, type DownloadStatus, type TransferSample, typ
 import { api } from "./ui.js";
 
 /** Every download this session, kept up to date from the main process (survives switching screens). */
-export function useDownloads(): { list: DownloadStatus[]; clear: () => void } {
+export function useDownloads(): { list: DownloadStatus[]; clear: () => void; resume: (id: string) => Promise<void>; remove: (id: string) => Promise<void> } {
   const [byId, setById] = useState<Record<string, DownloadStatus>>({});
   useEffect(() => {
     let alive = true;
@@ -17,8 +17,11 @@ export function useDownloads(): { list: DownloadStatus[]; clear: () => void } {
     };
   }, []);
   const list = Object.values(byId).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  const replace = (all: DownloadStatus[]) => setById(Object.fromEntries(all.map((d) => [d.filesId, d])));
   return {
     list,
+    resume: (id) => api().resumeDownload(id).then(replace),
+    remove: (id) => api().removeDownload(id).then(replace),
     clear: () =>
       void api()
         .clearDownloads()
