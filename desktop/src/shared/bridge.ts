@@ -1,4 +1,4 @@
-import { IPC, type DownloadStatus, type HaloModelsApi, type LocalModel, type VouchStatus } from "./api.js";
+import { IPC, type DownloadStatus, type HaloModelsApi, type LocalModel, type UpdateStatus, type VouchStatus } from "./api.js";
 
 /**
  * The interface's API as named, argument-normalising calls over some transport: Electron IPC in
@@ -54,6 +54,11 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   transferStats: () => invoke(IPC.transferStats),
   cancelDownload: (id) => invoke(IPC.cancelDownload, String(id)),
   clearDownloads: () => invoke(IPC.clearDownloads),
+  updateStatus: () => invoke(IPC.updateStatus),
+  checkUpdate: () => invoke(IPC.checkUpdate),
+  installUpdate: () => invoke(IPC.installUpdate),
+  openRelease: () => invoke(IPC.openRelease),
+  onUpdate: (cb) => subscribe<UpdateStatus>(IPC.updateEvent, cb),
   resumeDownload: (id) => invoke(IPC.resumeDownload, String(id)),
   removeDownload: (id) => invoke(IPC.removeDownload, String(id)),
   vouch: (filesId, manifestHash) => invoke(IPC.vouch, String(filesId), String(manifestHash)),

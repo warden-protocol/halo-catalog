@@ -329,6 +329,17 @@ To use it, add its address in the app's Settings, or in `HALO_MODELS_INDEXERS` f
 
 **How indexers stay in step.** They don't talk to each other. Each one reads the same events from Base and applies the same rules, so each arrives at the same catalog on its own, and the `fingerprint` in `/health` lets anyone see that they did. Two things are not on the chain and are sent by the apps to every indexer they are set to use: which seeders are online (signed seed claims, repeated every few minutes) and `.torrent` files. So a new indexer has the whole catalog as soon as it has read the chain, but it only counts the seeders whose apps know its address. Each indexer also makes its own spot checks and its own source checks; those results are its own observations, not shared state. The one time an indexer reads from another is a snapshot start, and then it checks the snapshot's signatures, its transactions and a second indexer's fingerprint.
 
+## Updates
+
+Both packaged builds look for a newer version once a day, and once shortly after they start. The look is one request to GitHub for this repository's latest published release. Nothing about the install is sent with it, and it can be switched off in Settings (or with `HALO_CATALOG_UPDATE_CHECK=0`).
+
+- **The Mac app** downloads the new version in the background and installs it the next time the app quits, or at once from "Restart to update". macOS only installs an update signed by the same developer as the running app.
+- **The server build** shows a notice with a link to the release. A container is replaced, not patched: load or pull the new image and start the container again with the same volumes.
+
+This only works for releases people can reach: the repository (or at least its releases) has to be public, and a draft release is never offered.
+
+A release that the Mac app can update to needs these files from `desktop/out/` attached, with their names unchanged: `Halo-Catalog-<version>-mac-arm64.zip` and `latest-mac.yml`. The `.dmg` is for first installs. The tag must be `v<version>`.
+
 ## Documents
 
 - [VERIFY.md](VERIFY.md): check a listing yourself, step by step, with `cast`, `curl`, `jq` and `shasum`.

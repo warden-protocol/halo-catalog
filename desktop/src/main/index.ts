@@ -9,6 +9,8 @@ import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
+import electronUpdater from "electron-updater";
+import { UpdateWatch } from "./updates.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererFile = join(here, "../renderer/index.html");
@@ -283,8 +285,61 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown) {
   });
 }
 
+/**
+ * Updates: the shared daily look finds a newer release; this app then downloads it in the
+ * background and installs it on the next restart (or at once, when asked). macOS only installs an
+ * update signed by the same developer as the running app, so a tampered download is refused.
+ * Only the installed app does any of this; a dev or test run never looks.
+ *
+ * HALO_CATALOG_UPDATE_BASE points both the look (<base>/release.json) and the download at
+ * another https or loopback address, for testing an update before a release is published.
+ */
+function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnType<UpdateWatch["status"]>; check(): ReturnType<UpdateWatch["check"]>; install(): void } {
+  const { autoUpdater } = electronUpdater;
+  const log = (m: string) => console.error(`[updates] ${m}`);
+  const base = /^(https:\/\/|http:\/\/127\.0\.0\.1[:/])/.test(process.env.HALO_CATALOG_UPDATE_BASE ?? "") ? process.env.HALO_CATALOG_UPDATE_BASE!.replace(/\/+$/, "") : null;
+  const watch: UpdateWatch = new UpdateWatch({
+    current: app.getVersion(),
+    enabled: () => settings.get().checkForUpdates !== false,
+    onChange: (s) => send(IPC.updateEvent, s),
+    ...(base ? { feed: `${base}/release.json` } : {}),
+    log,
+    onAvailable: () => {
+      if (!app.isPackaged) return;
+      watch.set("downloading");
+      // A release without the Mac update files, or a failed download: the notice keeps its link.
+      autoUpdater.checkForUpdates().catch((err: Error) => {
+        log(err.message);
+        watch.set("available");
+      });
+    },
+  });
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.allowDowngrade = false;
+  autoUpdater.logger = null;
+  if (base) autoUpdater.setFeedURL({ provider: "generic", url: base });
+  autoUpdater.on("update-downloaded", () => watch.set("ready"));
+  autoUpdater.on("update-not-available", () => watch.status().state === "downloading" && watch.set("available"));
+  autoUpdater.on("error", (err: Error) => {
+    log(err.message);
+    if (watch.status().state === "downloading") watch.set("available");
+  });
+  if (app.isPackaged) watch.start();
+  return {
+    status: () => watch.status(),
+    check: () => (app.isPackaged ? watch.check() : Promise.resolve(watch.status())),
+    install: () => {
+      // Stop sharing cleanly first; then quit for real (not the keep-running-in-the-menu-bar path) and install.
+      quitting = true;
+      void core.stop().finally(() => autoUpdater.quitAndInstall());
+    },
+  };
+}
+
 function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore) {
   registerHandlers(handle, core, settings, wallet, tokens, {
+    updates: startUpdates(core, settings),
     version: () => app.getVersion(),
     chooseFolder,
     confirm: confirmNative,
