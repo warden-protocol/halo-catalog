@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { DownloadStatus, TransferStats } from "../shared/api.js";
+import { useEffect, useState } from "react";
+import { TRANSFER_HISTORY_SECONDS, type DownloadStatus, type TransferSample, type TransferStats } from "../shared/api.js";
 import { api } from "./ui.js";
 
 /** Every download this session, kept up to date from the main process (survives switching screens). */
@@ -26,18 +26,15 @@ export function useDownloads(): { list: DownloadStatus[]; clear: () => void } {
   };
 }
 
-export const HISTORY_SECONDS = 90;
+export const HISTORY_SECONDS = TRANSFER_HISTORY_SECONDS;
+export type { TransferSample };
 
-export interface TransferSample {
-  down: number;
-  up: number;
-}
-
-/** Network totals polled once a second, with the last 90 seconds for the graph. */
+/**
+ * Network totals polled once a second, with the last 90 seconds for the graph. The history and
+ * the peaks come from the engine, so they are complete the moment a screen opens.
+ */
 export function useTransferStats(): { stats: TransferStats | null; history: TransferSample[]; peakDown: number; peakUp: number } {
   const [stats, setStats] = useState<TransferStats | null>(null);
-  const history = useRef<TransferSample[]>([]);
-  const peaks = useRef({ down: 0, up: 0 });
   useEffect(() => {
     let alive = true;
     const tick = () =>
@@ -45,8 +42,6 @@ export function useTransferStats(): { stats: TransferStats | null; history: Tran
         .transferStats()
         .then((s) => {
           if (!alive) return;
-          history.current = [...history.current, { down: s.downloadRate, up: s.uploadRate }].slice(-HISTORY_SECONDS);
-          peaks.current = { down: Math.max(peaks.current.down, s.downloadRate), up: Math.max(peaks.current.up, s.uploadRate) };
           setStats(s);
         }, () => {});
     void tick();
@@ -56,7 +51,7 @@ export function useTransferStats(): { stats: TransferStats | null; history: Tran
       window.clearInterval(t);
     };
   }, []);
-  return { stats, history: history.current, peakDown: peaks.current.down, peakUp: peaks.current.up };
+  return { stats, history: stats?.history ?? [], peakDown: stats?.peakDownload ?? 0, peakUp: stats?.peakUpload ?? 0 };
 }
 
 /** Decimal units (1 MB/s = 1,000,000 bytes/s), the same as the speed limit settings. */

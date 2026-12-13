@@ -538,6 +538,13 @@ async function run(win) {
   const t = await js("window.haloModels.transferStats()");
   assert.equal(typeof t.downloadRate, "number");
   assert.equal(typeof t.uploadRate, "number");
+  // The graph's history comes from the main process, so it is there when the screen opens again.
+  assert.ok(Array.isArray(t.history) && t.history.length >= 1, "speed history kept outside the screen");
+  await js("document.querySelector('[data-tab=settings]').click()");
+  await sleep(2200);
+  await js("document.querySelector('[data-tab=downloads]').click()");
+  const t2 = await js("window.haloModels.transferStats()");
+  assert.ok(t2.history.length >= t.history.length + 1, "history kept growing while another screen was open");
   assert.deepEqual(await js("window.haloModels.clearDownloads().then((l) => Array.isArray(l))"), true);
   assert.match(await js("window.haloModels.cancelDownload('nope').then(() => 'ok', (e) => e.message)"), /can't be stopped/);
   if (process.env.SMOKE_SHOT) {
