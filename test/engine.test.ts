@@ -234,6 +234,38 @@ test("TransmissionEngine: session-id dance, basic auth, add with metainfo, verif
     });
     await assert.rejects(failing.seed(bt.torrent, a.dir), /does not verify/);
     assert.equal(calls.slice(-1)[0]!.method, "torrent-remove");
+
+    // 0% verified: told apart by asking Transmission whether it can see the folder at all.
+    const { EngineCannotReadError } = await import("../src/engine/transmission.js");
+    let freeSpace: (path: string) => unknown = () => ({ result: "success", arguments: { path: a.dir, "size-bytes": -1 } });
+    server.removeAllListeners("request");
+    server.on("request", async (req, res) => {
+      let body = "";
+      for await (const c of req) body += c;
+      if (req.headers["x-transmission-session-id"] !== "s2") return void res.writeHead(409, { "X-Transmission-Session-Id": "s2" }).end();
+      const call = JSON.parse(body);
+      calls.push(call);
+      const torrents = [{ id: 1, hashString: bt.infohash, percentDone: 0, status: 0, error: 0, errorString: "" }];
+      if (call.method === "free-space") return void res.writeHead(200).end(JSON.stringify(freeSpace(call.arguments.path)));
+      res.writeHead(200).end(JSON.stringify({ result: "success", arguments: call.method === "torrent-add" ? { "torrent-duplicate": { hashString: bt.infohash } } : { torrents } }));
+    });
+    // an older Transmission answers -1, a newer one answers with an error: both mean "not there"
+    for (const answer of [() => ({ result: "success", arguments: { "size-bytes": -1 } }), () => ({ result: "No such file or directory" })]) {
+      freeSpace = answer;
+      calls.length = 0;
+      await assert.rejects(failing.seed(bt.torrent, a.dir), (err: Error) => err instanceof EngineCannotReadError && /can't see the folder/.test(err.message) && err.message.includes(a.dir) && !/does not verify/.test(err.message));
+      assert.equal(calls.slice(-1)[0]!.method, "torrent-remove", "nothing is left behind in Transmission");
+      // known to Transmission from an earlier try: pointed at the folder asked for now, before verifying
+      const moved = calls.find((c) => c.method === "torrent-set-location")!;
+      assert.deepEqual([moved.arguments.location, moved.arguments.move], [a.dir, false]);
+      assert.ok(calls.findIndex((c) => c.method === "torrent-set-location") < calls.findIndex((c) => c.method === "torrent-verify"));
+    }
+    // it sees the folder, the file is whole here, and it still read nothing: a link it can't follow
+    freeSpace = () => ({ result: "success", arguments: { "size-bytes": 1e9 } });
+    await assert.rejects(failing.seed(bt.torrent, a.dir), (err: Error) => err instanceof EngineCannotReadError && /can't read/.test(err.message) && /link to the model file/.test(err.message));
+    // the file really isn't there: the plain message, not a guess about folders
+    const nowhere = await mkdtemp(join(tmpdir(), "halo-engine-none-"));
+    await assert.rejects(failing.seed(bt.torrent, nowhere), (err: Error) => !(err instanceof EngineCannotReadError) && /missing or does not verify \(0%\)/.test(err.message));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));

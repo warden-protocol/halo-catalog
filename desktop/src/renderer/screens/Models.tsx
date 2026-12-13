@@ -60,6 +60,16 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
     }
   };
 
+  // Already switched on and published or listed: start it again, without the publish panel.
+  const retryShare = async (m: LocalModel) => {
+    setError(null);
+    try {
+      setModels(await api().setShare({ name: m.id, on: true, license: chosenLicence[m.id] }));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   return (
     <section className="screen" id="models">
       <header className="screen-head">
@@ -83,7 +93,8 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
       )}
       <ul className="list" data-testid="model-list">
         {models?.map((m) => {
-          const on = m.shareState !== "off" && m.shareState !== "error";
+          // A share that failed but is tried again by itself is still switched on.
+          const on = m.shareState !== "off" && (m.shareState !== "error" || m.shareRetrying === true);
           return (
             <li key={m.id} className="row model-row" data-model={m.id}>
               <div className="row-main">
@@ -99,7 +110,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                   {m.fileCount > 1 ? ` · ${m.fileCount} files` : ""}
                 </div>
                 <div className="row-sub">
-                  <StatusLine m={m} />
+                  <StatusLine m={m} onRetry={() => void retryShare(m)} />
                 </div>
                 {m.officialSource && (
                   <div className="row-sub small" data-official-source>
@@ -270,7 +281,7 @@ function ChainLine({ m }: { m: LocalModel }) {
   );
 }
 
-function StatusLine({ m }: { m: LocalModel }) {
+function StatusLine({ m, onRetry }: { m: LocalModel; onRetry: () => void }) {
   if (m.notShareable) return <span className="muted">Can't be shared: {m.notShareable}</span>;
   switch (m.shareState) {
     case "off":
@@ -290,7 +301,16 @@ function StatusLine({ m }: { m: LocalModel }) {
         </span>
       );
     case "error":
-      return <span className="err">{m.shareMessage ?? "Something went wrong."}</span>;
+      if (!m.shareRetrying) return <span className="err">{m.shareMessage ?? "Something went wrong."}</span>;
+      return (
+        <span className="err" data-share-retrying>
+          Not sharing yet. {m.shareMessage ?? "Something went wrong."}{" "}
+          <span className="muted">Halo Catalog tries again by itself every few minutes.</span>{" "}
+          <button type="button" className="link" data-action="retry-share" onClick={onRetry}>
+            Try now
+          </button>
+        </span>
+      );
     case "needs-gas":
       return <span className="warn">{m.shareMessage}</span>;
     default:

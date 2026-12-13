@@ -6,9 +6,9 @@
  * The package source is bundled into dist/main by esbuild (scripts/build.cjs), and its
  * npm dependencies are mirrored in desktop/package.json so electron-builder ships them.
  */
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { writeFileAtomic } from "../../../src/atomic.js";
-import { mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
@@ -171,6 +171,8 @@ export interface CoreOptions {
   confirmSpend?: (req: SpendRequest) => Promise<boolean>;
   /** How often a listing this app just published is looked for on the indexers (tests shorten it). Default 10 s. */
   listingPollMs?: number;
+  /** First wait before a failed share is tried again (it doubles, up to five minutes; tests shorten it). Default 30 s. */
+  shareRetryMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -257,7 +259,14 @@ interface ShareEntry {
   infohashes: string[];
   /** The publish transaction this app sent for it (shown until the indexer lists it). */
   sentTx?: ChainTxView | null;
+  /** In "error": this app tries again by itself. */
+  retrying?: boolean;
 }
+
+/** Inside the download folder: the links an outside engine seeds through. Dot-named, so no model scan reads it. */
+const SEED_LINKS_FOLDER = ".halo-seed-links";
+const SHARE_RETRY_MS = 30_000;
+const SHARE_RETRY_MAX_MS = 5 * 60_000;
 
 /** Gas a publish needs, generously: the manifest JSON goes on-chain as calldata. */
 const PUBLISH_GAS_ALLOWANCE = 1_500_000n;
@@ -335,7 +344,9 @@ export class Core {
   private readonly log: (msg: string) => void;
   private readonly hashCache: HashCache;
   private hashCacheLoaded: Promise<unknown>;
-  private readonly linkDir: string;
+  /** Where seeding links go with the built-in engine: this app's own data folder. */
+  private readonly ownLinkDir: string;
+  private shareRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>();
   private readonly recordsFile: string;
   private records = new Map<string, GgufRecord>();
   private recordsLoaded: Promise<void>;
@@ -382,7 +393,7 @@ export class Core {
     this.unfinishedLoaded = this.loadUnfinished();
     this.hashCache = new HashCache(join(opts.dataDir, "gguf-hashes.json"));
     this.hashCacheLoaded = this.hashCache.load();
-    this.linkDir = join(opts.dataDir, "seed-links");
+    this.ownLinkDir = join(opts.dataDir, "seed-links");
     this.recordsFile = join(opts.dataDir, "gguf-installs.json");
     this.upstreamFile = join(opts.dataDir, "upstream-checks.json");
     this.provenance = new ProvenanceStore(join(opts.dataDir, "sources.json"));
@@ -754,6 +765,7 @@ export class Core {
         inCatalog: listed !== null,
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
+        shareRetrying: share?.state === "error" && share.retrying === true,
       });
     }
     const { models } = await this.folderModels();
@@ -775,6 +787,7 @@ export class Core {
         inCatalog: filesId ? inCatalog.has(filesId.toLowerCase()) : false,
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
+        shareRetrying: share?.state === "error" && share.retrying === true,
       });
     }
     for (const rm of (await this.folderModels()).repos) {
@@ -796,6 +809,7 @@ export class Core {
         inCatalog: filesId ? inCatalog.has(filesId.toLowerCase()) : false,
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
+        shareRetrying: share?.state === "error" && share.retrying === true,
       });
     }
     // Where each model came from (confirmed only), and whether its listing could gain its official source.
@@ -1549,6 +1563,46 @@ export class Core {
 
   // ── Sharing ─────────────────────────────────────────────────────────────
 
+  /**
+   * The folder that holds the "sha256-<hex>" links files are seeded through. The built-in engine
+   * reads this app's own data folder. An outside engine (Transmission) may run with another view
+   * of the disk and never sees that folder, so its links go inside the download folder: the one
+   * place it must reach anyway, to download.
+   */
+  private async seedLinkDir(): Promise<string> {
+    if (this.opts.settings().engine.kind !== "transmission") return this.ownLinkDir;
+    const dir = join(this.downloadDir(), SEED_LINKS_FOLDER);
+    try {
+      await mkdir(dir, { recursive: true });
+      await access(dir, constants.W_OK);
+      return dir;
+    } catch (err) {
+      this.log(`seeding links: can't use ${dir} (${(err as Error).message}); using ${this.ownLinkDir}`);
+      return this.ownLinkDir;
+    }
+  }
+
+  /** A share that failed for a reason that can pass (the engine can't read a folder, is unreachable, the listing isn't indexed yet) is tried again by itself. */
+  private scheduleShareRetry(id: string): void {
+    if (this.stopped) return;
+    const prev = this.shareRetries.get(id);
+    if (prev) clearTimeout(prev.timer);
+    const attempt = (prev?.attempt ?? 0) + 1;
+    const delay = Math.min(SHARE_RETRY_MAX_MS, (this.opts.shareRetryMs ?? SHARE_RETRY_MS) * 2 ** (attempt - 1));
+    const timer = setTimeout(() => {
+      if (this.stopped || this.shares.get(id)?.state !== "error") return void this.shareRetries.delete(id);
+      void this.startSharing(id, true);
+    }, delay);
+    timer.unref?.();
+    this.shareRetries.set(id, { timer, attempt });
+  }
+
+  private cancelShareRetry(id: string): void {
+    const r = this.shareRetries.get(id);
+    if (r) clearTimeout(r.timer);
+    this.shareRetries.delete(id);
+  }
+
   private setShareState(name: string, patch: Partial<ShareEntry>) {
     const prev = this.shares.get(name) ?? { state: "off" as ShareState, message: null, filesId: null, infohashes: [] };
     this.shares.set(name, { ...prev, ...patch });
@@ -1779,8 +1833,8 @@ export class Core {
           uploadTimeoutMs: 90_000,
           beforeSend: async (signed) =>
             this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
-          ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
-          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
+          ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
+          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
         this.log(r.reused ? `${src.name} was already published by this wallet${r.txHash ? ` (tx ${r.txHash})` : ""}; nothing sent` : `published ${src.name} tx ${r.txHash}`);
         // Sharing starts from this signed listing at once; the indexers list it once Base has finalised the block.
@@ -1878,8 +1932,8 @@ export class Core {
           uploadTimeoutMs: 90_000,
           beforeSend: async (signed) =>
             this.confirmSpend({ kind: "source", title: (where) => `Publish the source of "${signed.body.name}" ${where}?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
-          ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: this.linkDir } } : {}),
-          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: this.linkDir, upstream: toRepoUpstream(source) } } : {}),
+          ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
+          ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
         if (r.signed.body.filesId.toLowerCase() !== filesId.toLowerCase()) throw new Error("The files changed while publishing.");
         this.log(`added source ${upstreamLabel(source)} to ${canon.name}: tx ${r.txHash}`);
@@ -1970,26 +2024,29 @@ export class Core {
   }
 
   /** Seed one model that the catalog already knows, in place (Ollama blobs, or the folder through symlinks). */
-  private async startSharing(id: string): Promise<void> {
+  private async startSharing(id: string, retry = false): Promise<void> {
     const real = this.indexer();
     if (!real) return;
+    // A try the person asked for starts the waiting times over; an automatic one keeps counting.
+    if (!retry) this.cancelShareRetry(id);
     await this.ownListingsLoaded;
     const { api: indexer, local } = this.withOwnListings(real);
-    this.setShareState(id, { state: "starting", message: "Starting to share…" });
+    this.setShareState(id, { state: "starting", message: "Starting to share…", retrying: false });
     try {
       const engine = await this.getEngine();
       const src = await this.shareSource(id);
       let seedable: SeedableModel | null;
       if (src.kind === "repo") {
         await this.hashCacheLoaded;
-        seedable = await seedableRepo(src.repo, this.hashCache, indexer, this.linkDir, (m) => this.log(m));
+        seedable = await seedableRepo(src.repo, this.hashCache, indexer, await this.seedLinkDir(), (m) => this.log(m));
       } else if (src.kind === "files" && src.folder) {
-        seedable = await seedableFiles(id, await this.filesInputs(src), indexer, this.linkDir, (m) => this.log(m));
+        seedable = await seedableFiles(id, await this.filesInputs(src), indexer, await this.seedLinkDir(), (m) => this.log(m));
       } else {
         seedable = await seedableOllamaModel(this.root, src.name, indexer, (m) => this.log(m));
       }
       if (!seedable) {
-        this.setShareState(id, { state: "error", message: "The network doesn't list this model yet. Try again in a minute." });
+        this.scheduleShareRetry(id);
+        this.setShareState(id, { state: "error", message: "The network doesn't list this model yet.", retrying: true });
         return;
       }
       const infohashes: string[] = [];
@@ -2013,12 +2070,15 @@ export class Core {
       }
       // Seeded from a listing published here that the indexers haven't read yet: say so, and keep sharing.
       const waiting = local.has(seedable.filesId.toLowerCase());
+      this.cancelShareRetry(id);
       this.setShareState(id, { state: "sharing", message: waiting ? WAITING_FOR_FINALITY : null, filesId: seedable.filesId, infohashes });
       if (waiting) this.watchListing(id, seedable.filesId);
       await this.announce();
       this.ensureAnnounceLoop();
     } catch (err) {
-      this.setShareState(id, { state: "error", message: shortError(err) });
+      // Still switched on: the cause (a folder the engine can't see, an engine that isn't running) can be fixed without touching this app.
+      this.scheduleShareRetry(id);
+      this.setShareState(id, { state: "error", message: friendlyEngineError(shortError(err), this.opts.settings()), retrying: true });
     }
   }
 
@@ -2106,6 +2166,7 @@ export class Core {
   async unshare(name: string): Promise<void> {
     const entry = this.shares.get(name);
     this.shares.delete(name);
+    this.cancelShareRetry(name);
     const watcher = this.listingWatchers.get(name);
     if (watcher) clearTimeout(watcher);
     this.listingWatchers.delete(name);
@@ -2902,6 +2963,8 @@ export class Core {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    for (const r of this.shareRetries.values()) clearTimeout(r.timer);
+    this.shareRetries.clear();
     for (const t of this.listingWatchers.values()) clearTimeout(t);
     this.listingWatchers.clear();
     if (this.announceTimer) clearInterval(this.announceTimer);
