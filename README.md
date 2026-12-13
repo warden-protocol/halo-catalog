@@ -80,7 +80,7 @@ flowchart TB
 - **Each whole file is hashed when it is complete** and compared with the SHA-256 in the listing. A file that differs by one byte is thrown away and never reaches your models folder.
 - **So it doesn't matter who sends the bytes.** The people sharing are never trusted; the hash is.
 
-**What that does and doesn't prove.** It proves you received exactly the files the listing describes. It does not prove the listing describes what its name says: anyone can publish a listing. That is what the two marks are for: "Matches <source>" means your machine confirmed the files are byte-identical to the source the listing names, and "Verified" means an address you trust published or vouched for it. Neither is a safety review. See [Trust, verification and abuse resistance](#trust-verification-and-abuse-resistance).
+**What that does and doesn't prove.** It proves you received exactly the files the listing describes. It does not prove the listing describes what its name says: anyone can publish a listing. That is what the two marks are for: "Matches" followed by the source's name means your machine confirmed the files are byte-identical to the source the listing names, and "Verified" means an address you trust published or vouched for it. Neither is a safety review. See [Trust, verification and abuse resistance](#trust-verification-and-abuse-resistance).
 
 The sections from [How it works in detail](#how-it-works-in-detail) on go through each part.
 
