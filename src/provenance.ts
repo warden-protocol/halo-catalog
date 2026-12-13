@@ -173,6 +173,38 @@ export async function matchHfFiles(repo: string, revision: string, files: Array<
   }
 }
 
+/** The fingerprints a Hugging Face repo publishes for its large files, at its main branch. */
+export type HfRepoFingerprints =
+  | { state: "ok"; files: Array<{ path: string; sha256: string; size: number | null }> }
+  | { state: "limited" }
+  | { state: "unreachable" };
+
+/** One request: every large file of a repo with its SHA-256. Nothing is downloaded. */
+export async function hfRepoFingerprints(repo: string, opts: ConfirmOptions = {}): Promise<HfRepoFingerprints> {
+  if (!HF_REPO.test(repo)) return { state: "unreachable" };
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(`${HF_ORIGIN}/api/models/${repo}/revision/main?blobs=true`, {
+      headers: { accept: "application/json", ...hfAuthHeaders(opts.hfToken) },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { state: res.status === 429 ? "limited" : "unreachable" };
+    }
+    const json = (await res.json()) as { siblings?: Array<{ rfilename?: string; lfs?: { sha256?: string; size?: number } }> };
+    if (!Array.isArray(json.siblings)) return { state: "unreachable" };
+    const files: Array<{ path: string; sha256: string; size: number | null }> = [];
+    for (const s of json.siblings.slice(0, 5000)) {
+      const sha = s?.lfs?.sha256?.toLowerCase();
+      if (!sha || !SHA.test(sha) || typeof s.rfilename !== "string") continue;
+      files.push({ path: s.rfilename.slice(0, 500), sha256: sha, size: typeof s.lfs?.size === "number" ? s.lfs.size : null });
+    }
+    return { state: "ok", files };
+  } catch {
+    return { state: "unreachable" };
+  }
+}
+
 /**
  * Do these files (GGUF weights and projectors, by SHA-256 and size) all exist in this Hugging Face
  * repo at `revision`? Returns the upstream pinned to that commit only when every file matches;

@@ -435,6 +435,79 @@ async function main() {
     assert.equal((await ask({ sha256: sha("5e") })).state, "unknown");
   });
 
+  await check("get a model: search results and sizes say which are already in the catalog", async () => {
+    const { createServer } = await import("node:http");
+    const sha = (c: string) => c.repeat(32);
+    const id = (c: string) => `0x${c.repeat(32)}`;
+    const entry = (filesId: string, name: string, more: object) => ({ filesId, name, license: "mit", licenseRedistributable: true, totalSize: 1, manifestHash: id("9"), publishers: [B], attesters: [B], upstreamVerified: true, seeders: 0, ...more });
+    const catalog = [
+      entry(id("f1"), "tiny-q4", { upstream: "huggingface:Lab/Tiny-GGUF" }),
+      entry(id("f2"), "tiny-q8", { upstream: "huggingface:lab/tiny-gguf", upstreamVerified: null }),
+      entry(id("b1"), "claims-other", { upstream: "huggingface:lab/other-gguf", upstreamVerified: false }),
+      entry(id("c1"), "withdrawn", { upstream: "huggingface:lab/gone-gguf", revoked: true }),
+      entry(id("d1"), "from-ollama", { upstream: "ollama:lab/tiny-gguf" }),
+    ];
+    const server = createServer((req, res) => {
+      const json = (code: number, body: unknown) => void res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+      const url = (req.url ?? "").split("?")[0]!;
+      if (url === "/health") return json(200, { ok: true, chainId: 8453, syncedBlock: 1 });
+      if (url === "/catalog") return json(200, catalog);
+      if (url === `/files/${sha("7f")}`) return json(200, [{ sha256: sha("7f"), filesId: id("f1"), manifestHash: id("9"), name: "tiny-q4", kind: "files", publisher: B, path: "tiny.Q4_K_M.gguf", revoked: false }]);
+      if (url.startsWith("/files/")) return json(200, []);
+      if (url === `/models/${id("f1")}`) return json(200, { entry: catalog[0], manifests: [{ body: { files: [{ path: "tiny.Q4_K_M.gguf", sha256: sha("7f"), size: 3_000_000_000 }, { path: "config.json", sha256: sha("6d"), size: 900 }] } }], seeders: [], torrents: [] });
+      const other = catalog.find((e) => url === `/models/${e.filesId}`);
+      if (other) return json(200, { entry: other, manifests: [], seeders: [], torrents: [] });
+      json(404, { error: "unknown" });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    settings.indexers = [`http://127.0.0.1:${(server.address() as { port: number }).port}`];
+    try {
+      // Search: listings that name the repository count, whatever the case; a failed source check, a withdrawn listing and another source don't.
+      // A listing that names no source is still found, by the fingerprint of a weight file the repository publishes.
+      // A small file two repositories share (a config) never links them.
+      const big = 3_000_000_000;
+      const repos: Record<string, unknown[]> = {
+        "lab/Tiny-GGUF": [{ rfilename: "Tiny-Q4_K_M.gguf", lfs: { sha256: sha("7f"), size: big } }, { rfilename: "Tiny-Q8_0.gguf", lfs: { sha256: sha("8e"), size: big } }],
+        "someone/Renamed-GGUF": [{ rfilename: "sub/renamed.Q4_K_M.gguf", lfs: { sha256: sha("7f"), size: big } }, { rfilename: "config.json", lfs: { sha256: sha("6d"), size: 900 } }],
+        "lab/never-listed": [{ rfilename: "x-Q4_K_M.gguf", lfs: { sha256: sha("5c"), size: big } }, { rfilename: "config.json", lfs: { sha256: sha("6d"), size: 900 } }],
+      };
+      const realFetch = globalThis.fetch;
+      const asked: string[] = [];
+      globalThis.fetch = (async (u: unknown, init?: RequestInit) => {
+        const hf = /^https:\/\/huggingface\.co\/api\/models\/(.+)\/revision\/main\?blobs=true$/.exec(String(u));
+        if (!hf) return realFetch(u as string, init);
+        asked.push(hf[1]!);
+        return hf[1]! in repos ? Response.json({ sha: "a".repeat(40), siblings: repos[hf[1]!] }) : new Response("", { status: 404 });
+      }) as typeof fetch;
+      let marks: Awaited<ReturnType<typeof core.hfOnHalo>>;
+      try {
+        marks = await core.hfOnHalo(["lab/Tiny-GGUF", "someone/Renamed-GGUF", "lab/other-gguf", "lab/gone-gguf", "lab/never-listed"]);
+        await core.hfOnHalo(["lab/Tiny-GGUF"]);
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      assert.deepEqual(marks, {
+        "lab/Tiny-GGUF": { listings: 2, names: ["tiny-q4", "tiny-q8"], sizes: ["Q4_K_M"] },
+        "someone/Renamed-GGUF": { listings: 1, names: ["tiny-q4"], sizes: ["Q4_K_M"] },
+      });
+      assert.equal(asked.filter((r) => r === "lab/Tiny-GGUF").length, 1, "a repository's fingerprints are asked for once, then remembered");
+      // Sizes: matched by the fingerprint of the files, so only the size that is really listed is marked.
+      const file = (path: string, c: string) => ({ path, size: 10, sha256: sha(c), role: "model" });
+      const options = [
+        { id: "q4", kind: "gguf", files: [file("tiny.Q4_K_M.gguf", "7f")] },
+        { id: "q8", kind: "gguf", files: [file("tiny.Q8_0.gguf", "8e")] },
+        { id: "broken", kind: "gguf", unavailable: "parts missing", files: [file("tiny.F16.gguf", "7f")] },
+        { id: "nohash", kind: "gguf", files: [{ path: "x.gguf", size: 1, role: "model" }] },
+      ];
+      (core as unknown as { sourceListings: Map<string, unknown> }).sourceListings.set("k", { options });
+      const sizes = await core.sourceCatalogStatuses({ key: "k" });
+      assert.deepEqual(Object.fromEntries(Object.entries(sizes).map(([k, v]) => [k, [v.state, v.name]])), { q4: ["listed", "tiny-q4"], q8: ["unlisted", undefined] });
+    } finally {
+      await new Promise((r) => server.close(r));
+      settings.indexers = [];
+    }
+  });
+
   await check("downloads: a catalog download says where its files really came from", () => {
     assert.equal(cameFromText(2, 0, "huggingface"), ". It came from people on Halo.");
     assert.equal(cameFromText(0, 1, "huggingface"), ". It came from Hugging Face: nobody sharing it could be reached.");

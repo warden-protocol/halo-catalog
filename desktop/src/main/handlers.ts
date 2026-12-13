@@ -55,6 +55,16 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     if (!r || typeof r.key !== "string" || typeof r.optionId !== "string" || r.key.length > 2048 || r.optionId.length > 2048) throw new Error("Bad request");
     return core.sourceCatalogStatus({ key: r.key, optionId: r.optionId });
   });
+  handle(IPC.sourceCatalogStatuses, (raw) => {
+    const r = raw as { key?: unknown };
+    if (!r || typeof r.key !== "string" || r.key.length > 2048) throw new Error("Bad request");
+    return core.sourceCatalogStatuses({ key: r.key });
+  });
+  handle(IPC.hfOnHalo, (raw) => {
+    const ids = (raw as { ids?: unknown })?.ids;
+    if (!Array.isArray(ids) || ids.length > 100 || ids.some((i) => typeof i !== "string" || i.length > 200)) throw new Error("Bad request");
+    return core.hfOnHalo(ids as string[]);
+  });
   handle(IPC.sourceDownload, async (raw) => {
     const r = raw as { key?: unknown; optionId?: unknown; target?: unknown };
     if (!r || typeof r.key !== "string" || typeof r.optionId !== "string" || !GET_TARGETS.has(r.target as GetTarget)) throw new Error("Bad request");
