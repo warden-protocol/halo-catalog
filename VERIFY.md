@@ -133,7 +133,7 @@ Any tool that reads BitTorrent v2 shows the same values for a `.torrent` from th
 
 ```sh
 transmission-show the-file.torrent        # "Hash v1" and "Hash v2"
-python3 -c 'import libtorrent as lt, sys; t = lt.torrent_info(sys.argv[1]); h = t.info_hashes(); print(h.v1, h.v2, t.files().root(0))' the-file.torrent
+python3 -W ignore -c 'import libtorrent as lt, sys; t = lt.torrent_info(sys.argv[1]); h = t.info_hashes(); print(h.v1, h.v2, t.files().root(0))' the-file.torrent   # needs: pip install libtorrent
 ```
 
 The torrents this project makes are byte for byte the ones libtorrent 2.1 builds from the same file at the same piece length; the test suite pins that with values produced by libtorrent. Older listings (version 1) have a v1 infohash only: check their files whole, as in step 6.

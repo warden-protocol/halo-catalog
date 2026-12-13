@@ -269,6 +269,14 @@ function Root() {
   return (
     <>
       <App />
+      <button
+        type="button"
+        className="btn btn-ghost btn-small signout"
+        id="sign-out"
+        onClick={() => void post("/api/logout", {}).finally(() => location.reload())}
+      >
+        Sign out
+      </button>
       <Questions />
     </>
   );

@@ -16,6 +16,7 @@ import {
   isRevocation,
   MAX_LICENSE_FILE_BYTES,
   torrentRefOf,
+  upstreamOf,
   type LicenseFileRef,
   verifyManifest,
   verifyRevocation,
@@ -32,6 +33,7 @@ import { blobFileName, digestHex, formatModelRef, manifestPath, modelsRoot, pars
 import { requireAddress } from "../errors.js";
 import { stat } from "node:fs/promises";
 import { latestBlock, measureBlockSeconds, publishManifest, registryInterface } from "../registry.js";
+import { sourceLicenseFile } from "../sources/licensetext.js";
 import { createBlobTorrent, formatOf, type BlobTorrent, type TorrentFormat } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
 
@@ -226,9 +228,13 @@ export interface PublishResult extends PreparedModel {
   reused?: boolean;
 }
 
-/** A manifest body with everything that says "the same listing", i.e. without the time it was signed. */
+/**
+ * A manifest body with everything that says "the same listing": without the time it was signed,
+ * and without the licence text's hash and the version that field brings. A listing published
+ * before clients pinned the licence text is still the same listing, and is reused as it is.
+ */
 function listingKey(body: SignedManifest["body"]): string {
-  const { createdAt: _createdAt, ...rest } = body;
+  const { createdAt: _createdAt, licenseFile: _licenseFile, version: _version, ...rest } = body;
   return canonicalHash(rest);
 }
 
@@ -436,7 +442,11 @@ export async function cmdPublish(args: string[]): Promise<number> {
       throw new Error(`The wallet ${wallet.address} has no ETH on this chain, so it can't pay the network fee to publish. Send it a little ETH and run this again. Nothing was built or sent.`);
     }
     console.log(`publisher ${await signer.getAddress()}, building torrents for ${name}...`);
+    // Plain GGUF files carry no licence text: pin the source's own, by hash, when it has one (as the app does).
+    const ggufSource = gguf ? upstreamOf({ upstream: parseUpstream(values.upstream) ?? ggufUpstream }) : null;
+    const licenseFile = ggufSource ? await sourceLicenseFile(ggufSource, { hfToken: process.env.HF_TOKEN }) : null;
     const r = await publishModel({
+      ...(licenseFile ? { licenseFile: { sha256: licenseFile.sha256, size: licenseFile.size } } : {}),
       root: modelsRoot(),
       name,
       signer,
@@ -454,7 +464,11 @@ export async function cmdPublish(args: string[]): Promise<number> {
     console.log(`filesId      ${r.signed.body.filesId}`);
     console.log(`manifestHash ${r.signed.manifestHash}`);
     console.log(r.reused ? `already published by this wallet${r.txHash ? ` in tx ${r.txHash}` : ""}; nothing was sent` : `tx           ${r.txHash}`);
-    for (const f of r.signed.body.files) console.log(`  ${f.torrent?.infohash ?? "-".repeat(40)}  ${f.path}  ${f.size}`);
+    if (r.signed.body.licenseFile) console.log(`licence text ${r.signed.body.licenseFile.sha256} (SHA-256, ${r.signed.body.licenseFile.size} bytes)`);
+    for (const f of r.signed.body.files) {
+      console.log(`  ${f.torrent?.infohash ?? "-".repeat(40)}  ${f.path}  ${f.size}`);
+      if (f.torrent?.piecesRoot) console.log(`    SHA-256 infohash ${f.torrent.infohashV2}\n    pieces root      ${f.torrent.piecesRoot}`);
+    }
     if (indexer) {
       if (r.notUploaded.length) {
         console.warn(`warning: ${r.notUploaded.length} torrent(s) not accepted by any indexer yet: ${r.notUploaded.join(", ")}`);

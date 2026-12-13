@@ -249,3 +249,73 @@ test("an indexer upgraded from a version that skipped newer listings reads them,
     ix.close();
   }
 });
+
+test("reading earlier blocks again never holds new blocks back: a pruned RPC ends it with a note, a failing one is resumed where it stopped", async () => {
+  const w = Wallet.createRandom();
+  const mk = (name: string) => filesManifest(w, { name, files: [{ path: `${name}.gguf`, size: 300_000, sha256: sha256Hex(name) }] });
+  const [early, late] = await Promise.all([mk("early"), mk("late")]);
+
+  // An RPC that no longer serves blocks before 15.
+  const pruned = new FakeChain();
+  pruned.publish(early, 10);
+  pruned.head = 20;
+  const dbA = join(await mkdtemp(join(tmpdir(), "halo-rescan-a-")), "indexer.db");
+  const first = makeIndexer(pruned, { dbPath: dbA });
+  await first.sync();
+  first.db.setMeta("schema", "4");
+  first.close();
+  pruned.publish(late, 30);
+  pruned.head = 40;
+  const a = makeIndexer(pruned, { dbPath: dbA });
+  const real = (a as unknown as { provider: { getLogs(f: { fromBlock: number; toBlock: number }): Promise<unknown[]> } }).provider;
+  const getLogs = real.getLogs.bind(real);
+  real.getLogs = async (f) => {
+    if (f.fromBlock < 15) throw new Error("archive requests are not supported: this node only keeps recent blocks");
+    return getLogs(f);
+  };
+  // The chain is far ahead of the first block, as a real one is (the "too old" reading depends on it).
+  pruned.head = 2_000_000;
+  try {
+    await a.sync();
+    assert.equal(a.db.hasManifest(late.manifestHash), true, "the new block was read");
+    assert.equal(a.syncedBlock(), 2_000_000);
+    assert.equal(a.db.getMeta("rescan"), undefined, "given up, with a note");
+    assert.ok(a.logs.some((l) => /doesn't serve blocks .* any more/.test(l)), a.logs.join("\n"));
+    await a.sync();
+  } finally {
+    a.close();
+  }
+
+  // An RPC that fails now and then: progress is kept, and new blocks keep arriving meanwhile.
+  const flaky = new FakeChain();
+  flaky.publish(early, 10);
+  flaky.head = 30_000;
+  const dbB = join(await mkdtemp(join(tmpdir(), "halo-rescan-b-")), "indexer.db");
+  const before = makeIndexer(flaky, { dbPath: dbB });
+  await before.sync();
+  before.db.setMeta("schema", "4");
+  before.close();
+  const b = makeIndexer(flaky, { dbPath: dbB });
+  const p2 = (b as unknown as { provider: { getLogs(f: { fromBlock: number; toBlock: number }): Promise<unknown[]> } }).provider;
+  const logs2 = p2.getLogs.bind(p2);
+  let calls = 0;
+  const asked: number[] = [];
+  p2.getLogs = async (f) => {
+    asked.push(f.fromBlock);
+    if (++calls % 4 === 0) throw new Error("socket hang up");
+    return logs2(f);
+  };
+  try {
+    flaky.publish(late, 30_010);
+    flaky.head = 30_020;
+    for (let i = 0; i < 12 && b.db.getMeta("rescan") !== undefined; i++) await b.sync().catch(() => undefined);
+    assert.equal(b.db.getMeta("rescan"), undefined, "finished despite the failures");
+    assert.equal(b.db.hasManifest(late.manifestHash), true);
+    assert.equal(b.syncedBlock(), 30_020, "the cursor only ever moved forward");
+    // No range before the furthest one reached was started over from the first block.
+    const rescans = asked.filter((f) => f <= 30_000);
+    assert.ok(rescans.filter((f) => f === 0).length <= 2, `started over from block 0 ${rescans.filter((f) => f === 0).length} times`);
+  } finally {
+    b.close();
+  }
+});

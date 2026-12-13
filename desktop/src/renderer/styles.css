@@ -2230,3 +2230,9 @@ details summary {
   gap: 8px;
   margin-top: 6px;
 }
+.signout {
+  position: fixed;
+  top: 14px;
+  right: 18px;
+  z-index: 20;
+}

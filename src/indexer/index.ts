@@ -297,14 +297,6 @@ export class Indexer {
     const head = target.block - this.confirmations;
     void this.measureBlockSeconds().catch(() => null);
     let from = Math.max(this.fromBlock, this.syncedBlock() + 1);
-    // After an upgrade that reads manifests the older code skipped, the blocks already synced are
-    // read once more before going on. The cursor stays where it was meanwhile.
-    const rescanTo = Number(this.db.getMeta("rescan") ?? NaN);
-    const rescanning = Number.isFinite(rescanTo);
-    if (rescanning) {
-      from = this.fromBlock;
-      this.log(`reading blocks ${from}-${rescanTo} again for listings an older version skipped`);
-    }
     // One range at a time: its events and the cursor are stored in one transaction, so a crash
     // or an RPC failure part-way never leaves half a range behind, and a long catch-up keeps
     // what it has read so far.
@@ -324,12 +316,58 @@ export class Indexer {
           await new Promise((r) => setTimeout(r, wait));
         }
       }
-      const fresh = this.applyEvents(events, rescanning ? Math.max(to, rescanTo) : to);
-      if (rescanning && to >= rescanTo && this.db.getMeta("rescan") !== undefined) this.db.deleteMeta("rescan");
+      const fresh = this.applyEvents(events, to);
       // The witness talks to the network, so it runs after the range is stored and can never
       // hold it back; anything it couldn't do is picked up again by rewitness().
       if (this.config.hfWitness) for (const m of fresh) if (m.body.upstream) await this.witness(m).catch(() => undefined);
       from = to + 1;
+    }
+    // New blocks first; then, after an upgrade, a little of what was read before (see rescan).
+    await this.rescan().catch((err) => this.log(`reading earlier blocks again: ${describeError(err)}`));
+  }
+
+  /**
+   * After an upgrade that reads manifests the older code skipped (the "rescan" mark, see db.ts),
+   * the blocks synced before it are read once more, a few ranges per pass, after the new blocks
+   * and never in their way. Progress is kept ("rescanFrom"), so an RPC hiccup costs one range.
+   * The cursor never moves. An RPC that doesn't serve blocks that old ends it with a note: the
+   * indexer keeps working, without whatever older listings it had skipped.
+   */
+  async rescan(maxRanges = 8): Promise<void> {
+    const provider = this.provider;
+    const mark = this.db.getMeta("rescan");
+    if (!provider || mark === undefined) return;
+    const upTo = Math.min(Number(mark), this.syncedBlock());
+    let from = Math.max(this.fromBlock, Number(this.db.getMeta("rescanFrom") ?? this.fromBlock));
+    const done = () => {
+      this.db.deleteMeta("rescan");
+      this.db.deleteMeta("rescanFrom");
+    };
+    if (!Number.isFinite(upTo) || from > upTo) return done();
+    if (this.db.getMeta("rescanFrom") === undefined) this.log(`reading blocks ${from}-${upTo} again for listings an older version skipped`);
+    for (let i = 0; i < maxRanges && from <= upTo; i++) {
+      const to = Math.min(upTo, from + SYNC_CHUNK - 1);
+      let events: RegistryEvent[];
+      try {
+        events = await readRegistryEvents(provider, this.registry, from, to, SYNC_CHUNK);
+      } catch (err) {
+        // Busy: try this range again on the next pass.
+        if (isRateLimited(err)) return;
+        const old = historyError(err, from, this.syncedBlock());
+        if (old !== err && /doesn't serve logs that old/.test(old.message)) {
+          this.log(`this RPC doesn't serve blocks ${from}-${upTo} any more, so listings an older version skipped there stay missing here; start from a snapshot of an up-to-date indexer to get them`);
+          return done();
+        }
+        throw err;
+      }
+      const fresh = this.applyEvents(events, to, false, true);
+      this.db.setMeta("rescanFrom", String(to + 1));
+      if (this.config.hfWitness) for (const m of fresh) if (m.body.upstream) await this.witness(m).catch(() => undefined);
+      from = to + 1;
+    }
+    if (from > upTo) {
+      done();
+      this.log("earlier blocks read again");
     }
   }
 
@@ -340,7 +378,7 @@ export class Indexer {
    * One event can never stop the ones after it or hold the cursor back. Returns the manifests
    * stored for the first time.
    */
-  applyEvents(events: RegistryEvent[], upTo: number, inTransaction = false): SignedManifest[] {
+  applyEvents(events: RegistryEvent[], upTo: number, inTransaction = false, keepCursor = false): SignedManifest[] {
     const fresh: SignedManifest[] = [];
     const run = inTransaction ? (fn: () => void) => fn() : (fn: () => void) => this.db.transaction(fn);
     run(() => {
@@ -365,7 +403,7 @@ export class Indexer {
           }
         }
       }
-      this.db.setMeta("cursor", String(upTo));
+      if (!keepCursor) this.db.setMeta("cursor", String(upTo));
     });
     return fresh;
   }
@@ -727,10 +765,18 @@ export class Indexer {
       live.map(async (claim) => {
         // What can be checked: torrents this indexer holds, and hybrid torrents it doesn't hold,
         // whose pieces are checked against the pieces root in the signed manifest instead.
+        // (A torrent is picked at random first and then tested, a few times at most, so a claim
+        // with hundreds of torrents costs a handful of lookups, not hundreds.)
         const stored = new Set(this.db.storedTorrents(claim.infohashes));
-        const candidates = claim.infohashes.filter((h) => stored.has(h) || !!this.db.rootRef(h));
-        if (!candidates.length) return;
-        const infohash = candidates[randomInt(candidates.length)]!;
+        const pool = [...claim.infohashes];
+        let infohash: string | undefined;
+        for (let tries = 0; tries < 24 && pool.length && !infohash; tries++) {
+          const [pick] = pool.splice(randomInt(pool.length), 1);
+          if (pick && (stored.has(pick) || this.db.rootRef(pick))) infohash = pick;
+        }
+        // Nothing found by chance: a stored torrent, if there is any, can always be checked.
+        infohash ??= [...stored][stored.size ? randomInt(stored.size) : 0];
+        if (!infohash) return;
         // A stored torrent this code can't read any more is one this round can't use, not a reason to stop the round.
         const info = stored.has(infohash) ? await this.torrentInfo(infohash).catch(() => undefined) : undefined;
         if (stored.has(infohash) && !info) return;
