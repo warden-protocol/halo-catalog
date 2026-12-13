@@ -1,11 +1,11 @@
 // One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
 import { useEffect, useState } from "react";
-import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
+import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
-import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceText, shortDate, TrustNote } from "./catalogParts.js";
+import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, TrustNote } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -146,6 +146,7 @@ export function ModelPage({
             <dd className={item.licenseDiffers ? "warn" : ""} data-licence title="The publisher's own signed statement. Nobody checks it; read the licence yourself before you use or share the model.">
               {item.license}
               {item.sourceLicense ? <span className="muted"> · source says: {item.sourceLicense}</span> : null}
+              <LicenceTerms terms={item.licenseTerms} />
             </dd>
           </div>
           <div>
@@ -584,6 +585,14 @@ function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetai
         <dd>
           {detail.license}
           {detail.upstream?.sourceLicense ? ` · source says: ${detail.upstream.sourceLicense}` : ""}
+          <LicenceTerms terms={detail.licenseTerms} />
+          <span className="id-help">{LICENSE_TERMS_NOTE[detail.licenseTerms]}</span>
+          {detail.licenseFile && (
+            <span className="id-help" data-licence-text={detail.licenseFile.atSource === true ? "at-source" : detail.licenseFile.atSource === false ? "not-at-source" : "unchecked"}>
+              Licence text pinned by SHA-256 <code title={detail.licenseFile.sha256}>{detail.licenseFile.sha256.slice(0, 10)}</code> <CopyButton text={detail.licenseFile.sha256} />
+              {detail.licenseFile.atSource === true ? " · the same text as a licence file of the source at the pinned revision" : detail.licenseFile.atSource === false ? " · not a licence file of the named source" : ""}
+            </span>
+          )}
         </dd>
         <dt>Publisher</dt>
         <dd>
@@ -644,6 +653,12 @@ function FilesTab({ detail }: { detail: ModelDetailView }) {
                 <>
                   <code title={f.infohash}>{f.infohash.slice(0, 10)}</code>
                   <CopyButton text={f.infohash} />
+                  {f.piecesRoot && (
+                    <span className="small muted" data-hybrid title={`Hybrid torrent (BitTorrent v1 and v2): every piece is checked against a SHA-256 hash tree.\nSHA-256 infohash: ${f.infohashV2 ?? ""}\nSHA-256 pieces root: ${f.piecesRoot}`}>
+                      {" "}
+                      SHA-256 tree
+                    </span>
+                  )}
                 </>
               ) : (
                 <span className="small muted">none</span>

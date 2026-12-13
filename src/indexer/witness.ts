@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { fetchFollow } from "../download.js";
-import { cardLicense } from "../license.js";
-import { upstreamOf, type ModelManifestBody, type UpstreamInfo } from "../manifest.js";
+import { cardLicense, licensePathsFirst } from "../license.js";
+import { MAX_LICENSE_FILE_BYTES, upstreamOf, type LicenseFileRef, type ModelManifestBody, type UpstreamInfo } from "../manifest.js";
 import { MEDIA_MANIFEST_V2, parseOllamaManifest } from "../ollama.js";
 import { listModelScopeFiles, modelScopeLicense, ModelScopeGone } from "../sources/modelscope.js";
 import { ollamaManifestUrlFor } from "../sources/ollama.js";
@@ -40,6 +40,12 @@ export interface WitnessResult {
   gated?: boolean;
   /** The licence the source's model card states ("apache-2.0"). Absent when unknown. */
   license?: string;
+  /**
+   * For a manifest that pins a licence text by hash: true when that exact text is a licence file
+   * of the source at the pinned revision, false when the source answered and it is not. Absent
+   * when the manifest pins none or the source's licence files couldn't be read.
+   */
+  licenseText?: boolean;
 }
 
 /**
@@ -70,8 +76,10 @@ export async function witnessUpstream(body: ModelManifestBody, fetchImpl: FetchI
     if (up.source !== "huggingface") return { match: null, reason: "unknown source" };
     const info = await hfRevision(up.repo, up.revision, fetchImpl, timeoutMs);
     if (info.gone) return { match: null, gone: true, reason: "the source is no longer available" };
-    const card = { ...(info.gated !== undefined ? { gated: info.gated } : {}), ...(info.license ? { license: info.license } : {}) };
-    if (!info.siblings) return { match: null, unreachable: true, reason: "Hugging Face couldn't be reached", ...card };
+    const cardOnly = { ...(info.gated !== undefined ? { gated: info.gated } : {}), ...(info.license ? { license: info.license } : {}) };
+    if (!info.siblings) return { match: null, unreachable: true, reason: "Hugging Face couldn't be reached", ...cardOnly };
+    const licenseText = body.licenseFile ? await hfLicenseText(body.licenseFile, up.repo, up.revision, info.siblings, fetchImpl, timeoutMs).catch(() => undefined) : undefined;
+    const card = { ...cardOnly, ...(licenseText !== undefined ? { licenseText } : {}) };
     if (body.kind === "repo") return { ...(await checkHfRepo(body, up.repo, up.revision, info.siblings, fetchImpl, timeoutMs)), ...card };
     const lfs = new Map<string, number | undefined>();
     for (const s of info.siblings) if (s?.lfs?.sha256) lfs.set(s.lfs.sha256.toLowerCase(), s.lfs.size ?? s.size);
@@ -176,6 +184,28 @@ async function sha256Of(url: string, fetchImpl: FetchImpl, timeoutMs: number, ma
   return h.digest("hex");
 }
 
+/** How many licence files of a source are fetched to compare with a pinned licence text. */
+const MAX_LICENSE_FILES_FETCHED = 4;
+
+/** Is the pinned licence text one of the repo's licence files at that commit? undefined when it couldn't be told. */
+async function hfLicenseText(pinned: LicenseFileRef, repo: string, commit: string, siblings: Sibling[], fetchImpl: FetchImpl, timeoutMs: number): Promise<boolean | undefined> {
+  const paths = licensePathsFirst(siblings.map((s) => s?.rfilename).filter((n): n is string => typeof n === "string")).slice(0, MAX_LICENSE_FILES_FETCHED);
+  let unread = 0;
+  for (const path of paths) {
+    const s = siblings.find((x) => x.rfilename === path)!;
+    const size = s.lfs?.size ?? s.size;
+    if (typeof size === "number" && size !== pinned.size) continue;
+    if (s.lfs?.sha256) {
+      if (s.lfs.sha256.toLowerCase() === pinned.sha256) return true;
+      continue;
+    }
+    const sha = await sha256Of(`${HF_ORIGIN}/${repo}/resolve/${commit}/${encodeURIComponent(path)}`, fetchImpl, timeoutMs, MAX_LICENSE_FILE_BYTES);
+    if (sha === null) unread++;
+    else if (sha === pinned.sha256) return true;
+  }
+  return unread ? undefined : false;
+}
+
 async function checkHfRepo(body: Extract<ModelManifestBody, { kind: "repo" }>, repo: string, commit: string, siblings: Sibling[], fetchImpl: FetchImpl, timeoutMs: number): Promise<WitnessResult> {
   const byPath = new Map(siblings.filter((s) => typeof s?.rfilename === "string").map((s) => [s.rfilename!, s]));
   let budget = WITNESS_DOWNLOAD_BUDGET;
@@ -207,8 +237,11 @@ async function checkModelScope(body: ModelManifestBody, repo: string, commit: st
   const files = await listModelScopeFiles(repo, commit, fetchImpl, AbortSignal.timeout(timeoutMs));
   // The card's licence is a second request; the verdict never depends on it.
   const license = await modelScopeLicense(repo, fetchImpl, AbortSignal.timeout(timeoutMs)).catch(() => null);
-  const card = license ? { license } : {};
   const blobs = files.filter((f) => f.Type === "blob" && typeof f.Path === "string");
+  // ModelScope lists every file's SHA-256, so a pinned licence text is compared without a download.
+  const pinned = body.licenseFile;
+  const licenseText = pinned ? blobs.some((f) => licensePathsFirst([f.Path!]).length === 1 && f.Sha256?.toLowerCase() === pinned.sha256 && f.Size === pinned.size) : undefined;
+  const card = { ...(license ? { license } : {}), ...(licenseText !== undefined ? { licenseText } : {}) };
   if (body.kind === "repo") {
     const byPath = new Map(blobs.map((f) => [f.Path!, f]));
     const bad = body.files.find((f) => {
@@ -265,8 +298,11 @@ export async function checkOllamaRegistryDetailed(body: ModelManifestBody, up: U
   const bySha = new Map(layers.map((l) => [l.digest.replace(/^sha256:/, ""), l.size]));
   const filesMatch = body.files.every((f) => bySha.get(f.sha256) === f.size);
   const match = body.kind === "ollama" ? filesMatch && bySha.size === body.files.length : filesMatch && body.files.length > 0;
-  // The library has no licence identifier, only (sometimes) a licence text layer.
-  if (match) return { match: true };
+  // The library has no licence identifier, only (sometimes) a licence text layer: a pinned
+  // licence text is compared with the release's licence layers.
+  const pinnedText = body.licenseFile;
+  const licenseText = pinnedText ? layers.some((l) => l.mediaType === "application/vnd.ollama.image.license" && l.digest === `sha256:${pinnedText.sha256}` && l.size === pinnedText.size) : undefined;
+  if (match) return { match: true, ...(licenseText !== undefined ? { licenseText } : {}) };
   return pinned ? { match: false, reason: "its layers are not the ones of that release" } : { match: null, reason: moved };
 }
 

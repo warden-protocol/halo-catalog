@@ -1,5 +1,5 @@
 // Pieces shared by the Halo Catalog list and a model's page.
-import { GATED_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, onChainText, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
+import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, onChainText, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
 import { api, CopyButton, formatBytes, shortAddress, timeAgo } from "../ui.js";
 
@@ -126,11 +126,22 @@ export function TrustNote({ item }: { item: CatalogItem }) {
 }
 
 /** "Licence (publisher's statement): X", with what the source's model card says when known. */
-export function LicenceText({ item }: { item: Pick<CatalogItem, "license" | "sourceLicense" | "licenseDiffers"> }) {
+export function LicenceText({ item }: { item: Pick<CatalogItem, "license" | "sourceLicense" | "licenseDiffers" | "licenseTerms"> }) {
   return (
     <span className={item.licenseDiffers ? "warn" : ""} data-licence title="The publisher's own signed statement of the licence. Nobody checks it; read the licence yourself before you use or share the model.">
       Licence (publisher's statement): {item.license}
       {item.sourceLicense ? ` · source says: ${item.sourceLicense}` : ""}
+      <LicenceTerms terms={item.licenseTerms} />
+    </span>
+  );
+}
+
+/** What the stated licence broadly allows, in two or three words. Plain text, no chip. */
+export function LicenceTerms({ terms }: { terms: CatalogItem["licenseTerms"] }) {
+  return (
+    <span className={terms === "open" ? "muted" : "warn"} data-licence-terms={terms} title={LICENSE_TERMS_NOTE[terms]}>
+      {" · "}
+      {LICENSE_TERMS_LABEL[terms]}
     </span>
   );
 }

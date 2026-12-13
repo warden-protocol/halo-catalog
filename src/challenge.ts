@@ -21,6 +21,9 @@ export const DEFAULT_CHALLENGE_TIMEOUT_MS = 20_000;
 /** Outstanding block requests at once. Small enough to stay under every client's queue limit. */
 const PIPELINE = 8;
 const PEER_ID_PREFIX = "-HM0001-";
+const NO_PROOF = "the seeder can't prove a piece against the manifest, and the challenger doesn't hold the .torrent";
+/** How long a proof may trail the piece it is for. */
+const PROOF_GRACE_MS = 3_000;
 
 /** Uniformly random piece index for a challenge. */
 export function pickPiece(info: TorrentInfo, rand: () => number = Math.random): number {
@@ -116,6 +119,7 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(proofWait);
       try {
         wire?.destroy();
       } catch {
@@ -137,9 +141,15 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
     let requesting = false;
 
     let whole: Buffer | null = null;
+    let proofWait: NodeJS.Timeout | undefined;
     /** Decide once the piece is here, and its proof too when one is needed. */
     const settleIfReady = () => {
-      if (settled || !whole || (needsProof && !proof)) return;
+      if (settled || !whole) return;
+      if (needsProof && !proof) {
+        // The piece is here and the proof isn't: a seeder that speaks "halo_hashes" answers at once, so don't wait out the whole timeout.
+        if (!proofWait) proofWait = setTimeout(() => fail(NO_PROOF), PROOF_GRACE_MS);
+        return;
+      }
       const error = check(whole);
       if (error) fail(error);
       else finish(true);
@@ -187,7 +197,7 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
         class ProofAsker {
           constructor(private w: any) {}
           onExtendedHandshake(h: { m?: Record<string, unknown> }): void {
-            if (!h?.m || !(PIECE_PROOF_EXTENSION in h.m)) return fail("the seeder can't prove a piece against the manifest, and this indexer doesn't hold the .torrent");
+            if (!h?.m || !(PIECE_PROOF_EXTENSION in h.m)) return fail(NO_PROOF);
             this.w.extended(PIECE_PROOF_EXTENSION, Buffer.from(JSON.stringify({ piece: pieceIndex })));
           }
           onMessage(buf: Uint8Array): void {
@@ -214,7 +224,7 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
         if (infoHash.toLowerCase() !== infohashOf.toLowerCase()) {
           return fail(`peer answered with infohash ${infoHash}, want ${infohashOf}`);
         }
-        if (needsProof && !wire.peerExtensions?.extended) return fail("the seeder can't prove a piece against the manifest, and this indexer doesn't hold the .torrent");
+        if (needsProof && !wire.peerExtensions?.extended) return fail(NO_PROOF);
         stage = "waiting for unchoke";
         wire.interested();
       });

@@ -38,6 +38,8 @@ What Halo Catalog protects, from whom, by which check, and what it does not prot
 | Fingerprint comparison between indexers (app) | One indexer leaving listings out, unnoticed | All of a user's indexers colluding |
 | Endpoint proof with a per-indexer token | Squatting someone's endpoint; a stranger getting a seeder to sign with its wallet | The indexers a seeder posts claims to: they know wallet and endpoint |
 | Piece challenges | Claiming to seed without the data | A seeder that serves challenges and throttles everyone else |
+| SHA-256 hash tree per file, its root in the signed manifest (hybrid torrents) | A piece crafted to collide under SHA-1 being written or passing a spot check; a `.torrent` whose tree isn't the manifest's | Listings published before version 2 (v1 torrents); pieces as checked by a v1-only client. The whole-file SHA-256 covers both |
+| Licence text pinned by hash, and "the same text as a licence file of the source" (indexer) | "The licence is X" with no text behind it; a publisher pinning a text the source doesn't carry and it going unnoticed | A text that is at the source but isn't the licence that applies. Nobody verifies licences |
 | Per-event isolation and transactional ranges (indexer) | One event halting the sync | An RPC outage |
 | Snapshot checks (signatures, receipts, fingerprint, peers) | A forged or altered snapshot when receipts or a peer are available | An incomplete snapshot when neither is |
 | File policy (GGUF magic, safetensors header, no pickle, no code, path rules) | Formats that execute code when loaded; path traversal | Bugs in the runtime that loads the model; what the weights make the model say |

@@ -149,6 +149,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   // The secret a seeder issued to this indexer with its claim (schema 4): presented in the halo_proof request.
   ["seed_claims", "proof_token", "TEXT"],
   // Hybrid torrents: the SHA-256 values a manifest names next to the v1 infohash. NULL for v1 torrents.
+  // Whether a manifest's pinned licence text is a licence file of its source: 1, 0, or NULL (not pinned, or not told).
+  ["manifests", "license_text_ok", "INTEGER"],
   ["torrent_refs", "infohash_v2", "TEXT"],
   ["torrent_refs", "pieces_root", "TEXT"],
 ];
@@ -186,6 +188,7 @@ export interface ManifestRow {
   source_gone_at?: number | null;
   upstream_license?: string | null;
   upstream_gated?: number | null;
+  license_text_ok?: number | null;
 }
 
 /** What the witness found (src/indexer/witness.ts WitnessResult), as the database stores it. */
@@ -195,6 +198,7 @@ export interface WitnessUpdate {
   gone?: boolean;
   gated?: boolean;
   license?: string;
+  licenseText?: boolean;
 }
 
 export interface TorrentRefRow {
@@ -466,6 +470,7 @@ export class IndexerDb {
     const card = (set: string[], args: Array<string | number | null>) => {
       if (w.license !== undefined) (set.push("upstream_license = ?"), args.push(w.license));
       if (w.gated !== undefined) (set.push("upstream_gated = ?"), args.push(w.gated ? 1 : 0));
+      if (w.licenseText !== undefined) (set.push("license_text_ok = ?"), args.push(w.licenseText ? 1 : 0));
     };
     const set = ["witness_tried_at = ?", "witness_retry_at = ?"];
     const args: Array<string | number | null> = [now, retryAt];

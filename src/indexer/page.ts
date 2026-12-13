@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { GATED_NOTE, NO_WARRANTY_NOTE } from "../license.js";
+import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, NO_WARRANTY_NOTE } from "../license.js";
 import { LOOKALIKE_PAGE_JS } from "./lookalike-page.js";
 
 /**
@@ -121,6 +121,9 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .warranty{flex-basis:100%;font-family:var(--sans)}
 .pill{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:4px;padding:4px 6px;white-space:nowrap}
 .seeded{color:var(--ok)}
+.terms-flag{color:var(--warn)}
+.filters select{height:30px;font-size:12.5px}
+.hybrid{font-size:11.5px;white-space:nowrap}
 .empty,.note{color:var(--slate);border:1px dashed var(--line);border-radius:8px;padding:28px;text-align:center}
 .err{color:var(--err)}
 .back{display:inline-flex;align-items:center;gap:4px;margin-bottom:14px;font:500 13px/1 var(--sans)}
@@ -224,8 +227,8 @@ function exactTime(t) {
 /** Magnet links, as the page builds them. Part of the page script (kept apart so the tests run the same code). */
 export const MAGNET_HELPERS = String.raw`
 /**
- * A magnet link for one file's torrent: the infohash from the signed manifest, a readable name
- * and the size. When the file's exact address at the official source is known it adds that
+ * A magnet link for one file's torrent: the infohash from the signed manifest (and, for a hybrid
+ * torrent, its SHA-256 infohash too), a readable name and the size. When the file's exact address at the official source is known it adds that
  * download as a web seed (ws=), so any torrent client can fetch it even with nobody seeding; piece
  * hashes still check every byte. No trackers and no peer addresses: peers are found over the DHT.
  *
@@ -236,7 +239,11 @@ export const MAGNET_HELPERS = String.raw`
 function magnetFor(f, up, kind) {
   const ih = f.torrent && String(f.torrent.infohash || "").toLowerCase();
   if (!ih || !/^[0-9a-f]{40}$/.test(ih)) return null;
-  const parts = ["xt=urn:btih:" + ih, "dn=" + encodeURIComponent(String(f.path).split("/").pop() || ih)];
+  const parts = ["xt=urn:btih:" + ih];
+  // A hybrid torrent has a second, SHA-256 identifier: clients that speak BitTorrent v2 use it, the others ignore it.
+  const v2 = String(f.torrent.infohashV2 || "").toLowerCase();
+  if (f.torrent.piecesRoot && /^[0-9a-f]{64}$/.test(v2)) parts.push("xt=urn:btmh:1220" + v2);
+  parts.push("dn=" + encodeURIComponent(String(f.path).split("/").pop() || ih));
   if (Number.isSafeInteger(f.size) && f.size > 0) parts.push("xl=" + f.size);
   const ws = webSeedFor(f, up, kind);
   if (ws) parts.push("ws=" + encodeURIComponent(ws));
@@ -355,7 +362,7 @@ const KIND = { files: "GGUF", repo: "Repo snapshot", ollama: "Ollama" };
 // The page may sit under a path prefix; derive the API base from where it was served.
 const BASE = location.pathname.replace(/\/m\/[^/]*\/?$/, "/").replace(/[^/]*$/, "");
 const ORIGIN_BASE = location.origin + BASE.replace(/\/$/, "");
-const state = { health: null, catalog: null, q: "", sort: "seeded", kind: "all", verified: false };
+const state = { health: null, catalog: null, q: "", sort: "seeded", kind: "all", verified: false, terms: "any" };
 
 // ── DOM helpers: text only, never HTML from data ────────────────────────────
 function h(tag, attrs, ...kids) {
@@ -505,6 +512,19 @@ function whenNode(block, time) {
   return t ? h("span", { text: t, title: "Block " + block }) : h("span", { class: "muted", text: "block " + block });
 }
 
+/** What the stated licence broadly allows, read from its identifier alone. Mirrors licenseTerms() in src/license.ts; the indexer sends the result. */
+const TERMS = ${JSON.stringify(LICENSE_TERMS_LABEL)};
+const TERMS_NOTE = ${JSON.stringify(LICENSE_TERMS_NOTE)};
+function termsNode(e) {
+  const t = e.licenseTerms;
+  if (!t || !TERMS[t]) return null;
+  return h("span", { class: t === "open" ? "muted" : "terms-flag", title: TERMS_NOTE[t] }, " \u00b7 " + TERMS[t]);
+}
+/** Marks a hybrid torrent: BitTorrent v1 and v2 in one, with a SHA-256 hash tree whose root the manifest signs. */
+function hybridNode(t) {
+  if (!t || !/^[0-9a-f]{64}$/.test(String(t.piecesRoot || "")) || !/^[0-9a-f]{64}$/.test(String(t.infohashV2 || ""))) return null;
+  return h("span", { class: "muted hybrid", title: "Hybrid torrent (BitTorrent v1 and v2). SHA-256 infohash: " + t.infohashV2 + "\nSHA-256 pieces root: " + t.piecesRoot }, " SHA-256 tree", copyButton(t.piecesRoot, "SHA-256 pieces root"));
+}
 function badgeNode(b) { return h("span", { class: "badge " + b.cls, title: b.title || null }, b.text); }
 function badges(e, info) {
   const d = info || describe(e);
@@ -517,7 +537,17 @@ function badges(e, info) {
 function licenceNode(e, info) {
   return h("span", { title: "The publisher's own signed statement of the licence. Nobody checks it." },
     h("span", { class: "muted" }, "licence (publisher's statement) "), h("b", { text: e.license }),
-    info.sourceLicense ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null);
+    info.sourceLicense ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null,
+    termsNode(e));
+}
+/** The licence text a listing pins by hash, and whether this indexer found that exact text at the source. */
+function licenceTextNode(e) {
+  const lf = e.licenseFile;
+  if (!lf || !/^[0-9a-f]{64}$/.test(String(lf.sha256 || ""))) return null;
+  const at = e.witness ? e.witness.licenseTextAtSource : undefined;
+  return h("div", { class: "help", "data-licence-text": at === true ? "at-source" : at === false ? "not-at-source" : "unchecked" },
+    "Licence text pinned by SHA-256 ", h("span", { title: lf.sha256 }, lead(lf.sha256, 10)), copyButton(lf.sha256, "licence text SHA-256"),
+    at === true ? " \u00b7 the same text as a licence file of the source at the pinned revision" : at === false ? " \u00b7 not a licence file of the named source" : "");
 }
 
 // ── Header stats ────────────────────────────────────────────────────────────
@@ -552,6 +582,7 @@ function readQuery() {
   state.sort = ["seeded", "recent", "name", "size"].includes(p.get("sort")) ? p.get("sort") : "seeded";
   state.kind = ["files", "repo", "ollama"].includes(p.get("format")) ? p.get("format") : "all";
   state.verified = p.get("verified") === "1";
+  state.terms = ["open", "conditions", "noncommercial", "unknown"].includes(p.get("licence")) ? p.get("licence") : "any";
 }
 function writeQuery() {
   const p = new URLSearchParams();
@@ -559,6 +590,7 @@ function writeQuery() {
   if (state.sort !== "seeded") p.set("sort", state.sort);
   if (state.kind !== "all") p.set("format", state.kind);
   if (state.verified) p.set("verified", "1");
+  if (state.terms !== "any") p.set("licence", state.terms);
   const s = p.toString();
   history.replaceState(null, "", BASE + (s ? "?" + s : ""));
 }
@@ -567,6 +599,7 @@ function filtered() {
   let list = (state.catalog || []).filter((e) => {
     if (state.kind !== "all" && (e.kind || "ollama") !== state.kind) return false;
     if (state.verified && !(e.upstreamVerified === true && !e.revoked)) return false; // matches its source
+    if (state.terms !== "any" && (e.licenseTerms || "unknown") !== state.terms) return false;
     if (!q) return true;
     const hay = [e.name, e.filesId, e.license, e.upstream || "", ...(e.publishers || []), ...((e.manifests || []).map((m) => m.name))];
     return hay.some((s) => String(s).toLowerCase().includes(q));
@@ -617,13 +650,16 @@ function renderList() {
     b.addEventListener("click", () => { state.kind = v; for (const x of seg.children) x.setAttribute("aria-pressed", x === b ? "true" : "false"); writeQuery(); paintRows(); });
     seg.append(b);
   }
+  const terms = h("select", { "aria-label": "Licence terms", title: "Read from the publisher's licence statement alone. Nobody checks it." },
+    [["any", "Any licence"], ["open", "Permissive"], ["conditions", "Has use conditions"], ["noncommercial", "Non-commercial only"], ["unknown", "Terms not recognised"]].map(([v, t]) => h("option", { value: v, selected: state.terms === v }, t)));
+  terms.addEventListener("change", () => { state.terms = terms.value; writeQuery(); paintRows(); });
   const ver = h("input", { type: "checkbox", checked: state.verified });
   ver.addEventListener("change", () => { state.verified = ver.checked; writeQuery(); paintRows(); });
   $count = h("span", { class: "count" });
   $grid = h("div", { class: "grid" });
   $app.append(
     h("div", { class: "toolbar" }, search, sort),
-    h("div", { class: "filters" }, seg, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), $count),
+    h("div", { class: "filters" }, seg, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), terms, $count),
     $grid,
   );
   paintRows();
@@ -768,7 +804,7 @@ async function renderModel(filesId) {
       : h("td", { class: "path", title: f.path }, String(f.path), h("span", { class: "muted", text: fileRole(f), title: f.mediaType })),
     h("td", { class: "num", text: size(f.size) }),
     h("td", { class: "nowrap", title: f.sha256 }, lead(f.sha256, 10), copyButton(f.sha256, "SHA-256")),
-    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), magnetFor(f, up, body.kind || "ollama") ? magnetButton(magnetFor(f, up, body.kind || "ollama"), "Copy magnet link") : null, served.has(String(f.torrent.infohash).toLowerCase()) && /^[0-9a-f]{40}$/i.test(f.torrent.infohash) ? h("a", { class: "magnet torrent-file", href: BASE + "torrents/" + String(f.torrent.infohash).toLowerCase(), download: (String(f.path).split("/").pop() || f.torrent.infohash) + ".torrent", title: "Download the .torrent file: opens straight away in Transmission, qBittorrent and others" }, ".torrent") : null] : h("span", { class: "muted" }, "none")),
+    h("td", { class: "nowrap", title: f.torrent ? f.torrent.infohash : "" }, f.torrent ? [lead(f.torrent.infohash, 10), copyButton(f.torrent.infohash, "infohash"), hybridNode(f.torrent), magnetFor(f, up, body.kind || "ollama") ? magnetButton(magnetFor(f, up, body.kind || "ollama"), "Copy magnet link") : null, served.has(String(f.torrent.infohash).toLowerCase()) && /^[0-9a-f]{40}$/i.test(f.torrent.infohash) ? h("a", { class: "magnet torrent-file", href: BASE + "torrents/" + String(f.torrent.infohash).toLowerCase(), download: (String(f.path).split("/").pop() || f.torrent.infohash) + ".torrent", title: "Download the .torrent file: opens straight away in Transmission, qBittorrent and others" }, ".torrent") : null] : h("span", { class: "muted" }, "none")),
   ));
   const magnets = files.map((f) => magnetFor(f, up, body.kind || "ollama")).filter(Boolean);
   const filesCard = card("Files", { cls: "c-files", sub: "SHA-256 signed by the publisher" },
@@ -872,7 +908,7 @@ async function renderModel(filesId) {
     h("dd", { title: e.manifestHash }, short(e.manifestHash, 10, 6), copyButton(e.manifestHash, "listing hash"), h("div", { class: "help", text: LISTING_HELP + ". Not a transaction hash." })),
     h("dt", null, "publishers"), h("dd", null, (e.publishers || []).map((p) => h("div", null, addr(p)))),
     h("dt", null, "attesters"), h("dd", { text: String((e.attesters || []).length), title: "Addresses are free: attester counts are shown, never used to rank" }),
-    h("dt", null, "Licence (publisher's statement)"), h("dd", null, h("span", { text: e.license }), info.sourceLicense ? h("div", { class: "help", text: "source says: " + info.sourceLicense }) : null, h("div", { class: "help", text: "Stated and signed by the publisher. Check the licence yourself before you use or share the model." })),
+    h("dt", null, "Licence (publisher's statement)"), h("dd", null, h("span", { text: e.license }), termsNode(e), info.sourceLicense ? h("div", { class: "help", text: "source says: " + info.sourceLicense }) : null, licenceTextNode(e), e.licenseTerms && TERMS_NOTE[e.licenseTerms] ? h("div", { class: "help", text: TERMS_NOTE[e.licenseTerms] }) : null, h("div", { class: "help", text: "Stated and signed by the publisher. Check the licence yourself before you use or share the model." })),
   )));
 
   top.classList.add("enter");

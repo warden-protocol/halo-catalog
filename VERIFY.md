@@ -115,6 +115,29 @@ shasum -a 256 path/to/the-file.gguf
 jq -r '.body.files[] | "\(.sha256)  \(.path)"' manifest.json
 ```
 
+## 7. Check a torrent against the listing
+
+A listing of version 2 records, for each file, the torrent's two infohashes and the top of the file's SHA-256 hash tree:
+
+```sh
+jq -r '.body.files[] | "\(.path)\n  v1 infohash  \(.torrent.infohash)\n  v2 infohash  \(.torrent.infohashV2)\n  pieces root  \(.torrent.piecesRoot)"' manifest.json
+```
+
+The pieces root depends on the file's bytes alone (BitTorrent v2, BEP 52: 16 KiB blocks, SHA-256, missing leaves are 32 zero bytes). Compute it from a file you hold with the standard library only:
+
+```sh
+python3 scripts/pieces-root.py path/to/the-file.gguf
+```
+
+Any tool that reads BitTorrent v2 shows the same values for a `.torrent` from the catalog page:
+
+```sh
+transmission-show the-file.torrent        # "Hash v1" and "Hash v2"
+python3 -c 'import libtorrent as lt, sys; t = lt.torrent_info(sys.argv[1]); h = t.info_hashes(); print(h.v1, h.v2, t.files().root(0))' the-file.torrent
+```
+
+The torrents this project makes are byte for byte the ones libtorrent 2.1 builds from the same file at the same piece length; the test suite pins that with values produced by libtorrent. Older listings (version 1) have a v1 infohash only: check their files whole, as in step 6.
+
 ## Check an indexer
 
 An indexer is a mirror, and mirrors can be wrong or incomplete.

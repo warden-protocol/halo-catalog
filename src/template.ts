@@ -9,6 +9,7 @@ import { upstreamLabel, upstreamOf, type ModelManifestBody } from "./manifest.js
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, MEDIA_MODEL, parseModelName, parseOllamaManifest } from "./ollama.js";
 import { listModelScopeFiles, modelScopeResolveUrl } from "./sources/modelscope.js";
 import { ollamaBlobUrl, ollamaManifestUrl } from "./sources/ollama.js";
+import { pieceHash } from "./merkle.js";
 import { BLOCK_LENGTH, pieceSize, sha1Hex, type TorrentInfo } from "./torrent.js";
 
 /**
@@ -103,7 +104,11 @@ export function fetchPieces(endpoint: string, info: TorrentInfo, indices: number
           blocks[b] = Buffer.from(buf);
           if (++got === n) {
             const piece = Buffer.concat(blocks, length);
-            if (sha1Hex(piece) !== String(info.pieces[index]).toLowerCase()) return finish(new Error(`piece ${index} doesn't match the torrent`));
+            // A hybrid torrent's piece is checked against its SHA-256 tree, an older one against its SHA-1 hash.
+            const good = info.v2
+              ? pieceHash(piece, info.pieceLength, info.pieces.length === 1).toString("hex") === String(info.v2.pieceLayer[index]).toLowerCase()
+              : sha1Hex(piece) === String(info.pieces[index]).toLowerCase();
+            if (!good) return finish(new Error(`piece ${index} doesn't match the torrent`));
             out.push(piece);
             next(k + 1);
           }

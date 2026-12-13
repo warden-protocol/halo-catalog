@@ -31,11 +31,12 @@ A signed manifest is `{ "body": {…}, "manifestHash": "0x…", "signature": "0x
 
 | Field | Type | Notes |
 |---|---|---|
-| `version` | `1` | |
+| `version` | `1` or `2` | `2` is `1` plus the optional fields marked "version 2" (section 10) |
 | `kind` | `"ollama"` \| `"files"` \| `"repo"` | see below |
 | `name` | string, 1 to 300 chars | the Ollama model name (`llama3.2:3b`, `hf.co/org/repo:Q4_K_M`) or, for `repo`, `org/name` |
 | `format` | `"gguf"` (kinds `ollama`, `files`); `"gguf"` or `"safetensors"` (`repo`) | |
 | `license` | string, 1 to 200 chars | the publisher's statement of the licence. Free text. Nobody checks it |
+| `licenseFile` | `{ sha256, size }`, optional, version 2 | the exact licence text, by hash (below) |
 | `upstream` | object, optional | the source (section 5) |
 | `files` | list of file objects | 1 to 256 (`repo`: its own cap) |
 | `filesId` | `0x` + 64 hex | must equal the hash in section 2 |
@@ -43,11 +44,13 @@ A signed manifest is `{ "body": {…}, "manifestHash": "0x…", "signature": "0x
 | `publisher` | address | must be the signer |
 | `ollamaManifest` | string, kind `ollama` only | the raw Ollama registry manifest, byte for byte |
 
-A file is `{ path, size, sha256, mediaType, torrent? }` (kind `repo` adds `role`). `sha256` is lowercase hex; `size` a whole number; `torrent` is `{ infohash, pieceLength }` (section 9).
+A file is `{ path, size, sha256, mediaType, torrent? }` (kind `repo` adds `role`). `sha256` is lowercase hex; `size` a whole number; `torrent` is `{ infohash, pieceLength }`, and in version 2 may add `{ infohashV2, piecesRoot }`, both or neither (section 9).
 
 - **`ollama`**: an Ollama model. `path` is `blobs/sha256-<sha256>`; the files are exactly the config and layers of `ollamaManifest` (same digests, sizes and media types); only allow-listed layer types; weights, projectors and adapters must be GGUF.
 - **`files`**: plain GGUF files. `path` is a bare file name ending `.gguf`; one model, or one complete llama.cpp split set in order, then projectors.
 - **`repo`**: a repository snapshot. `path` is a safe relative path; each file has a `role` (`weights`, `config`, `tokenizer`, `template`, `docs`) and the media type its name implies; pickle formats and code are refused (`src/safety.ts`).
+
+**`licenseFile`** pins the licence text the publisher refers to: the SHA-256 and size (at most 1 MiB) of the exact file. For kind `ollama` it must be one of the manifest's own licence layers, and for kind `repo` one of its own top-level licence files (`LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*`, `USE_POLICY*`), so the text travels with the model. Kind `files` has no licence text of its own; there it names the licence file of the source at the pinned revision. It is still the publisher's statement. An indexer may report whether that exact text is a licence file of the named source (`witness.licenseTextAtSource`).
 
 Readers must refuse a manifest with any field of the wrong type, any field not listed here, or any control, invisible or text-direction character (U+0000–001F, 007F–009F, 061C, 200B–200F, 2028–202E, 2060–2069, FEFF) in a name, licence, path, source or reason. A manifest is public input: anyone can put any bytes on-chain.
 
@@ -130,22 +133,39 @@ The signature is EIP-191 over `"halo-models seed claim\n" + JCS(claim)`. Claims 
 
 The seeder answers only when `token` is one it issued (compared in constant time), with `{ proof: { type: "halo-models/endpoint-proof", version: 1, address, infohash, nonce }, signature }`, signed EIP-191 over `"halo-models endpoint proof\n" + JCS(proof)`. Any other request gets no answer at all. An indexer that has no token for a seeder (an older seeder) asks without one; a current seeder does not answer that.
 
-**Challenges.** Every few minutes the indexer asks each proven endpoint for one random piece of one torrent over the plain BitTorrent wire protocol and checks its SHA-1 against the torrent. A seeder counts when its latest challenge in the last 30 minutes passed.
+**Challenges.** Every few minutes the indexer asks each proven endpoint for one random piece of one torrent over the plain BitTorrent wire protocol and checks it: against the SHA-256 hash tree for a hybrid torrent, against the SHA-1 piece hash for a v1 torrent. A seeder counts when its latest challenge in the last 30 minutes passed.
+
+An indexer that does not hold a hybrid torrent's `.torrent` checks the piece against the `piecesRoot` in the signed manifest. It asks the seeder for the proof over a BEP 10 extension named `halo_hashes`:
+
+```json
+{ "piece": 12 }
+{ "piece": 12, "proof": ["<64 hex>", "…"] }
+```
+
+`proof` is the sibling hashes from that piece's node up to the root, lowest first; its length is log2 of the piece count rounded up to a power of two. Everything in it is derived from the file, so anyone may ask. A seeder that does not speak `halo_hashes` can only be challenged by an indexer that holds the `.torrent`.
 
 Public responses never pair a wallet with an endpoint: `/models/:filesId` lists endpoints without wallets, `/challenges` lists wallets without endpoints.
 
 ## 9. Torrents
 
-One single-file BitTorrent v1 torrent per file. The info dictionary is `{ name, length, piece length, pieces }` with `name = "sha256-<sha256 of the file>"` and
+One single-file torrent per file, named `sha256-<sha256 of the file>`, with
 
 ```
 piece length = 256 KiB, doubled while length / piece length > 2048, up to 16 MiB
 ```
 
-so everyone who holds the same bytes derives the same infohash and joins the same swarm. Trackers and web seeds are outside the info dictionary. A manifest may record `{ infohash, pieceLength }` per file; a client that only has the infohash fetches the metadata from peers and must find exactly that name and length.
+Two forms exist. Both are a pure function of the file's bytes, so everyone who holds the same bytes derives the same infohashes and joins the same swarm. Trackers and web seeds are outside the info dictionary.
+
+- **Hybrid** (new listings): BitTorrent v1 and v2 in one torrent (BEP 52). The info dictionary is `{ file tree, length, meta version: 2, name, piece length, pieces }`, where `file tree` is `{ <name>: { "": { length, pieces root } } }`. `pieces` are the v1 SHA-1 piece hashes; `pieces root` is the top of the file's SHA-256 hash tree (16 KiB blocks, missing leaves are 32 zero bytes). The top-level `piece layers` maps the root to one SHA-256 node per piece, and is absent for a file no longer than one piece. The v1 infohash is the SHA-1 of the info dictionary and the v2 infohash its SHA-256. A single-file hybrid torrent needs no padding files. The manifest records `{ infohash, pieceLength, infohashV2, piecesRoot }`.
+- **v1** (listings published before version 2, and files with no data): the info dictionary is `{ length, name, piece length, pieces }`. The manifest records `{ infohash, pieceLength }`.
+
+A client that speaks only v1 reads a hybrid torrent as a v1 torrent; both kinds of client meet in the v1 swarm. A reader must refuse a torrent offered for a hybrid reference unless its pieces root and v2 infohash are the manifest's and its piece layer hashes up to that root. This project's own client exchanges data over the v1 protocol and checks every downloaded piece against the SHA-256 tree before writing it. A client that only has an infohash fetches the metadata from peers and must find exactly that name and length; it then has no piece layer, and relies on the whole-file SHA-256.
+
+A manifest published again for files that already have a listing keeps that listing's torrent form, so the files stay in one swarm.
 
 ## 10. Versions and successors
 
-- `version` is `1`. A reader ignores manifests with a version it does not know. New optional body fields are a new version, because readers refuse unknown fields.
+- `version` is `1` or `2`. A reader ignores manifests with a version it does not know. New optional body fields are a new version, because readers refuse unknown fields.
+- Version 2 adds `licenseFile` and a torrent reference's `infohashV2` and `piecesRoot`, nothing else. A manifest must carry the lowest version that fits its fields: one that uses none of them is version 1, byte for byte as before, and a version 2 manifest that needs none is refused. Signatures, both hashes and the typed data are computed the same way in both versions.
 - A new kind gets its own EIP-712 primary type that names the kind. Existing types and the domain are frozen.
 - A successor registry is a new contract address. Manifests are valid on any registry (section 3), so an indexer of the successor may import the old registry's events; clients are told which registry an indexer reads (`/health`) and must not mix fingerprints across registries.

@@ -32,7 +32,7 @@ import { blobFileName, digestHex, formatModelRef, manifestPath, modelsRoot, pars
 import { requireAddress } from "../errors.js";
 import { stat } from "node:fs/promises";
 import { latestBlock, measureBlockSeconds, publishManifest, registryInterface } from "../registry.js";
-import { createBlobTorrent, type BlobTorrent } from "../torrent.js";
+import { createBlobTorrent, type BlobTorrent, type TorrentFormat } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
 
 export interface PrepareOptions {
@@ -44,6 +44,13 @@ export interface PrepareOptions {
   fast?: boolean;
   /** Announce URLs written into the .torrent files (outside the info dict; infohash unchanged). */
   trackers?: string[];
+  /**
+   * "hybrid" (default) or "v1". A listing published again for files that already have one keeps
+   * that listing's form, so everyone sharing the files stays in one swarm.
+   */
+  torrentFormat?: TorrentFormat;
+  /** Kind "files" only: the licence text at the source, by hash (the other kinds carry their own). */
+  licenseFile?: LicenseFileRef;
   now?: number;
 }
 
@@ -64,7 +71,7 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
   for (const layer of [manifest.config, ...manifest.layers]) {
     const hex = digestHex(layer.digest);
     if (torrents.has(hex)) continue;
-    torrents.set(hex, await createBlobTorrent(join(root, "blobs", blobFileName(layer.digest)), layer.size, { announce: opts.trackers }));
+    torrents.set(hex, await createBlobTorrent(join(root, "blobs", blobFileName(layer.digest)), layer.size, { announce: opts.trackers, format: opts.torrentFormat }));
   }
   const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   // The licence text the model carries, pinned by hash.
@@ -82,8 +89,6 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
 }
 
 export interface PrepareFilesOptions extends PrepareOptions {
-  /** The licence text at the source these files came from, by hash (plain GGUF files carry no licence text of their own). */
-  licenseFile?: LicenseFileRef;
   /** The Ollama name the model installs under on the receiving side. */
   name: string;
   /** Where "sha256-<hex>" symlinks to the files are made (torrents are named after the hash). */
@@ -103,7 +108,7 @@ export async function prepareFilesModel(inputs: GgufFileInput[], signer: Signer,
   for (const f of checked.files) {
     const input = inputs.find((i) => i.fileName === f.path)!;
     const dir = await linkForSeeding(opts.linkDir, input.path, f.sha256);
-    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers }));
+    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers, format: opts.torrentFormat }));
   }
   const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.fileName)!.sha256 }));
@@ -142,7 +147,7 @@ export async function prepareRepoModel(inputs: RepoFileInput[], signer: Signer, 
     if (torrents.has(f.sha256)) continue;
     const input = inputs.find((i) => i.path === f.path)!;
     const dir = await linkForSeeding(opts.linkDir, input.diskPath, f.sha256);
-    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers }));
+    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers, format: opts.torrentFormat }));
   }
   const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.path)!.sha256 }));

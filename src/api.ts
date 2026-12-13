@@ -1,4 +1,5 @@
 import type { SignedManifest, SignedRevocation } from "./manifest.js";
+import type { LicenseTerms } from "./license.js";
 import type { TorrentInfo } from "./torrent.js";
 
 /**
@@ -109,6 +110,8 @@ export interface EntryWitness {
   /** The source's licence differs from the publisher's statement. */
   licenseDiffers?: boolean;
   sourceGated?: boolean;
+  /** The listing pins a licence text by hash, and that exact text is (true) or is not (false) a licence file of the source at the pinned revision. */
+  licenseTextAtSource?: boolean;
 }
 
 export interface CatalogEntry {
@@ -121,6 +124,14 @@ export interface CatalogEntry {
   license: string;
   /** Kept for older clients only: whether the statement is on a fixed list. Not shown any more; never a fact about the files. */
   licenseRedistributable: boolean;
+  /**
+   * What the stated licence broadly allows, read from its identifier alone (src/license.ts):
+   * "open", "conditions", "noncommercial" or "unknown". A reading aid for filters, never a
+   * finding about the files. Absent from older indexers.
+   */
+  licenseTerms?: LicenseTerms;
+  /** The exact licence text the listing pins, by hash. Absent when it pins none. */
+  licenseFile?: { sha256: string; size: number };
   totalSize: number;
   /** The manifest the name and licence come from (see name). */
   manifestHash: string;

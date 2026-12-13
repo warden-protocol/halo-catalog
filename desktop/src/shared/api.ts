@@ -166,7 +166,7 @@ export type TrustLevel =
   | { kind: "unverified" }
   | { kind: "revoked" };
 
-export { GATED_NOTE, LICENSE_STATEMENT_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE } from "../../../src/license.js";
+export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE } from "../../../src/license.js";
 
 /** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
 export interface SourceLicenseView {
@@ -190,6 +190,8 @@ export interface CatalogItem {
   sourceLicense: string | null;
   /** The two differ. */
   licenseDiffers: boolean;
+  /** What the stated licence broadly allows, read from its identifier alone: a reading aid, never a finding. */
+  licenseTerms: "open" | "conditions" | "noncommercial" | "unknown";
   /** The source is gated: its terms must be accepted there. */
   gated: boolean;
   /** Why the source couldn't be confirmed, when it couldn't. */
@@ -280,6 +282,9 @@ export interface ModelFileView {
   role: string;
   /** BitTorrent v1 infohash, when the file has a torrent. */
   infohash: string | null;
+  /** A hybrid torrent's SHA-256 values (BitTorrent v2): its infohash and the top of the file's hash tree. null for older, v1-only torrents. */
+  infohashV2: string | null;
+  piecesRoot: string | null;
   /** Proven people sharing this file right now (per the indexers). */
   peers: number;
 }
@@ -315,6 +320,9 @@ export interface ModelDetailView {
   upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
   /** The publisher's licence statement differs from the source's model card. */
   licenseDiffers: boolean;
+  licenseTerms: "open" | "conditions" | "noncommercial" | "unknown";
+  /** The exact licence text the listing pins by hash, and whether an indexer found that text at the named source (null: not told). */
+  licenseFile: { sha256: string; size: number; atSource: boolean | null } | null;
   manifests: ManifestView[];
   /** The GGUF's own chat template (read-only), when it could be read. */
   template: { text: string | null; from: string } | null;

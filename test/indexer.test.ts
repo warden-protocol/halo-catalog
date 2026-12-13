@@ -16,6 +16,7 @@ import {
   type SignedManifest,
   type Upstream,
   torrentRefOf,
+  versionFor,
 } from "../src/manifest.js";
 import { blobPath, manifestPath, parseModelName } from "../src/ollama.js";
 import { SEED_CLAIM_TTL_SECONDS, signSeedClaim } from "../src/protocol.js";
@@ -63,7 +64,7 @@ async function signedWithTorrents(publisher: Wallet | HDNodeWallet, fill: number
     torrents.set(t.infohash, t.torrent);
     files.push({ ...f, torrent: torrentRefOf(t) });
   }
-  const body: ModelManifestBody = { ...built, files };
+  const body: ModelManifestBody = { ...built, files, version: versionFor({ files }) };
   return { ...fx, signed: await signManifest(body, publisher), torrents };
 }
 

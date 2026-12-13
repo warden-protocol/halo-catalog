@@ -24,7 +24,8 @@ export async function filesManifest(w: AnyWallet, o: { name: string; license?: u
     filesId = `0x${sha("x")}`;
   }
   const body: Loose = {
-    version: 1,
+    // Version 2 when it carries a version 2 field (a hybrid torrent reference, a licence text by hash).
+    version: o.extra?.licenseFile !== undefined || files.some((f) => { const t = (f as Loose).torrent as Loose | undefined; return !!t && typeof t === "object" && (t.piecesRoot !== undefined || t.infohashV2 !== undefined); }) ? 2 : 1,
     kind: "files",
     name: o.name,
     format: "gguf",

@@ -41,7 +41,9 @@ test("chat template: from the file, from peers' verified pieces, and from an ups
     assert.equal(await templateFromPeers(["127.0.0.1:1", seeder.endpoint()!], info, { timeoutMs: 10_000 }), CHATML, "skips a dead peer");
     await assert.rejects(templateFromPeers([], info), /nobody is sharing/);
     // Pieces are checked against the torrent: a torrent claiming other piece hashes fails.
-    const wrong = { ...info, pieces: info.pieces.map(() => "0".repeat(40)) };
+    // (A hybrid torrent's pieces are checked against its SHA-256 tree, so that is what is bent.)
+    assert.ok(info.v2, "new torrents are hybrid");
+    const wrong = { ...info, pieces: info.pieces.map(() => "0".repeat(40)), v2: { ...info.v2, pieceLayer: info.v2.pieceLayer.map(() => "0".repeat(64)) } };
     await assert.rejects(templateFromPeers([seeder.endpoint()!], wrong, { timeoutMs: 10_000 }), /doesn't match the torrent/);
 
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

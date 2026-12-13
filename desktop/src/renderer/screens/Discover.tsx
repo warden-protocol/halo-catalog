@@ -43,6 +43,7 @@ export function DiscoverScreen({
   const [format, setFormat] = useState<Format | "all">("all");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [fitsOnly, setFitsOnly] = useState(false);
+  const [terms, setTerms] = useState<CatalogItem["licenseTerms"] | "any">("any");
   // Open by default: the Catalog hides nothing. Unverified models ask before they download.
   const [unverifiedOpen, setUnverifiedOpen] = useState(true);
   const [result, setResult] = useState<CatalogResult | null>(null);
@@ -144,13 +145,13 @@ export function DiscoverScreen({
   }
 
   const shown = sortItems(
-    (result?.items ?? []).filter((i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight")),
+    (result?.items ?? []).filter((i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms)),
     sort,
   );
   const verified = shown.filter((i) => i.verified);
   const others = shown.filter((i) => !i.verified);
   const hidden = (result?.items.length ?? 0) - shown.length;
-  const filtered = format !== "all" || fitsOnly;
+  const filtered = format !== "all" || fitsOnly || terms !== "any";
 
   return (
     <section className="screen screen-wide" id="discover">
@@ -187,6 +188,16 @@ export function DiscoverScreen({
           <label className="check filter-check" title="Show only models this Mac can run. Everything else can still be downloaded and shared.">
             <input type="checkbox" checked={fitsOnly} data-filter="fits" onChange={(e) => setFitsOnly(e.target.checked)} />
             Fits this Mac
+          </label>
+          <label className="sort" title="Read from the publisher's licence statement alone. Nobody checks it.">
+            <span className="muted small">Licence</span>
+            <select value={terms} aria-label="Licence terms" data-filter="licence" onChange={(e) => setTerms(e.target.value as typeof terms)}>
+              <option value="any">Any</option>
+              <option value="open">Permissive</option>
+              <option value="conditions">Has use conditions</option>
+              <option value="noncommercial">Non-commercial only</option>
+              <option value="unknown">Not recognised</option>
+            </select>
           </label>
           <label className="sort">
             <span className="muted small">Sort</span>

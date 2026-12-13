@@ -55,7 +55,7 @@ import { confirmHfFiles, confirmOllamaLibrary, confirmUpstream, ProvenanceStore,
 import { assertRegistryContract, estimateRegistryFee, publishArgs, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
 import { lookalikeWarning } from "../../../src/lookalike.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
-import { cardLicense, licenseFromText, MATCH_NOTE, sameLicense } from "../../../src/license.js";
+import { cardLicense, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
   assess,
@@ -91,7 +91,8 @@ import {
   GGUF_TEMPLATE_MIN_OLLAMA,
   SPLIT_GGUF_MIN_OLLAMA,
 } from "../../../src/ollama.js";
-import { readTorrent } from "../../../src/torrent.js";
+import { formatOf, readTorrent } from "../../../src/torrent.js";
+import { sourceLicenseFile } from "../../../src/sources/licensetext.js";
 import { isPrivateAddress, localIPv4, openRouterPort, routerHelp, type PortMapping } from "../../../src/reach.js";
 import type {
   Activity,
@@ -987,6 +988,7 @@ export class Core {
         license: shownLicense,
         sourceLicense,
         licenseDiffers: !!sourceLicense && !sameLicense(sourceLicense, shownLicense),
+        licenseTerms: licenseTerms(shownLicense),
         gated: (check?.gated ?? e.witness?.sourceGated) === true,
         upstreamReason: check && check.match !== true ? (check.reason ?? null) : null,
         size: e.totalSize,
@@ -1073,6 +1075,8 @@ export class Core {
         mediaType: f.mediaType,
         role: fileRole(f.mediaType, "role" in f ? String((f as { role?: string }).role ?? "") : "", f.path),
         infohash,
+        infohashV2: f.torrent?.piecesRoot ? (f.torrent.infohashV2 ?? null) : null,
+        piecesRoot: f.torrent?.piecesRoot ?? null,
         peers: infohash ? detail.seeders.filter((x) => x.infohashes.includes(infohash)).length : 0,
       };
     });
@@ -1116,6 +1120,15 @@ export class Core {
       lookalike: a.lookalike,
       upstream,
       licenseDiffers: !!upstream?.sourceLicense && !sameLicense(upstream.sourceLicense, b.license),
+      licenseTerms: licenseTerms(b.license),
+      licenseFile: b.licenseFile
+        ? {
+            sha256: b.licenseFile.sha256,
+            size: b.licenseFile.size,
+            // The indexer's finding is about one manifest: only that one's is shown.
+            atSource: detail.entry.witness?.manifestHash.toLowerCase() === a.manifest!.manifestHash.toLowerCase() ? (detail.entry.witness.licenseTextAtSource ?? null) : null,
+          }
+        : null,
       manifests,
       template,
       templateError,
@@ -1590,6 +1603,7 @@ export class Core {
     return [
       `Name: ${b.name}`,
       `Licence (your statement): ${b.license}`,
+      ...(b.licenseFile ? [`Licence text (SHA-256): ${b.licenseFile.sha256}`] : []),
       `Source: ${up ? upstreamLabel(up) : "none named"}`,
       `Files: ${b.files.length} (${b.files.reduce((n, f) => n + f.size, 0).toLocaleString("en-US")} bytes)`,
       `Files ID: ${b.filesId}`,
@@ -1668,6 +1682,8 @@ export class Core {
             : ((await this.modelFiles(src, false)) ?? []);
       const source = await this.resolveSource(src, files, true);
       if (source) this.log(`${id}: matches ${upstreamLabel(source)}`);
+      // Plain GGUF files carry no licence text: pin the source's own, by hash, when it has one.
+      const licenseFile = src.kind === "files" && source ? await sourceLicenseFile(source, { hfToken: this.opts.hfToken?.() }) : null;
       this.setShareState(id, { state: "publishing", message: "Publishing to the network… this can take a minute." });
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
@@ -1679,6 +1695,7 @@ export class Core {
           registry: s.registry,
           indexer,
           license,
+          ...(licenseFile ? { licenseFile: { sha256: licenseFile.sha256, size: licenseFile.size } } : {}),
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
@@ -1761,6 +1778,7 @@ export class Core {
       const wallet = await this.opts.signer();
       const bal = await this.balance(wallet.address);
       if (!bal.enoughForPublish) throw new Error(bal.error ?? `This costs a tiny network fee in ETH on Base, and this app's wallet doesn't have enough. Send a little ETH on Base to the wallet address shown in Settings (${wallet.address}), then try again.`);
+      const licenseFile = src.kind === "files" ? await sourceLicenseFile(source, { hfToken: this.opts.hfToken?.() }) : null;
       this.setSourceState(id, "publishing", `Publishing the same files with their source, ${upstreamLabel(source)}… this can take a minute.`);
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
@@ -1774,6 +1792,9 @@ export class Core {
           registry: s.registry,
           indexer,
           license: canon.license,
+          ...(licenseFile ? { licenseFile: { sha256: licenseFile.sha256, size: licenseFile.size } } : {}),
+          // The same torrents as the listing it adds to, so everyone sharing these files stays in one swarm.
+          torrentFormat: formatOf(canon.files.find((f) => f.torrent)?.torrent),
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,

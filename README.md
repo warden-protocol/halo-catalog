@@ -12,9 +12,9 @@ Everything below is built and tested: 194 unit and integration tests (including 
 |---|---|
 | Signed manifests (EIP-712), Ollama scan, file policy, verify, install | `src/manifest.ts`, `src/ollama.ts` |
 | `ModelRegistry`: event-only, no owner, admin, storage or upgrade path | `contracts/` (Foundry) |
-| Deterministic one-torrent-per-blob (same blob → same infohash for everyone) | `src/torrent.ts` |
+| Deterministic one-torrent-per-blob (same blob → same infohashes for everyone); hybrid BitTorrent v1 + v2 with a SHA-256 hash tree | `src/torrent.ts`, `src/merkle.ts` |
 | Indexer that anyone can run; rebuilds the catalog from chain events, or starts from another indexer's snapshot | `src/indexer/` |
-| Seeding challenges (random piece over the BitTorrent wire, SHA-1 checked) | `src/challenge.ts`, `src/indexer/` |
+| Seeding challenges (random piece over the BitTorrent wire, checked against the SHA-256 tree; SHA-1 for older v1 torrents) | `src/challenge.ts`, `src/hashproof.ts`, `src/indexer/` |
 | Engines: built-in WebTorrent and your own Transmission (JSON-RPC) | `src/engine/` |
 | `publish` / `seed` / `pull` / `indexer` / `attest` / `deploy-registry` CLI | `src/cli.ts`, `src/commands/` |
 | Plain GGUF files (LM Studio, Hugging Face cache, any folder): scan, share in place, install into Ollama | `src/gguf.ts`, `src/folders.ts`, `src/install.ts` |
@@ -225,7 +225,9 @@ This is a proof of concept. Know these before you rely on it.
 - **A listing is permanent; a file is not.** Listings stay on Base. The files are available only while someone seeds them or the named source is online. A model nobody seeds, whose source is gone, can't be downloaded.
 - **Rebuilding from Base needs history.** A new indexer needs an RPC that serves logs back to the registry's deploy block, or a snapshot from another indexer. Free public RPCs mostly serve neither old logs nor many log requests.
 - **Indexers are few.** There is one hosted indexer. The app compares indexers when it has more than one; with one, an indexer that leaves listings out goes unnoticed.
-- **Licences are statements.** The licence shown is what the publisher said. Nobody checks it, and the catalog does not know whether a model may be redistributed. Gating is reported when the source says so; the files can still travel between peers.
+- **Licences are statements.** The licence shown is what the publisher said. Nobody checks it, and the catalog does not know whether a model may be redistributed. A listing can pin the exact licence text by hash, and an indexer says whether that text is a licence file of the named source; that shows which text is meant, not that it applies. "Permissive", "Has use conditions" and "Non-commercial only" are read from the licence's identifier alone. Gating is reported when the source says so; the files can still travel between peers.
+- **Older listings and other clients still rest on SHA-1 in transit.** New listings use hybrid torrents, and this project's client checks every piece against a SHA-256 hash tree. Listings published before that are BitTorrent v1 only, and a v1-only client (Transmission, for one) checks a hybrid torrent's pieces with SHA-1. In both cases the whole-file SHA-256 against the signed manifest is what decides; a third-party client's user has to run that check themselves (VERIFY.md).
+- **Data moves over the v1 protocol.** The built-in engine does not speak the BitTorrent v2 wire protocol, so it meets peers in the v1 swarm only. A v2-only client can't exchange with it.
 - **Publishing is public and permanent.** The publisher's wallet address is on-chain for good. A listing can be marked revoked, never removed.
 - **Sharing reveals your IP address.** Anyone you share with, and anyone who looks in the DHT, sees it. The wallet-to-endpoint pairing is not published, but it can often be worked out (see Seeder privacy).
 - **Anyone can list files they don't hold**, under any name, by copying public hashes. The naming rules and warnings limit the damage; they don't make names authoritative.

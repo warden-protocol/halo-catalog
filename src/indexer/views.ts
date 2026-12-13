@@ -1,5 +1,5 @@
 import type { CatalogEntry, CatalogProof, EntryWitness, FileMatch, ManifestSummary, ModelDetail, ModelOnChain, SeederView, UpstreamState } from "../api.js";
-import { sameLicense } from "../license.js";
+import { licenseTerms, sameLicense } from "../license.js";
 import { licenseIsRedistributable, upstreamOf, type SignedManifest, type SignedRevocation } from "../manifest.js";
 import type { IndexerDb, ManifestRow, SeedClaimRow } from "./db.js";
 
@@ -83,6 +83,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
           ...(shown.witness_reason ? { reason: shown.witness_reason } : {}),
           ...(shown.upstream_license ? { sourceLicense: shown.upstream_license, licenseDiffers: !sameLicense(shown.upstream_license, named.license) } : {}),
           ...(shown.upstream_gated != null ? { sourceGated: shown.upstream_gated === 1 } : {}),
+          ...(shown.license_text_ok != null ? { licenseTextAtSource: shown.license_text_ok === 1 } : {}),
         }
       : null;
   const blobs = requiredBlobs(db, filesId);
@@ -140,6 +141,8 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
     kind: namedManifest.body.kind,
     license: named.license,
     licenseRedistributable: licenseIsRedistributable(named.license),
+    licenseTerms: licenseTerms(named.license),
+    ...(namedManifest.body.licenseFile ? { licenseFile: namedManifest.body.licenseFile } : {}),
     totalSize: namedManifest.body.files.reduce((n, f) => n + f.size, 0),
     manifestHash: named.manifest_hash,
     publishers,

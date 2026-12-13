@@ -43,6 +43,19 @@ import {
  */
 
 export const MANIFEST_VERSION = 1 as const;
+/**
+ * Version 2 is version 1 plus optional fields: a hybrid torrent's SHA-256 values
+ * (`files[i].torrent.infohashV2` and `.piecesRoot`) and the licence text by hash (`licenseFile`).
+ * A manifest that uses none of them is still written as version 1, byte for byte as before;
+ * readers of version 1 only skip version 2 manifests, as the protocol says they must.
+ */
+export const MANIFEST_VERSION_2 = 2 as const;
+export type ManifestVersion = typeof MANIFEST_VERSION | typeof MANIFEST_VERSION_2;
+
+/** The lowest version that can carry this body's fields. */
+export function versionFor(body: { licenseFile?: unknown; files: Array<{ torrent?: { piecesRoot?: unknown; infohashV2?: unknown } }> }): ManifestVersion {
+  return body.licenseFile !== undefined || body.files.some((f) => f.torrent?.piecesRoot !== undefined || f.torrent?.infohashV2 !== undefined) ? MANIFEST_VERSION_2 : MANIFEST_VERSION;
+}
 
 const MEDIA_LICENSE = "application/vnd.ollama.image.license";
 
@@ -129,7 +142,7 @@ export interface RepoUpstream {
 export type ManifestKind = "ollama" | "files" | "repo";
 
 interface ManifestBodyBase {
-  version: typeof MANIFEST_VERSION;
+  version: ManifestVersion;
   kind: ManifestKind;
   /** The Ollama model name it installs as, e.g. "llama3.2:3b" or "hf.co/org/repo:Q4_K_M". kind "repo": the repo name, e.g. "Qwen/Qwen2.5-0.5B-Instruct". */
   name: string;
@@ -366,7 +379,7 @@ export async function buildOllamaManifest(
     throw new Error("model has no weights layer");
   }
   return {
-    version: MANIFEST_VERSION,
+    version: versionFor({ licenseFile: opts.licenseFile, files }),
     kind: "ollama",
     name: formatModelRef(opts.nameAs ? parseModelName(opts.nameAs) : ref),
     format: "gguf",
@@ -418,7 +431,7 @@ export async function buildFilesManifest(inputs: GgufFileInput[], publisher: str
     });
   }
   const body: FilesManifestBody = {
-    version: MANIFEST_VERSION,
+    version: versionFor({ licenseFile: opts.licenseFile, files }),
     kind: "files",
     name: formatModelRef(parseModelName(opts.name)),
     format: "gguf",
@@ -536,7 +549,10 @@ export function checkManifestShape(m: unknown): asserts m is SignedManifest {
   if (typeof m.signature !== "string" || m.signature.length > 200) throw new Error("bad signature");
   const b = m.body;
   if (!plainObject(b)) throw new Error("manifest has no body");
-  if (b.version !== MANIFEST_VERSION) throw new Error(`unsupported manifest version ${String(b.version).slice(0, 20)}`);
+  if (b.version !== MANIFEST_VERSION && b.version !== MANIFEST_VERSION_2) throw new Error(`unsupported manifest version ${String(b.version).slice(0, 20)}`);
+  const v2 = b.version === MANIFEST_VERSION_2;
+  // The version says exactly which fields may be there: a version 1 manifest with a version 2 field is refused, and so is a version 2 manifest that needs none.
+  if (!v2 && b.licenseFile !== undefined) throw new Error('unexpected manifest field "licenseFile"');
   if (b.kind !== "ollama" && b.kind !== "files" && b.kind !== "repo") throw new Error("unsupported manifest kind");
   // "ollamaManifest" on another kind is refused further on, with its own message.
   onlyKeys(b, [...BODY_KEYS, "ollamaManifest"], "manifest");
@@ -572,7 +588,7 @@ export function checkManifestShape(m: unknown): asserts m is SignedManifest {
     if (f.torrent !== undefined) {
       const t = f.torrent;
       if (!plainObject(t)) throw new Error(`bad torrent reference for ${path}`);
-      onlyKeys(t, ["infohash", "pieceLength", "infohashV2", "piecesRoot"], "torrent");
+      onlyKeys(t, v2 ? ["infohash", "pieceLength", "infohashV2", "piecesRoot"] : ["infohash", "pieceLength"], "torrent");
       if (typeof t.infohash !== "string" || !/^[0-9a-f]{40}$/.test(t.infohash)) throw new Error(`bad torrent reference for ${path}`);
       if (!Number.isSafeInteger(t.pieceLength) || (t.pieceLength as number) <= 0 || (t.pieceLength as number) > MAX_PIECE_LENGTH) throw new Error(`bad torrent reference for ${path}`);
       // A hybrid torrent names both of its SHA-256 values or neither, and its pieces are a power of two of 16 KiB blocks.
@@ -594,7 +610,8 @@ export function checkManifestShape(m: unknown): asserts m is SignedManifest {
 export function verifyManifest(m: SignedManifest): string {
   checkManifestShape(m);
   const b = m.body;
-  if (b.version !== MANIFEST_VERSION) throw new Error(`unsupported manifest version ${String(b.version)}`);
+  if (b.version !== MANIFEST_VERSION && b.version !== MANIFEST_VERSION_2) throw new Error(`unsupported manifest version ${String(b.version)}`);
+  if (b.version !== versionFor(b)) throw new Error(`a manifest with these fields must be version ${versionFor(b)}`);
   if (b.kind === "repo") {
     if (b.format !== "safetensors" && b.format !== "gguf") throw new Error("unsupported manifest format");
   } else if ((b.kind !== "ollama" && b.kind !== "files") || b.format !== "gguf") throw new Error("unsupported manifest kind");
@@ -727,7 +744,7 @@ export async function buildRepoManifest(inputs: RepoFileInput[], publisher: stri
     });
   }
   const body: RepoManifestBody = {
-    version: MANIFEST_VERSION,
+    version: versionFor({ licenseFile: opts.licenseFile, files }),
     kind: "repo",
     name: opts.name,
     format: files.some((f) => f.mediaType === MEDIA_SAFETENSORS) ? "safetensors" : "gguf",
