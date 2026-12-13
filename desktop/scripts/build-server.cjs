@@ -74,7 +74,17 @@ esbuild
     // The page talks to its own server only (the Mac app's page talks to nothing).
     const html = readFileSync(path.join(root, "src/renderer/index.html"), "utf8").replace("connect-src 'none'", "connect-src 'self'");
     if (!html.includes("connect-src 'self'")) throw new Error("index.html: the content security policy has changed; update build-server.cjs");
-    writeFileSync(path.join(out, "web/index.html"), html);
+    // A browser tab wants an icon (the Mac app's window doesn't): the mark as SVG, with PNGs for browsers and home screens that need them.
+    const icons = [
+      '<link rel="icon" type="image/svg+xml" href="./assets/halo-mark.svg" />',
+      '<link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />',
+      '<link rel="apple-touch-icon" sizes="180x180" href="./assets/favicon-180.png" />',
+    ].join("\n    ");
+    if (!html.includes("</head>")) throw new Error("index.html: no </head> to put the icons before");
+    writeFileSync(path.join(out, "web/index.html"), html.replace("</head>", `  ${icons}\n  </head>`));
+    for (const f of ["favicon-32.png", "favicon-180.png"]) copyFileSync(path.join(root, "src/renderer/assets", f), path.join(out, "web/assets", f));
+    // Asked for by name by some browsers and tools whatever the page says.
+    copyFileSync(path.join(root, "src/renderer/assets/favicon-32.png"), path.join(out, "web/favicon.ico"));
     copyFileSync(path.join(root, "src/renderer/styles.css"), path.join(out, "web/styles.css"));
     copyFileSync(path.join(root, "src/renderer/assets/halo-mark.svg"), path.join(out, "web/assets/halo-mark.svg"));
     const fonts = {
