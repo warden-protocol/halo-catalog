@@ -1,0 +1,113 @@
+{
+  "name": "halo-models-desktop",
+  "version": "0.0.15",
+  "private": true,
+  "description": "Halo Catalog: download, catalogue and share open-weight models peer-to-peer",
+  "main": "dist/main/index.mjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.renderer.json",
+    "build": "node scripts/build.cjs",
+    "build:server": "node scripts/build-server.cjs",
+    "server": "npm run build:server && node dist-server/server/index.mjs",
+    "start": "npm run build && electron .",
+    "smoke": "npm run build && node test/run-smoke.mjs",
+    "package:mac": "node scripts/preflight-sign.cjs && npm run build && electron-builder --mac dmg zip --arm64 --publish never && node scripts/notarize-dmg.cjs && node scripts/verify-signed.cjs",
+    "test:unit": "node scripts/build-e2e.cjs && node dist-test/unit.mjs",
+    "test:e2e": "node scripts/build-e2e.cjs && node dist-test/unit.mjs && node dist-test/server.mjs && node dist-test/e2e-core.mjs",
+    "test:server": "node scripts/build-e2e.cjs && node dist-test/server.mjs",
+    "test:continuity": "node test/continuity.mjs",
+    "package:mac:unsigned": "npm run build && electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false -c.mac.hardenedRuntime=false"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "bittorrent-protocol": "5.0.9",
+    "bittorrent-tracker": "11.2.3",
+    "canonicalize": "2.1.0",
+    "create-torrent": "6.1.3",
+    "ethers": "6.17.0",
+    "fs-chunk-store": "5.0.1",
+    "parse-torrent": "11.0.24",
+    "webtorrent": "3.0.21"
+  },
+  "devDependencies": {
+    "@electron/fuses": "1.8.0",
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource-variable/azeret-mono": "5.3.1",
+    "@types/node": "22.19.0",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "dompurify": "3.5.0",
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.21.5",
+    "marked": "18.2.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "webrtc-polyfill": "file:./vendor/webrtc-polyfill-stub",
+    "ws": "^8.23.0"
+  },
+  "build": {
+    "appId": "org.warden.halo.models",
+    "productName": "Halo Catalog",
+    "directories": {
+      "output": "out",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json",
+      "!**/node_modules/**/prebuilds/{win32,linux,android,freebsd,openbsd}*/**"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "publish": null,
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "notarize": true,
+      "minimumSystemVersion": "13.0.0",
+      "extendInfo": {
+        "LSUIElement": false
+      },
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "dmg": {
+      "title": "Halo Catalog ${version}",
+      "writeUpdateInfo": false
+    },
+    "protocols": [
+      {
+        "name": "Halo Catalog model link",
+        "schemes": [
+          "halo-catalog"
+        ]
+      }
+    ],
+    "afterPack": "scripts/fuses.cjs"
+  }
+}

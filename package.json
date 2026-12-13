@@ -2,27 +2,37 @@
   "name": "halo-models",
   "version": "0.0.1",
   "private": true,
-  "description": "Proof of concept: share open-weight models peer-to-peer with signed, hash-verified manifests",
+  "description": "Share open-weight models peer-to-peer with signed, hash-verified manifests",
   "type": "module",
   "bin": {
     "halo-share": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
-    "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts",
-    "cli": "tsx src/cli.ts"
+    "build": "tsc && cp src/ModelRegistry.abi.json src/ModelRegistry.bytecode.txt dist/",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "test": "tsx --import ./test/setup.ts --test test/*.test.ts",
+    "cli": "tsx src/cli.ts",
+    "mesh": "tsx --import ./test/setup.ts scripts/mesh-demo.ts"
   },
   "engines": {
     "node": ">=22.19"
   },
   "dependencies": {
+    "bittorrent-protocol": "^5.0.9",
+    "bittorrent-tracker": "^11.2.3",
     "canonicalize": "2.1.0",
-    "ethers": "6.17.0"
+    "create-torrent": "^6.1.3",
+    "ethers": "6.17.0",
+    "fs-chunk-store": "^5.0.1",
+    "parse-torrent": "^11.0.24",
+    "webtorrent": "^3.0.21"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.5.0"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
   }
 }

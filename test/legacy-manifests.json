@@ -1,0 +1,70 @@
+{
+  "note": "Signed by the code before kind \"repo\" existed (commit df36aae). Must keep verifying unchanged.",
+  "ollama": {
+    "body": {
+      "version": 1,
+      "kind": "ollama",
+      "name": "legacy:1b",
+      "format": "gguf",
+      "license": "Apache-2.0",
+      "upstream": {
+        "hub": "huggingface",
+        "repo": "org/Legacy-GGUF",
+        "commit": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "ollamaManifest": "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.docker.distribution.manifest.v2+json\",\"config\":{\"mediaType\":\"application/vnd.docker.container.image.v1+json\",\"digest\":\"sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\"size\":3},\"layers\":[{\"mediaType\":\"application/vnd.ollama.image.model\",\"digest\":\"sha256:b2ae3df77c323f0702b5141b1e15aeb47de282718acdec0590040e6cf05028f8\",\"size\":4100},{\"mediaType\":\"application/vnd.ollama.image.template\",\"digest\":\"sha256:b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315\",\"size\":13}]}",
+      "files": [
+        {
+          "path": "blobs/sha256-ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+          "size": 3,
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+          "mediaType": "application/vnd.docker.container.image.v1+json"
+        },
+        {
+          "path": "blobs/sha256-b2ae3df77c323f0702b5141b1e15aeb47de282718acdec0590040e6cf05028f8",
+          "size": 4100,
+          "sha256": "b2ae3df77c323f0702b5141b1e15aeb47de282718acdec0590040e6cf05028f8",
+          "mediaType": "application/vnd.ollama.image.model"
+        },
+        {
+          "path": "blobs/sha256-b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
+          "size": 13,
+          "sha256": "b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
+          "mediaType": "application/vnd.ollama.image.template"
+        }
+      ],
+      "filesId": "0x7a8e23b830fc55c6e21277c6a5c3131df03975a9588d5e0b0f6a71124856055e",
+      "createdAt": 1800000000,
+      "publisher": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    },
+    "manifestHash": "0x33865b512ad9f07c4c258cad3f5b49a855f1cf55c6a9330807a223ea3d9e227b",
+    "signature": "0xbdc736ed7c7cdd76e9ab0584ef06cd55dae00d6cee8b5aabe24168d127f75db970241b57842ed906890dc5868033129f2cd145622c92c5a0ec6a4c3ae0b3b2651c"
+  },
+  "files": {
+    "body": {
+      "version": 1,
+      "kind": "files",
+      "name": "hf.co/org/Legacy-GGUF:Q4_K_M",
+      "format": "gguf",
+      "license": "MIT",
+      "upstream": {
+        "hub": "huggingface",
+        "repo": "org/Legacy-GGUF",
+        "commit": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "files": [
+        {
+          "path": "Legacy-Q4_K_M.gguf",
+          "size": 4100,
+          "sha256": "b2ae3df77c323f0702b5141b1e15aeb47de282718acdec0590040e6cf05028f8",
+          "mediaType": "application/vnd.ollama.image.model"
+        }
+      ],
+      "filesId": "0xf282972f4c413aa4879486aa01f60a0eda1eb46165f9d90e005f5ed68e742698",
+      "createdAt": 1800000000,
+      "publisher": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    },
+    "manifestHash": "0xd770d3404516edec9282785c01764dff4e6dcc1b771c6beb32047289a8359e49",
+    "signature": "0x3236f7180296112d182b1a7c3c36f8624f66b737ac063a2c185df2a9d161cc4c1ad7f82b29e79c97df8d8f5368d0c9fee1e48f23d39fb4466e9affe4c86e424e1b"
+  }
+}

@@ -1,0 +1,576 @@
+import { useEffect, useState } from "react";
+import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type WalletInfo } from "../../shared/api.js";
+import { api, CopyButton, errorText, Notice, ON_SERVER } from "../ui.js";
+import { ViewOnBase } from "./catalogParts.js";
+
+export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
+  const [form, setForm] = useState<Settings | null>(null);
+  const [indexerText, setIndexerText] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [backup, setBackup] = useState<BackupInfo | null>(null);
+  const [detected, setDetected] = useState<DetectedFolder[]>([]);
+
+  useEffect(() => {
+    void api().detectFolders().then(setDetected, () => {});
+    void api()
+      .getSettings()
+      .then((s) => {
+        setForm(s);
+        setIndexerText(s.indexers.join("\n"));
+      });
+  }, []);
+
+  if (!form) return <section className="screen" id="settings" />;
+  const set = (patch: Partial<Settings>) => {
+    setSaved(false);
+    setForm({ ...form, ...patch });
+  };
+
+  const save = async () => {
+    setError(null);
+    try {
+      const next = await api().saveSettings({
+        ...form,
+        indexers: indexerText
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      setForm(next);
+      setIndexerText(next.indexers.join("\n"));
+      setSaved(true);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <section className="screen" id="settings">
+      <header className="screen-head">
+        <div>
+          <h2>Settings</h2>
+          <p className="sub">The defaults work for most people. Change these only if you run your own indexer or want another network address.</p>
+        </div>
+      </header>
+
+      {!!form.resetOnLoad?.length && (
+        <Notice tone="warn">
+          <span data-settings-reset>
+            Some saved settings couldn't be read and were set back to their defaults: {form.resetOnLoad.join(", ")}. Everything else was kept. Check them below and save.
+          </span>
+        </Notice>
+      )}
+
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <fieldset>
+          <legend>Network</legend>
+          <label className="field">
+            <span>Indexers</span>
+            <textarea rows={3} value={indexerText} placeholder="https://indexer.example.org" onChange={(e) => (setSaved(false), setIndexerText(e.target.value))} name="indexers" />
+            <small>Catalog servers, one per line. Anyone can run one; the app checks everything they say.</small>
+          </label>
+          <label className="field">
+            <span>Base network address (RPC)</span>
+            <input value={form.rpcUrl} onChange={(e) => set({ rpcUrl: e.target.value })} name="rpcUrl" />
+          </label>
+          <label className="field">
+            <span>Registry address</span>
+            <input value={form.registry} placeholder="0x…" onChange={(e) => set({ registry: e.target.value })} name="registry" />
+            <small>
+              The on-chain list of published models. Only needed to share models that are new to the network. <ViewOnBase kind="address" value={form.registry} />
+            </small>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Sharing</legend>
+          <div className="field">
+            <span>Torrent engine</span>
+            <div className="segmented" role="radiogroup">
+              <button type="button" role="radio" aria-checked={form.engine.kind === "builtin"} className={form.engine.kind === "builtin" ? "on" : ""} onClick={() => set({ engine: { kind: "builtin" } })}>
+                Built-in
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={form.engine.kind === "transmission"}
+                className={form.engine.kind === "transmission" ? "on" : ""}
+                onClick={() => set({ engine: { kind: "transmission", rpcUrl: "http://127.0.0.1:9091/transmission/rpc" } })}
+              >
+                Use my Transmission
+              </button>
+            </div>
+            <small>Built-in works for almost everyone. If you already run Transmission, it can do the sharing instead.</small>
+          </div>
+          {form.engine.kind === "transmission" && (
+            <>
+              <label className="field">
+                <span>Transmission address</span>
+                <input value={form.engine.rpcUrl} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: e.target.value } })} />
+              </label>
+              <div className="field-row">
+                <label className="field">
+                  <span>Username (optional)</span>
+                  <input value={form.engine.username ?? ""} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: (form.engine as { rpcUrl: string }).rpcUrl, username: e.target.value } })} />
+                </label>
+                <label className="field">
+                  <span>Password (optional)</span>
+                  <input type="password" value={form.engine.password ?? ""} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: (form.engine as { rpcUrl: string }).rpcUrl, password: e.target.value } })} />
+                </label>
+              </div>
+            </>
+          )}
+          <div className="field-row">
+            <label className="field">
+              <span>Listening port</span>
+              <input type="number" min={1024} max={65535} value={form.listenPort} onChange={(e) => set({ listenPort: Number(e.target.value) })} name="listenPort" />
+            </label>
+            <label className="field">
+              <span>Public address (optional)</span>
+              <input value={form.advertiseHost} placeholder="Automatic" onChange={(e) => set({ advertiseHost: e.target.value })} name="advertiseHost" />
+            </label>
+          </div>
+          <small className="hint">So people outside your home network can download from you and you count as a seeder, enter your public IP here and forward the listening port on your router.</small>
+          <label className="check">
+            <input type="checkbox" checked={form.dht} onChange={(e) => set({ dht: e.target.checked })} name="dht" />
+            <span>Also find people sharing through the BitTorrent network (DHT), so downloads keep working when indexers are down</span>
+          </label>
+          {form.engine.kind === "transmission" && (
+            <small className="hint">
+              With Transmission, others find you through its own DHT, but indexers can't confirm the address is yours, so you aren't counted as
+              a seeder. With the built-in engine you are.
+            </small>
+          )}
+          {!ON_SERVER && (
+            <label className="check">
+              <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
+              <span>Start Halo Catalog when I log in (it opens in the menu bar)</span>
+            </label>
+          )}
+        </fieldset>
+
+        <fieldset data-section="speed">
+          <legend>Speed limits</legend>
+          <div className="field-row">
+            <SpeedLimit id="download-limit" label="Download limit" value={form.downloadLimit} onChange={(downloadLimit) => set({ downloadLimit })} />
+            <SpeedLimit id="upload-limit" label="Upload limit" value={form.uploadLimit} onChange={(uploadLimit) => set({ uploadLimit })} />
+          </div>
+          <small className="hint">
+            The download limit covers everything together: Hugging Face, the Ollama library, ModelScope, links and other people. The upload limit
+            is what you share with others. With a lower upload limit you still count as a seeder, as long as you answer spot checks in time. Changes apply as soon
+            as you save.
+          </small>
+        </fieldset>
+
+        {error && <Notice tone="error">{error}</Notice>}
+        {saved && <Notice tone="ok">Saved.</Notice>}
+        <div className="actions">
+          <button type="submit" className="btn btn-primary" id="save-settings">
+            Save settings
+          </button>
+        </div>
+      </form>
+
+      <TrustedSection
+        trusted={form.trusted}
+        onSave={async (trusted) => {
+          setError(null);
+          try {
+            const next = await api().saveSettings({ ...(await api().getSettings()), trusted });
+            setForm({ ...form, trusted: next.trusted });
+          } catch (e) {
+            setError(errorText(e));
+          }
+        }}
+      />
+
+      <DownloadFolderSection
+        dir={form.downloadDir}
+        onChange={(next) => {
+          setForm({ ...form, downloadDir: next.downloadDir, modelFolders: next.modelFolders });
+          void api().detectFolders().then(setDetected, () => {});
+        }}
+        onError={setError}
+      />
+
+      <FoldersSection
+        folders={form.modelFolders}
+        downloadDir={form.downloadDir}
+        detected={detected}
+        onChange={(next) => {
+          setForm({ ...form, modelFolders: next.modelFolders });
+          void api().detectFolders().then(setDetected, () => {});
+        }}
+        onError={setError}
+      />
+
+      <HfTokenSection onError={setError} />
+
+      <fieldset className="form">
+        <legend>Wallet</legend>
+        {wallet && (
+          <div className="address">
+            <code>{wallet.address}</code>
+            <CopyButton text={wallet.address} label="Copy address" />
+            <ViewOnBase kind="address" value={wallet.address} />
+          </div>
+        )}
+        <p className="small muted">
+          Your wallet lives only on this Mac{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
+          without a backup, the wallet is gone.{ON_SERVER ? " A backup is shown in this browser: only ask for it over HTTPS or on a network you trust." : ""}
+        </p>
+        {!backup ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() =>
+              api()
+                .showBackup()
+                .then(setBackup, (e) => setError(errorText(e)))
+            }
+          >
+            Show backup
+          </button>
+        ) : (
+          <div className="panel danger" data-panel="backup">
+            <h4>Keep this secret</h4>
+            <p>Anyone with these words can use your wallet. Write them down somewhere safe and never share them, not even with someone who says they are from Halo.</p>
+            {backup.mnemonic && (
+              <div className="secret">
+                <code>{backup.mnemonic}</code>
+                <CopyButton text={backup.mnemonic} />
+              </div>
+            )}
+            <details>
+              <summary>Private key</summary>
+              <div className="secret">
+                <code>{backup.privateKey}</code>
+                <CopyButton text={backup.privateKey} />
+              </div>
+            </details>
+            <div className="actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setBackup(null)}>
+                Hide
+              </button>
+            </div>
+          </div>
+        )}
+      </fieldset>
+      <fieldset className="form" data-section="about">
+        <legend>About</legend>
+        <p className="small muted" data-no-warranty>
+          {NO_WARRANTY_NOTE}
+        </p>
+        <p className="small muted">
+          Halo Catalog uses the Base network. Listings you publish are public and permanent, and people you share with can see your IP address. Licences shown are each publisher's own
+          statement. "Matches source" means: {MATCH_NOTE.charAt(0).toLowerCase() + MATCH_NOTE.slice(1)}
+        </p>
+      </fieldset>
+    </section>
+  );
+}
+
+function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChange: (s: Settings) => void; onError: (msg: string | null) => void }) {
+  const [iCloud, setICloud] = useState(false);
+  useEffect(() => {
+    void api()
+      .downloadDirSyncsToICloud()
+      .then(setICloud, () => setICloud(false));
+  }, [dir]);
+  return (
+    <fieldset className="form" data-section="download-folder">
+      <legend>Download folder</legend>
+      <p className="small muted">
+        Models you download are saved here, each in a folder of its own, unless you pick another place when you download. It's always one of your
+        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.{ON_SERVER ? "" : " Tip: drag the folder into Finder's sidebar to keep it one click away."}
+      </p>
+      <div className="address" data-testid="download-dir">
+        <code>{tildePath(dir)}</code>
+      </div>
+      {iCloud && (
+        <Notice tone="warn">
+          This folder syncs to iCloud (Desktop &amp; Documents Folders is on), so every model saved here would also upload to iCloud. To keep
+          models on this Mac only, choose a folder outside Documents and Desktop, for example a new folder in your home folder.
+        </Notice>
+      )}
+      <div className="actions">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          data-action="change-download-dir"
+          onClick={() => {
+            onError(null);
+            api()
+              .chooseDownloadDir()
+              .then(onChange, (e) => onError(errorText(e)));
+          }}
+        >
+          Change…
+        </button>
+        {!ON_SERVER && (
+          <button
+          type="button"
+          className="btn btn-ghost"
+          data-action="show-download-dir"
+          onClick={() => {
+            onError(null);
+            api()
+              .showDownloadDir()
+              .catch((e) => onError(errorText(e)));
+          }}
+        >
+          Show in Finder
+        </button>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+function FoldersSection({
+  folders,
+  downloadDir,
+  detected,
+  onChange,
+  onError,
+}: {
+  folders: string[];
+  downloadDir: string;
+  detected: DetectedFolder[];
+  onChange: (s: Settings) => void;
+  onError: (msg: string) => void;
+}) {
+  const run = (p: Promise<Settings>) => p.then(onChange, (e) => onError(errorText(e)));
+  const others = folders.filter((f) => f !== downloadDir);
+  const offer = detected.filter((d) => !others.includes(d.path) && d.path !== downloadDir);
+  const label = (path: string) => detected.find((d) => d.path === path)?.label;
+  return (
+    <fieldset className="form" data-section="folders">
+      <legend>Model folders</legend>
+      <p className="small muted">
+        The app shares models from these folders and from Ollama, if you use it: .gguf files, and full models (a folder with config.json and
+        .safetensors files), such as LM Studio's models or your Hugging Face cache. Files stay where they are.
+      </p>
+      <ul className="list compact" data-testid="folder-list">
+        <li className="row" data-folder="downloads">
+          <div className="row-main">
+            <div className="row-title">Halo Catalog downloads</div>
+            <div className="row-sub small muted">
+              <code>{tildePath(downloadDir)}</code> · change it under Download folder
+            </div>
+          </div>
+        </li>
+        {others.map((f) => (
+          <li key={f} className="row">
+            <div className="row-main">
+              <div className="row-title">{label(f) ?? "Folder"}</div>
+              <div className="row-sub small muted">
+                <code>{tildePath(f)}</code>
+              </div>
+            </div>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().removeFolder(f))}>
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      {offer.length > 0 && (
+        <ul className="list compact" data-testid="folder-suggestions">
+          {offer.map((d) => (
+            <li key={d.path} className="row">
+              <div className="row-main">
+                <div className="row-title">{d.label}</div>
+                <div className="row-sub small muted">
+                  Found on this Mac · <code>{tildePath(d.path)}</code>
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().addFolder(d.path))}>
+                Add
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button type="button" className="btn btn-ghost" onClick={() => void run(api().addFolder())}>
+          Add a folder…
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSave: (t: TrustedPublisher[]) => Promise<void> }) {
+  const [address, setAddress] = useState("");
+  const [label, setLabel] = useState("");
+  return (
+    <fieldset className="form" data-section="trusted">
+      <legend>Trusted publishers</legend>
+      <p className="small muted">
+        Models published or vouched for by these addresses show as "Verified · their name" in the Catalog and come first. Anyone can publish
+        anything, so everything else stays visible, marked Unverified, and asks before downloading. A model also counts when this Mac checks
+        that every one of its files is identical to the source its listing names (on Hugging Face, ModelScope or the Ollama library): it then
+        shows "Matches" with that source next to it, and "Official org" only when a well-known lab or publisher runs that source. None of
+        this is a safety review.
+      </p>
+      {trusted.length > 0 ? (
+        <ul className="list compact" data-testid="trusted-list">
+          {trusted.map((t) => (
+            <li key={t.address} className="row">
+              <div className="row-main">
+                <div className="row-title">
+                  {t.label || "No name"}
+                  {t.builtIn && (
+                    <span className="pill" title="Comes with this build of Halo Catalog. You can remove it.">
+                      Built in
+                    </span>
+                  )}
+                </div>
+                <div className="row-sub small muted">
+                  <code>{t.address}</code> <ViewOnBase kind="address" value={t.address} />
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void onSave(trusted.filter((x) => x.address !== t.address))}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="small">You don't trust any publisher yet.</p>
+      )}
+      <form
+        className="field-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!address.trim()) return;
+          void onSave([...trusted, { address: address.trim(), label: label.trim() }]).then(() => {
+            setAddress("");
+            setLabel("");
+          });
+        }}
+      >
+        <input value={address} placeholder="0x… publisher address" aria-label="Publisher address" spellCheck={false} onChange={(e) => setAddress(e.target.value)} name="trusted-address" />
+        <input value={label} placeholder="Name (optional)" aria-label="Publisher name" onChange={(e) => setLabel(e.target.value)} name="trusted-label" />
+        <button type="submit" className="btn btn-ghost" disabled={!address.trim()}>
+          Trust
+        </button>
+      </form>
+    </fieldset>
+  );
+}
+
+function tildePath(p: string): string {
+  return p.replace(/^\/Users\/[^/]+/, "~");
+}
+
+function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
+  const [isSet, setIsSet] = useState<boolean | null>(null);
+  const [token, setToken] = useState("");
+  useEffect(() => {
+    void api().hfTokenSet().then(setIsSet, () => {});
+  }, []);
+  const save = (value: string | null) => {
+    onError(null);
+    api()
+      .setHfToken(value)
+      .then(
+        (v) => {
+          setIsSet(v);
+          setToken("");
+        },
+        (e) => onError(errorText(e)),
+      );
+  };
+  return (
+    <fieldset className="form" data-section="hf-token">
+      <legend>Hugging Face</legend>
+      <p className="small muted">
+        Some models (Llama, Gemma and others) are gated: Hugging Face asks you to accept their licence first. To download those, accept the licence
+        on huggingface.co, then paste a read token from your Hugging Face settings here. It's {ON_SERVER ? "sealed with this server's password" : "kept in your keychain"} and only ever sent to Hugging
+        Face.
+      </p>
+      {isSet ? (
+        <div className="actions">
+          <span className="ok">
+            <span className="dot dot-ok" /> A token is saved
+          </span>
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => save(null)}>
+            Remove it
+          </button>
+        </div>
+      ) : (
+        <form
+          className="field-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (token.trim()) save(token.trim());
+          }}
+        >
+          <input type="password" value={token} placeholder="hf_…" aria-label="Hugging Face token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
+          <button type="submit" className="btn btn-ghost" disabled={!token.trim()}>
+            Save token
+          </button>
+        </form>
+      )}
+    </fieldset>
+  );
+}
+
+const SPEED_PRESETS_MB = [0, 1, 2, 5, 10, 25, 50, 100];
+
+/** A speed limit picker in MB/s: common presets plus a custom value; 0 means no limit. */
+function SpeedLimit({ id, label, value, onChange }: { id: string; label: string; value: number; onChange: (bytesPerSecond: number) => void }) {
+  const mb = value / 1_000_000;
+  const preset = SPEED_PRESETS_MB.includes(mb);
+  const [custom, setCustom] = useState(!preset);
+  return (
+    <label className="field" htmlFor={id}>
+      <span>{label}</span>
+      <div className="speed-limit">
+        <select
+          id={id}
+          name={id}
+          value={custom ? "custom" : String(mb)}
+          onChange={(e) => {
+            if (e.target.value === "custom") {
+              setCustom(true);
+              return;
+            }
+            setCustom(false);
+            onChange(Number(e.target.value) * 1_000_000);
+          }}
+        >
+          {SPEED_PRESETS_MB.map((p) => (
+            <option key={p} value={String(p)}>
+              {p === 0 ? "No limit" : `${p} MB/s`}
+            </option>
+          ))}
+          <option value="custom">Custom…</option>
+        </select>
+        {custom && (
+          <span className="speed-custom">
+            <input
+              id={`${id}-custom`}
+              type="number"
+              min={0.1}
+              step={0.1}
+              value={mb > 0 ? String(mb) : ""}
+              placeholder="MB/s"
+              aria-label={`${label} in MB/s`}
+              onChange={(e) => onChange(Math.max(0, Math.round(Number(e.target.value || 0) * 1_000_000)))}
+            />
+            <span className="muted small">MB/s</span>
+          </span>
+        )}
+      </div>
+    </label>
+  );
+}

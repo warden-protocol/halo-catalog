@@ -1,0 +1,36 @@
+# Your own catalog indexer on a home server. Copy to docker-compose.yml, set the RPC, then:
+#   docker compose up -d        and open http://<this machine>:8790
+#
+# It reads the registry's events from Base and rebuilds the same catalog every other indexer
+# has. Nothing is copied from other indexers unless you ask for a snapshot below.
+services:
+  halo-indexer:
+    build:
+      context: .
+      dockerfile: Dockerfile.indexer
+    # image: <your registry>/halo-indexer:latest
+    restart: unless-stopped
+    environment:
+      # 1. A Base JSON-RPC endpoint. Reading from the registry's first block needs one that
+      #    serves old logs; with one that doesn't, start from a snapshot (below).
+      HALO_MODELS_RPC: "https://base-rpc.publicnode.com"
+      # The registry on Base mainnet (the image's default).
+      HALO_MODELS_REGISTRY: "0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a"
+      PUID: "1000"
+      PGID: "1000"
+      # Start from another indexer's snapshot instead of old logs, and have a second indexer
+      # confirm the snapshot is complete. Signed listings in it are checked either way.
+      # HALO_INDEXER_SNAPSHOT: "https://<an indexer>/snapshot"
+      # HALO_INDEXER_SNAPSHOT_PEERS: "https://<another indexer>"
+      # Behind a gateway that sends x-halo-client-ip and x-halo-proxy-secret (16+ characters):
+      # HALO_INDEXER_PROXY_SECRET: ""
+    ports:
+      - "8790:8790"
+    volumes:
+      - halo-indexer-data:/data # the catalog database; safe to delete, it is rebuilt from Base
+
+  # The app next to it, using your indexer first and a public one to compare against:
+  #   in docker-compose.example.yml set
+  #   HALO_MODELS_INDEXERS: "http://halo-indexer:8790,https://<another indexer>"
+volumes:
+  halo-indexer-data:

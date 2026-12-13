@@ -1,0 +1,770 @@
+// Types shared by the main process, the preload bridge and the renderer.
+// Keep this file free of runtime imports: the renderer bundles it as types only.
+
+export type EngineChoice =
+  | { kind: "builtin" }
+  | { kind: "transmission"; rpcUrl: string; username?: string; password?: string };
+
+export interface Settings {
+  indexers: string[];
+  rpcUrl: string;
+  registry: string;
+  engine: EngineChoice;
+  listenPort: number;
+  advertiseHost: string;
+  startAtLogin: boolean;
+  /** Ids of local models the user has switched "Share" on (an Ollama name, or "gguf:<path>"). Restored on every launch. */
+  shared: string[];
+  /** Extra folders scanned for plain .gguf files (LM Studio, Hugging Face downloads, …). The download folder is always scanned too, first. */
+  modelFolders: string[];
+  /**
+   * Where downloads go by default (absolute path; default ~/Halo/Catalog, created when first
+   * needed). Always one of the shared model folders. Changed only through chooseDownloadDir.
+   */
+  downloadDir: string;
+  /** Publishers whose models count as verified (the app decides trust; indexers don't). */
+  trusted: TrustedPublisher[];
+  /** Built-in trusted publishers the user removed (so they aren't added back on the next start). */
+  dismissedTrusted?: string[];
+  /**
+   * Saved settings that couldn't be read at start-up and were reset to their defaults, in plain
+   * words ("listening port"). Set by the app, never saved; gone after the next save.
+   */
+  resetOnLoad?: string[];
+  /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
+  dht: boolean;
+  /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
+  downloadLimit: number;
+  uploadLimit: number;
+}
+
+export interface TrustedPublisher {
+  address: string;
+  label: string;
+  /** Comes with this build of the app (HALO_MODELS_DEFAULT_TRUSTED); set by the main process. */
+  builtIn?: boolean;
+}
+
+export interface DetectedFolder {
+  path: string;
+  label: string;
+  added: boolean;
+}
+
+export interface OllamaStatus {
+  modelsDir: string;
+  modelsDirExists: boolean;
+  apiReachable: boolean;
+  modelCount: number;
+}
+
+export interface WalletInfo {
+  address: string;
+  /** True when the passphrase is protected by the macOS keychain (Electron safeStorage). */
+  keychainProtected: boolean;
+}
+
+export interface BalanceInfo {
+  address: string;
+  wei: string;
+  eth: string;
+  /** Rough count of publishes the balance pays for; null if gas price is unknown. */
+  enoughForPublish: boolean;
+  error?: string;
+}
+
+/** The chain's name as the app says it: "Base", "Base Sepolia", else "chain <id>". */
+export function chainName(chainId: number): string {
+  return chainId === 8453 ? "Base" : chainId === 84532 ? "Base Sepolia" : `chain ${chainId}`;
+}
+
+/** "on Base", "on Base Sepolia", "on chain 31337"; "on-chain" while the chain isn't known. */
+export function onChainText(chainId: number | null | undefined): string {
+  return typeof chainId === "number" && chainId > 0 ? `on ${chainName(chainId)}` : "on-chain";
+}
+
+/** A transaction on Base: a publish or a vouch. The transaction is the on-chain proof. */
+export interface ChainTxView {
+  /** 0x + 64 hex. */
+  txHash: string;
+  /** Its Basescan page (basescan.org, or sepolia.basescan.org on Base Sepolia); null on other chains. Opened with openExplorer. */
+  url: string | null;
+  blockNumber: number | null;
+  /** Unix seconds of its block (the chain's clock, not the publisher's claim); null until the indexer has read the block. */
+  blockTime: number | null;
+}
+
+/** The initial submission of a listing: the transaction that first published the manifest shown. */
+export interface ProofView extends ChainTxView {
+  /** The address that signed the manifest. */
+  publisher: string;
+  /** Its Basescan address page, when the chain has one. */
+  publisherUrl: string | null;
+}
+
+export type ShareState =
+  | "off"
+  | "checking"
+  | "needs-gas"
+  | "publishing"
+  | "starting"
+  | "sharing"
+  | "error";
+
+export type ModelSource = "ollama" | "folder" | "huggingface";
+/** What the model's files are: GGUF (Ollama, LM Studio, llama.cpp) or a safetensors repository (transformers, MLX, vLLM). */
+export type ModelFormat = "ollama" | "gguf" | "safetensors";
+
+export interface LocalModel {
+  /** Stable id used for sharing: the Ollama name, or "gguf:<path>" for a file in a folder. */
+  id: string;
+  /** Display name. */
+  name: string;
+  source: ModelSource;
+  /** Where it lives, for display (e.g. "~/.lmstudio/models"). */
+  location: string;
+  /** Hugging Face repo it came from, when known. */
+  upstream: string | null;
+  /** Number of files (split parts and projectors count). */
+  fileCount: number;
+  format: ModelFormat;
+  size: number;
+  filesId: string | null;
+  /** Why the model cannot be shared (file policy), or null if it can. */
+  notShareable: string | null;
+  inCatalog: boolean;
+  shareState: ShareState;
+  shareMessage: string | null;
+  /**
+   * The source its files were confirmed against ("Hugging Face org/repo @ abc1234",
+   * "the Ollama library (qwen:0.5b)"): remembered from the download, or found from where the files
+   * sit and checked file by file. Null when unknown. Sharing it records this source.
+   */
+  officialSource?: string | null;
+  /** Published but unverified, and its files match a known release: offer "Add its official source". */
+  addSource?: { label: string } | null;
+  /** Progress of "Add its official source". */
+  sourceState?: "publishing" | "done" | "error" | null;
+  sourceMessage?: string | null;
+  /** Published from this app's wallet and listed by the indexer: the publish transaction. */
+  proof?: ProofView | null;
+  /** The transaction this app just sent for it (sharing it for the first time, or adding its source), until the indexer lists it. */
+  sentTx?: (ChainTxView & { kind: "publish" | "source" }) | null;
+}
+
+/**
+ * "trusted": an address you trust published or vouched for it ("Verified · <label>").
+ * "matches-source": this Mac confirmed EVERY file is identical to the source the listing names
+ * ("Matches <ref>"). That says nothing about who runs the source: `officialOrg` is a separate mark.
+ * "source-gone": it matched on `matchedAt`, and the source has since disappeared.
+ * Everything else is unverified (still listed).
+ */
+export type TrustLevel =
+  | { kind: "trusted"; by: string[] }
+  | { kind: "matches-source"; source: string; ref: string; officialOrg: boolean; checkedAt: number | null }
+  | { kind: "source-gone"; ref: string; matchedAt: number | null }
+  | { kind: "unverified" }
+  | { kind: "revoked" };
+
+export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE } from "../../../src/license.js";
+
+/** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
+export interface SourceLicenseView {
+  /** The licence the source's model card (or licence text) states, or null when unknown. */
+  license: string | null;
+  /** Where that came from, for the label ("huggingface.co/org/repo"). Null when unknown. */
+  from: string | null;
+}
+
+/** The app's own comparison with the upstream release. */
+export type UpstreamCheckState = "match" | "mismatch" | "unknown" | "checking" | "none";
+
+export interface CatalogItem {
+  filesId: string;
+  name: string;
+  /** Plain GGUF files (can also be saved into a folder), an Ollama model, or a safetensors repository. */
+  format: "gguf" | "ollama" | "safetensors";
+  /** The publisher's own statement of the licence (signed, unchecked). */
+  license: string;
+  /** What the source's model card says, when known. */
+  sourceLicense: string | null;
+  /** The two differ. */
+  licenseDiffers: boolean;
+  /** What the stated licence broadly allows, read from its identifier alone: a reading aid, never a finding. */
+  licenseTerms: "open" | "conditions" | "noncommercial" | "unknown";
+  /** The source is gated: its terms must be accepted there. */
+  gated: boolean;
+  /** Why the source couldn't be confirmed, when it couldn't. */
+  upstreamReason: string | null;
+  size: number;
+  seeders: number;
+  /** Where it was published originally; downloads fall back to it when nobody is sharing. */
+  upstream: string | null;
+  trust: TrustLevel;
+  verified: boolean;
+  upstreamCheck: UpstreamCheckState;
+  /** Distinct addresses that vouched on-chain. Shown for information only: addresses are free, so this never decides trust. */
+  attesters: number;
+  /** People with a proven address who haven't passed a sharing check yet. */
+  claimedSeeders: number;
+  publishersDisagree: boolean;
+  /** "looks like X" warning, or null. */
+  lookalike: string | null;
+  installed: boolean;
+  indexer: string;
+  /** How its size compares with this Mac's memory (same rule as Get a model). */
+  fit: MemoryFit;
+  /** Block of the manifest the name comes from, when the indexer says. */
+  publishedBlock: number | null;
+  /** When it was published (unix seconds): estimated from the block on Base, else the signed manifest's date if known. */
+  publishedAt: number | null;
+  /** Address of the manifest the name comes from (null when the indexer doesn't list manifests). */
+  publisher: string | null;
+  /** That publisher's label when you trust them ("" when trusted without a label), else null. */
+  publisherLabel: string | null;
+  /** Number of signed manifests (publishers) for these files. */
+  manifestCount: number;
+  /** The transaction that first published the listing shown, when the indexer reports it. */
+  proof?: ProofView | null;
+  /** This app's wallet vouched for it and the indexers don't list that yet (it already counts here). */
+  vouchPending?: boolean;
+}
+
+export type MemoryFit = "fits" | "tight" | "too-big" | "unknown";
+
+export interface IndexerConsistency {
+  /** False when two indexers report different contents at the same block. */
+  agree: boolean;
+  block: number;
+  indexers: Array<{ url: string; syncedBlock: number; fingerprint: string | null }>;
+}
+
+export interface CatalogResult {
+  items: CatalogItem[];
+  /** Indexers that could not be reached, so the UI can say so plainly. */
+  unreachable: string[];
+  /** Null with fewer than two indexers that report fingerprints. */
+  consistency: IndexerConsistency | null;
+  /** This Mac's memory in bytes, for the size hints. */
+  memory: number;
+}
+
+export interface ManifestView {
+  manifestHash: string;
+  publisher: string;
+  /** Label of a trusted publisher ("" when trusted without a label), null if not trusted. */
+  publisherTrusted: string | null;
+  name: string;
+  license: string;
+  revoked: boolean;
+  revokeReason: string | null;
+  attesters: number;
+  trustedAttesters: string[];
+  upstream: string | null;
+  /** Chain position, when the indexer lists it. */
+  blockNumber: number | null;
+  /** The date the publisher signed (unix seconds; their claim, not the chain's). */
+  createdAt: number;
+  /** The manifest the name, licence and install come from. */
+  canonical: boolean;
+  /** The transaction that published it, when the indexer reports it. */
+  tx?: ChainTxView | null;
+  /** The transaction of the revocation that withdrew it, when revoked and reported. */
+  revokeTx?: ChainTxView | null;
+}
+
+export interface ModelFileView {
+  path: string;
+  size: number;
+  sha256: string;
+  mediaType: string;
+  /** Plain description: "Weights (GGUF)", "Vision projector", "Tokenizer", … */
+  role: string;
+  /** BitTorrent v1 infohash, when the file has a torrent. */
+  infohash: string | null;
+  /** A hybrid torrent's SHA-256 values (BitTorrent v2): its infohash and the top of the file's hash tree. null for older, v1-only torrents. */
+  infohashV2: string | null;
+  piecesRoot: string | null;
+  /** Proven people sharing this file right now (per the indexers). */
+  peers: number;
+}
+
+export interface UpstreamRefView {
+  source: "huggingface" | "modelscope" | "ollama";
+  repo: string;
+  revision: string;
+  /** The repository page at that revision (huggingface.co / modelscope.cn), or the model's ollama.com page. For Ollama, repo is "name:tag". */
+  url: string;
+}
+
+export interface ReadmeView {
+  upstream: UpstreamRefView | null;
+  /** README.md at the signed revision, front matter removed. Null when there is none or it couldn't be read. */
+  markdown: string | null;
+  /** A few fields from the README's front matter, for tags. */
+  meta: { tags: string[]; pipeline: string | null; library: string | null; baseModel: string[]; languages: string[]; license: string | null } | null;
+  /** Why there's no README, in plain words. */
+  error: string | null;
+}
+
+export interface ModelDetailView {
+  filesId: string;
+  name: string;
+  license: string;
+  verified: boolean;
+  reason: "trusted" | "upstream" | null;
+  trustedBy: string[];
+  revoked: boolean;
+  publishersDisagree: boolean;
+  lookalike: string | null;
+  upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
+  /** The publisher's licence statement differs from the source's model card. */
+  licenseDiffers: boolean;
+  licenseTerms: "open" | "conditions" | "noncommercial" | "unknown";
+  /** The exact licence text the listing pins by hash, and whether an indexer found that text at the named source (null: not told). */
+  licenseFile: { sha256: string; size: number; atSource: boolean | null } | null;
+  manifests: ManifestView[];
+  /** The GGUF's own chat template (read-only), when it could be read. */
+  template: { text: string | null; from: string } | null;
+  templateError: string | null;
+  upstreamTemplate: { text: string | null; label: string } | null;
+  /** True when both templates are known and differ. */
+  templateDiffers: boolean | null;
+  /** Plain explanation shown before installing it, when unverified. */
+  explanation: string | null;
+  seeders: number;
+  claimedSeeders: number;
+  format: "gguf" | "ollama" | "safetensors";
+  size: number;
+  fit: MemoryFit;
+  memory: number;
+  files: ModelFileView[];
+  upstreamRef: UpstreamRefView | null;
+  /** Publisher of the canonical manifest, and its trusted label (null if not trusted). */
+  publisher: string;
+  publisherTrusted: string | null;
+  createdAt: number;
+  /** Vouches for the manifest shown, and whether this app's wallet can add one. */
+  vouch: VouchView;
+  /** The transaction that first published the manifest shown (its calldata holds the signed manifest), when the indexer reports it. */
+  proof?: ProofView | null;
+}
+
+export interface VoucherView {
+  address: string;
+  /** Label when you trust this address (null when not trusted or trusted without a name). */
+  label: string | null;
+  trusted: boolean;
+  /** This app's own wallet. */
+  you: boolean;
+  /** Sent from this app and confirmed on Base, not listed by the indexer yet. */
+  pending: boolean;
+  /** The vouch's transaction, when known. */
+  tx?: ChainTxView | null;
+}
+
+export interface VouchView {
+  /** The manifest a vouch would be for (the one the page shows). */
+  manifestHash: string;
+  /** True when this app's wallet can vouch now. */
+  available: boolean;
+  /** Why it can't, in plain words (null when it can). */
+  reason: string | null;
+  wallet: string | null;
+  /** Your own wallet is on your trusted list, so your vouch makes it Verified for you. */
+  walletTrusted: boolean;
+  mine: "none" | "pending" | "confirmed" | "published";
+  /** Addresses that vouched for this manifest: trusted first. At most a few; `others` counts the rest. */
+  vouchedBy: VoucherView[];
+  others: number;
+}
+
+export interface VouchStatus {
+  filesId: string;
+  manifestHash: string;
+  phase: "checking" | "sending" | "confirming" | "done" | "error";
+  txHash?: string;
+  /** The transaction's Basescan page, when the chain has one. */
+  txUrl?: string | null;
+  message?: string;
+}
+
+/** "Where did this come from?" for a local model. */
+export interface SourceView {
+  /** Every file is identical to a named source. */
+  matched: boolean;
+  /** That source's account is a well-known org (a separate mark). */
+  officialOrg: boolean;
+  verdict: string;
+  details: string[];
+}
+
+export type DownloadPhase = "queued" | "finding" | "downloading" | "verifying" | "installing" | "done" | "error";
+
+export interface DownloadStatus {
+  /** The catalog filesId, "hf:<repo>@<commit>:<file>" for a Hugging Face download, or "get:<listing>:<option>" from Get a model. */
+  filesId: string;
+  name: string;
+  source?: "peers" | "huggingface" | "modelscope" | "ollama" | "url";
+  phase: DownloadPhase;
+  downloaded: number;
+  total: number;
+  peers: number;
+  message?: string;
+  runCommand?: string;
+  /** Folder the files were saved into (when not installed into Ollama). */
+  savedTo?: string;
+  /** After a download into Ollama: the local model id to share. */
+  shareId?: string;
+  /** Why the download can't be shared as is. */
+  shareNote?: string;
+  /** Something to know before running it (e.g. Ollama too old). */
+  warning?: string;
+  /** Information, not a problem (e.g. which Ollama version it needs, when Ollama isn't running to check). */
+  note?: string;
+  /** The download stopped because the model is unverified and wasn't confirmed. */
+  needsConfirm?: boolean;
+  /** Where it's going ("Ollama", "Hugging Face cache", a folder). */
+  destination?: string;
+  /** Epoch ms. */
+  startedAt?: number;
+  finishedAt?: number;
+  updatedAt?: number;
+  /** Smoothed download speed in bytes per second while downloading. */
+  speed?: number;
+  /** Estimated seconds left, when the speed and total are known. */
+  etaSeconds?: number | null;
+  /** True when the download can be stopped from the Downloads screen. */
+  cancellable?: boolean;
+}
+
+/** Live network totals for the Downloads screen and the sidebar meter. */
+export interface TransferStats {
+  /** Bytes per second, all running downloads. */
+  downloadRate: number;
+  /** Bytes per second sent to other testers. */
+  uploadRate: number;
+  uploadedTotal: number;
+  peers: number;
+  active: number;
+  /** The configured limits in bytes per second (0 = none). */
+  downloadLimit: number;
+  uploadLimit: number;
+}
+
+export interface HfModelView {
+  id: string; // path of the (first) weights file in the repo
+  label: string;
+  quant: string | null;
+  size: number;
+  fileCount: number;
+  split: boolean;
+  installName: string;
+  installed: boolean;
+}
+
+export interface HfListingView {
+  repo: string;
+  commit: string;
+  models: HfModelView[];
+  incomplete: string[];
+}
+
+export interface HfDownloadRequest {
+  repo: string;
+  commit: string;
+  modelId: string;
+  /** "ollama" (default) installs into Ollama; "folder" asks for a folder and saves the files there. */
+  target: "ollama" | "folder";
+}
+
+// ── Get a model ─────────────────────────────────────────────────────────────
+
+export type GetSource = "huggingface" | "ollama" | "modelscope" | "url";
+/** Where a download goes: the Halo Catalog download folder (default), the Hugging Face cache, Ollama, or another folder (picked in the main process). */
+export type GetTarget = "halo" | "hf-cache" | "ollama" | "folder";
+
+export interface HfSearchRequest {
+  query: string;
+  format: "gguf" | "safetensors" | "any";
+}
+
+export interface HfSearchItem {
+  id: string;
+  author: string;
+  /** A well-known lab or quantizer. */
+  official: boolean;
+  /** The well-known org this author's name imitates, if any. */
+  lookalikeOf?: string;
+  downloads: number;
+  likes: number;
+  lastModified: string | null;
+  gated: boolean;
+  formats: Array<"gguf" | "safetensors">;
+  /** Number of model parameters, when known. */
+  params: number | null;
+  /** Rough download size: Q4_K_M for GGUF repos ("q4"), the stored weights for safetensors ("weights"). */
+  sizeBytes: number | null;
+  sizeBasis: "q4" | "weights" | null;
+  /** How that size compares with this Mac's memory. */
+  fit: MemoryFit;
+}
+
+export interface HfSearchView {
+  /** Set when the input was a link: open it directly. */
+  ref: string | null;
+  /** Set when the input looks like a repo id ("org/name"): offered as "Open org/name", next to the search results. */
+  suggest: string | null;
+  /** True when no search words were given and these are popular models. */
+  popular: boolean;
+  results: HfSearchItem[];
+}
+
+export interface SourceLookupRequest {
+  source: GetSource;
+  input: string;
+  /** Direct link: the expected SHA-256, if known. */
+  sha256?: string;
+}
+
+export interface GetFileView {
+  path: string;
+  size: number | null;
+  role: string;
+}
+
+export interface GetOptionView {
+  id: string;
+  kind: "gguf" | "snapshot" | "ollama" | "file";
+  label: string;
+  size: number | null;
+  files: GetFileView[];
+  targets: GetTarget[];
+  installName?: string;
+  quant?: string | null;
+  /** GGUF: quant family for grouping ("Q4", "Q8", "Full precision"). */
+  group?: string;
+  recommended?: boolean;
+  fit?: "fits" | "tight" | "too-big" | "unknown";
+  hint?: string;
+  incomplete?: string;
+  /** Why this variant can't be downloaded (e.g. split parts missing from the repo). Shown greyed out, never picked. */
+  unavailable?: string;
+  installed?: boolean;
+}
+
+export interface SourceListingView {
+  key: string;
+  source: GetSource;
+  repo: string;
+  /** Pinned commit / digest, for display. */
+  pinned: string;
+  options: GetOptionView[];
+  refused: Array<{ path: string; size: number | null; reason: string }>;
+  incomplete: string[];
+  /** This Mac's memory, for the variant hints. */
+  memory: number;
+}
+
+export interface SourceDownloadRequest {
+  key: string;
+  optionId: string;
+  target: GetTarget;
+}
+
+export interface SeedingRow {
+  name: string;
+  filesId: string | null;
+  blobs: number;
+  uploaded: number;
+  peers: number;
+  state: ShareState;
+}
+
+/** This wallet's results among the spot checks the indexer lists (its most recent ones). */
+export interface SpotCheckTotals {
+  passed: number;
+  missed: number;
+}
+
+export interface ChallengeRow {
+  ok: boolean;
+  at: number | null;
+  ms: number;
+  infohash: string;
+  error?: string;
+}
+
+/** Can other testers open a connection to this Mac? */
+export interface Reachability {
+  /** checking: test running · reachable: others can connect · blocked: router refuses incoming · unknown: no indexer answered */
+  state: "checking" | "reachable" | "blocked" | "unknown";
+  /** The port other testers dial. */
+  port: number | null;
+  /** Public IP as the indexer sees it. */
+  publicIp: string | null;
+  /** This Mac's address on the local network (what a router's port-forwarding page asks for). */
+  lanIp: string | null;
+  /** True when the router accepted the automatic (UPnP / NAT-PMP) port-forwarding request. */
+  routerOpened: boolean;
+  /** Steps to forward the port by hand, shown when blocked. */
+  help: string | null;
+  checkedAt: number | null;
+}
+
+export interface Activity {
+  seeding: SeedingRow[];
+  uploadedTotal: number;
+  peersTotal: number;
+  endpoint: string | null;
+  reach: Reachability;
+  /** null when no indexer is set. */
+  spotChecks: SpotCheckTotals | null;
+  challenges: ChallengeRow[];
+  indexerErrors: string[];
+}
+
+export interface ShareRequest {
+  /** LocalModel.id */
+  name: string;
+  on: boolean;
+  /** Licence for a first-time publish. Ignored when the model is already in the catalog. */
+  license?: string;
+}
+
+export interface BackupInfo {
+  address: string;
+  privateKey: string;
+  mnemonic: string | null;
+}
+
+/** The bridge exposed on window.haloModels by the preload script. */
+export interface HaloModelsApi {
+  version(): Promise<string>;
+  ollamaStatus(): Promise<OllamaStatus>;
+  openOllamaDownload(): Promise<void>;
+  wallet(): Promise<WalletInfo>;
+  balance(): Promise<BalanceInfo>;
+  showBackup(): Promise<BackupInfo | null>;
+  listModels(): Promise<LocalModel[]>;
+  setShare(req: ShareRequest): Promise<LocalModel[]>;
+  catalog(query: string): Promise<CatalogResult>;
+  /**
+   * Download from peers (or the upstream) to `target`: the Halo Catalog folder, the Hugging Face
+   * cache (safetensors from Hugging Face), Ollama, or another folder (the main process asks which).
+   * An unverified model needs allowUnverified (after the user confirmed).
+   */
+  download(filesId: string, target: GetTarget, allowUnverified?: boolean): Promise<void>;
+  /** Everything known about a catalog model: publishers, trust, upstream check, chat template. */
+  modelDetail(filesId: string): Promise<ModelDetailView>;
+  /** The model card: README.md of the signed upstream release (Hugging Face or ModelScope), fetched by the main process. */
+  modelReadme(filesId: string): Promise<ReadmeView>;
+  /** Open a Hugging Face or ModelScope page in the browser (other addresses are refused). */
+  openHubLink(url: string): Promise<void>;
+  /** Open a Basescan transaction or address page in the browser (anything else is refused). */
+  openExplorer(url: string): Promise<void>;
+  /** The chain the indexers (or the RPC) are on, to build Basescan links; null when unknown. */
+  chainId(): Promise<number | null>;
+  /** Check where a local model's files come from. */
+  findSource(modelId: string): Promise<SourceView>;
+  hfList(input: string): Promise<HfListingView>;
+  hfDownload(req: HfDownloadRequest): Promise<void>;
+  detectFolders(): Promise<DetectedFolder[]>;
+  /** Opens a folder picker in the main process; returns the updated settings (unchanged if cancelled). */
+  addFolder(path?: string): Promise<Settings>;
+  removeFolder(path: string): Promise<Settings>;
+  /** Pick a new download folder (native picker in the main process); returns the updated settings (unchanged if cancelled). */
+  chooseDownloadDir(): Promise<Settings>;
+  /** Open the download folder in Finder (created if it doesn't exist yet). */
+  showDownloadDir(): Promise<void>;
+  /** True when the download folder syncs to iCloud (Desktop & Documents Folders). */
+  downloadDirSyncsToICloud(): Promise<boolean>;
+  downloads(): Promise<DownloadStatus[]>;
+  activity(): Promise<Activity>;
+  getSettings(): Promise<Settings>;
+  saveSettings(settings: Settings): Promise<Settings>;
+  copy(text: string): Promise<void>;
+  onModelsChanged(cb: (models: LocalModel[]) => void): () => void;
+  onDownload(cb: (status: DownloadStatus) => void): () => void;
+  /** A halo-catalog://model/<filesId> link was opened: show that model. */
+  onOpenModel(cb: (filesId: string) => void): () => void;
+  /** A model link that arrived before the page was ready (or null). */
+  takeOpenModel(): Promise<string | null>;
+  /** Network totals (cheap; poll about once a second). */
+  transferStats(): Promise<TransferStats>;
+  /** Stop a running download (Get a model downloads). */
+  cancelDownload(id: string): Promise<void>;
+  /** Remove finished and failed downloads from the list. */
+  clearDownloads(): Promise<DownloadStatus[]>;
+  /** Re-run the router port opening and the reachability test. */
+  checkReach(): Promise<Reachability>;
+  /** Search Hugging Face (empty query: popular models). A pasted repo id or link comes back as `ref`. */
+  hfSearch(req: HfSearchRequest): Promise<HfSearchView>;
+  sourceLookup(req: SourceLookupRequest): Promise<SourceListingView>;
+  /** Starts a download (progress through onDownload). "folder" asks for the folder in the main process. */
+  sourceDownload(req: SourceDownloadRequest): Promise<void>;
+  /**
+   * Vouch for the manifest shown on a model page: an attestation on Base from this app's wallet
+   * (one small transaction). Progress arrives through onVouch; resolves when it's confirmed.
+   */
+  vouch(filesId: string, manifestHash: string): Promise<{ txHash: string }>;
+  onVouch(cb: (status: VouchStatus) => void): () => void;
+  /** "Add its source" for a published, unverified local model (progress through the model list). */
+  addSource(modelId: string): Promise<LocalModel[]>;
+  /** What the model's own source says its licence is (for the publish form). Never a guess. */
+  sourceLicense(modelId: string): Promise<SourceLicenseView>;
+  /** Whether a Hugging Face token is saved (the token itself never comes back to the page). */
+  hfTokenSet(): Promise<boolean>;
+  setHfToken(token: string | null): Promise<boolean>;
+}
+
+export const IPC = {
+  version: "hm:version",
+  ollamaStatus: "hm:ollama-status",
+  openOllamaDownload: "hm:open-ollama-download",
+  wallet: "hm:wallet",
+  balance: "hm:balance",
+  showBackup: "hm:show-backup",
+  listModels: "hm:list-models",
+  setShare: "hm:set-share",
+  catalog: "hm:catalog",
+  download: "hm:download",
+  modelDetail: "hm:model-detail",
+  modelReadme: "hm:model-readme",
+  openHubLink: "hm:open-hub-link",
+  openExplorer: "hm:open-explorer",
+  chainId: "hm:chain-id",
+  findSource: "hm:find-source",
+  hfList: "hm:hf-list",
+  hfDownload: "hm:hf-download",
+  detectFolders: "hm:detect-folders",
+  addFolder: "hm:add-folder",
+  removeFolder: "hm:remove-folder",
+  chooseDownloadDir: "hm:choose-download-dir",
+  showDownloadDir: "hm:show-download-dir",
+  downloadDirICloud: "hm:download-dir-icloud",
+  downloads: "hm:downloads",
+  activity: "hm:activity",
+  checkReach: "hm:check-reach",
+  getSettings: "hm:get-settings",
+  saveSettings: "hm:save-settings",
+  copy: "hm:copy",
+  hfSearch: "hm:hf-search",
+  sourceLookup: "hm:source-lookup",
+  sourceDownload: "hm:source-download",
+  hfTokenSet: "hm:hf-token-set",
+  setHfToken: "hm:set-hf-token",
+  modelsChanged: "hm:models-changed",
+  downloadEvent: "hm:download-event",
+  openModel: "hm:open-model",
+  takeOpenModel: "hm:take-open-model",
+  transferStats: "hm:transfer-stats",
+  cancelDownload: "hm:cancel-download",
+  clearDownloads: "hm:clear-downloads",
+  vouch: "hm:vouch",
+  vouchEvent: "hm:vouch-event",
+  addSource: "hm:add-source",
+  sourceLicense: "hm:source-license",
+} as const;
+
+export const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";

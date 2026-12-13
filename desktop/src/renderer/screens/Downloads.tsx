@@ -1,0 +1,244 @@
+import { useState } from "react";
+import type { DownloadStatus } from "../../shared/api.js";
+import { formatEta, formatRate, HISTORY_SECONDS, isActive, type TransferSample, useDownloads, useTransferStats } from "../transfers.js";
+import { api, CopyButton, Empty, errorText, formatBytes, Notice, Progress, timeAgo } from "../ui.js";
+
+const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
+  peers: "From other people",
+  huggingface: "Hugging Face",
+  modelscope: "ModelScope",
+  ollama: "Ollama library",
+  url: "Direct link",
+};
+
+const PHASE_LABEL: Record<DownloadStatus["phase"], string> = {
+  queued: "Queued",
+  finding: "Finding peers",
+  downloading: "Downloading",
+  verifying: "Checking files",
+  installing: "Checking and installing",
+  done: "Done",
+  error: "Stopped",
+};
+
+export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) {
+  const { list, clear } = useDownloads();
+  const { stats, history, peakDown, peakUp } = useTransferStats();
+  const active = list.filter(isActive);
+  const finished = list.filter((d) => !isActive(d));
+  const totalLeft = active.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
+
+  return (
+    <section className="screen" id="downloads">
+      <header className="screen-head">
+        <div>
+          <h2>Downloads</h2>
+          <p className="sub">Everything downloading or shared from this Mac. Downloads keep going while you use the rest of the app.</p>
+        </div>
+      </header>
+
+      <div className="net-panel">
+        <div className="net-figures">
+          <div className="net-figure">
+            <span className="net-label">
+              <span className="net-dot net-dot-down" aria-hidden="true" />
+              Download
+            </span>
+            <span className="net-value">{formatRate(stats?.downloadRate ?? 0)}</span>
+            <span className="net-meta">
+              peak {formatRate(peakDown)}
+              {stats?.downloadLimit ? ` · limit ${formatRate(stats.downloadLimit)}` : ""}
+            </span>
+          </div>
+          <div className="net-figure">
+            <span className="net-label">
+              <span className="net-dot net-dot-up" aria-hidden="true" />
+              Upload
+            </span>
+            <span className="net-value">{formatRate(stats?.uploadRate ?? 0)}</span>
+            <span className="net-meta">
+              peak {formatRate(peakUp)}
+              {stats?.uploadLimit ? ` · limit ${formatRate(stats.uploadLimit)}` : ""}
+            </span>
+          </div>
+          <div className="net-figure">
+            <span className="net-label">Shared in total</span>
+            <span className="net-value">{formatBytes(stats?.uploadedTotal ?? 0)}</span>
+            <span className="net-meta">
+              {stats?.peers ?? 0} peer{stats?.peers === 1 ? "" : "s"} connected
+            </span>
+          </div>
+          <div className="net-figure">
+            <span className="net-label">Left to download</span>
+            <span className="net-value">{formatBytes(totalLeft)}</span>
+            <span className="net-meta">
+              {active.length} running
+            </span>
+          </div>
+        </div>
+        <NetGraph history={history} />
+      </div>
+
+      <h3 className="section-title">Running</h3>
+      {active.length === 0 && <p className="muted small">Nothing downloading. Get a model from Hugging Face, the Ollama library or other people and it shows up here.</p>}
+      <ul className="list">
+        {active.map((d) => (
+          <DownloadRow key={d.filesId} d={d} />
+        ))}
+      </ul>
+
+      <div className="section-row">
+        <h3 className="section-title">Finished</h3>
+        {finished.length > 0 && (
+          <button type="button" className="btn btn-ghost btn-small" onClick={clear}>
+            Clear list
+          </button>
+        )}
+      </div>
+      {finished.length === 0 && <Empty title="No finished downloads yet">Completed and stopped downloads from this session appear here.</Empty>}
+      <ul className="list">
+        {finished.map((d) => (
+          <DownloadRow key={d.filesId} d={d} onOpenModels={onOpenModels} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function DownloadRow({ d, onOpenModels }: { d: DownloadStatus; onOpenModels?: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const running = isActive(d);
+  const pct = d.total > 0 ? Math.min(100, (d.downloaded / d.total) * 100) : 0;
+  const stalled = running && d.phase === "downloading" && d.updatedAt !== undefined && Date.now() - d.updatedAt > 5000;
+  const details: string[] = [];
+  if (running) {
+    details.push(d.total > 0 ? `${formatBytes(d.downloaded)} of ${formatBytes(d.total)}` : formatBytes(d.downloaded));
+    if (d.phase === "downloading") details.push(stalled ? "waiting for data" : formatRate(d.speed ?? 0));
+    const eta = d.phase === "downloading" && !stalled ? formatEta(d.etaSeconds) : "";
+    if (eta) details.push(eta);
+    if (d.source === "peers") details.push(`${d.peers} peer${d.peers === 1 ? "" : "s"}`);
+  } else {
+    if (d.total > 0) details.push(formatBytes(d.phase === "done" ? d.total : d.downloaded));
+    if (d.finishedAt) details.push(timeAgo(Math.floor(d.finishedAt / 1000)));
+    if (d.phase === "done" && d.startedAt && d.finishedAt && d.finishedAt > d.startedAt && d.total > 0) {
+      details.push(`avg ${formatRate(d.total / ((d.finishedAt - d.startedAt) / 1000))}`);
+    }
+  }
+  return (
+    <li className="row download-row">
+      <div className="row-main">
+        <div className="row-title">
+          <span className="model-name">{d.name}</span>
+          {d.source && <span className="pill">{SOURCE_LABEL[d.source]}</span>}
+          <span className={`pill ${d.phase === "done" ? "pill-teal" : ""} ${d.phase === "error" ? "pill-err" : ""}`}>{PHASE_LABEL[d.phase]}</span>
+        </div>
+        {running && (
+          <div className="download-bar">
+            <Progress value={d.downloaded} total={d.total || 1} />
+            <span className="download-pct">{d.total > 0 ? `${pct.toFixed(pct < 10 ? 1 : 0)}%` : ""}</span>
+          </div>
+        )}
+        <div className="row-sub muted">
+          {details.join(" · ")}
+          {d.destination ? ` · to ${d.destination}` : ""}
+        </div>
+        {d.phase === "error" && d.message && d.message !== "Cancelled" && <div className="small err">{d.message}</div>}
+        {d.phase === "done" && d.message && <div className="small muted">{d.message}</div>}
+        {d.warning && <Notice tone="warn">{d.warning}</Notice>}
+        {d.note && d.phase !== "error" && <Notice tone="info">{d.note}</Notice>}
+        {error && <Notice tone="error">{error}</Notice>}
+      </div>
+      <div className="row-actions">
+        {running && d.cancellable && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            disabled={stopping}
+            onClick={() => {
+              setStopping(true);
+              api()
+                .cancelDownload(d.filesId)
+                .catch((e) => {
+                  setError(errorText(e));
+                  setStopping(false);
+                });
+            }}
+          >
+            {stopping ? "Stopping…" : "Cancel"}
+          </button>
+        )}
+        {d.phase === "done" && d.runCommand && <CopyButton text={d.runCommand} label="Copy run command" />}
+        {d.phase === "done" && d.shareId && onOpenModels && (
+          <button type="button" className="btn btn-ghost btn-small" onClick={onOpenModels}>
+            Share it
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** Download and upload speed over the last 90 seconds, Steam style. Calm when nothing moves. */
+function NetGraph({ history }: { history: TransferSample[] }) {
+  const W = 600;
+  const H = 96;
+  const BASE = H - 4;
+  const peak = Math.max(0, ...history.map((s) => Math.max(s.down, s.up)));
+  const idle = peak < 1;
+  const max = Math.max(64 * 1000, peak);
+  const x = (i: number) => (W * (HISTORY_SECONDS - history.length + i)) / (HISTORY_SECONDS - 1);
+  const y = (v: number) => BASE - (v / max) * (H - 12);
+  return (
+    <div className={`net-graph${idle ? " idle" : ""}`} data-graph={idle ? "idle" : "traffic"}>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={idle ? "No traffic in the last 90 seconds" : "Download and upload speed over the last 90 seconds"}>
+        {!idle && [0.25, 0.5, 0.75].map((f) => <line key={f} className="net-grid" x1="0" x2={W} y1={H * f} y2={H * f} />)}
+        <line className="net-baseline" x1="0" x2={W} y1={BASE} y2={BASE} />
+        {!idle && (
+          <>
+            {trafficRuns(history, "down").map((run) => (
+              <path key={`a${run[0]}`} className="net-area" d={`${linePath(run, history, "down", x, y)} L${x(run.at(-1)!).toFixed(1)},${BASE} L${x(run[0]!).toFixed(1)},${BASE} Z`} />
+            ))}
+            {trafficRuns(history, "down").map((run) => (
+              <path key={`d${run[0]}`} className="net-line-down" d={linePath(run, history, "down", x, y)} />
+            ))}
+            {trafficRuns(history, "up").map((run) => (
+              <path key={`u${run[0]}`} className="net-line-up" d={linePath(run, history, "up", x, y)} />
+            ))}
+          </>
+        )}
+      </svg>
+      {idle && <div className="net-idle small muted">No traffic in the last {HISTORY_SECONDS} s</div>}
+      <div className="net-axis small muted">
+        <span>{HISTORY_SECONDS} s ago</span>
+        {!idle && <span>top {formatRate(max)}</span>}
+        <span>now</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Index runs where something moved, so idle stretches draw no coloured line along the floor. A run
+ * keeps one zero sample on each side, so a burst rises from and falls back to the baseline.
+ */
+export function trafficRuns(history: TransferSample[], key: "down" | "up"): number[][] {
+  const runs: number[][] = [];
+  let run: number[] = [];
+  for (let i = 0; i < history.length; i++) {
+    const moving = history[i]![key] > 0;
+    const edge = (history[i - 1]?.[key] ?? 0) > 0 || (history[i + 1]?.[key] ?? 0) > 0;
+    if (moving || edge) run.push(i);
+    else if (run.length) {
+      runs.push(run);
+      run = [];
+    }
+  }
+  if (run.length) runs.push(run);
+  // A lone point can't make a line.
+  return runs.filter((r) => r.length > 1);
+}
+
+function linePath(run: number[], history: TransferSample[], key: "down" | "up", x: (i: number) => number, y: (v: number) => number): string {
+  return run.map((i, n) => `${n === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(history[i]![key]).toFixed(1)}`).join(" ");
+}

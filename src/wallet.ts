@@ -1,4 +1,4 @@
-import { Wallet, type HDNodeWallet } from "ethers";
+import { JsonRpcProvider, NonceManager, Wallet, type HDNodeWallet } from "ethers";
 import { readFile } from "node:fs/promises";
 
 /**
@@ -15,4 +15,10 @@ export async function loadSigner(keystorePath?: string): Promise<Wallet | HDNode
   const key = process.env.HALO_SHARE_PRIVATE_KEY;
   if (!key) throw new Error("no wallet: pass --keystore <path> or set HALO_SHARE_PRIVATE_KEY");
   return new Wallet(key);
+}
+
+/** The publisher wallet connected to an RPC endpoint, wrapped so back-to-back transactions get fresh nonces. */
+export async function connectSigner(rpcUrl: string, keystorePath?: string): Promise<NonceManager> {
+  const provider = new JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
+  return new NonceManager((await loadSigner(keystorePath)).connect(provider));
 }

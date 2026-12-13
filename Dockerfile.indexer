@@ -1,0 +1,61 @@
+# A catalog indexer: reads the registry's events from Base, checks them, and serves the catalog
+# (the page at /, the API the apps use) on port 8790. Anyone can run one; they all rebuild the
+# same catalog from the chain.
+#
+#   docker build -f Dockerfile.indexer -t halo-indexer .
+#   docker run -d --name halo-indexer --restart unless-stopped \
+#     -e HALO_MODELS_RPC='https://base-rpc.publicnode.com' \
+#     -p 8790:8790 -v halo-indexer-data:/data \
+#     halo-indexer
+#
+# Builds for linux/amd64 and linux/arm64. The same build without Docker:
+#   scripts/package-indexer-linux.sh        (a folder with its own Node, for systemd)
+# See README.md, "Run your own indexer".
+
+FROM node:22-bookworm AS build
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json ./
+COPY src src
+RUN npm run build
+
+# Only what runs.
+FROM node:22-bookworm AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+# The same files as a plain folder, with the Node that runs them, for a machine without Docker:
+#   docker build -f Dockerfile.indexer --target package --output type=local,dest=out .
+FROM scratch AS package
+COPY --from=deps /usr/local/bin/node /halo-indexer/bin/node
+COPY --from=deps /app/node_modules /halo-indexer/app/node_modules
+COPY --from=deps /app/package.json /halo-indexer/app/package.json
+COPY --from=build /src/dist /halo-indexer/app/dist
+COPY docker/indexer/halo-indexer /halo-indexer/halo-indexer
+COPY docker/indexer/halo-indexer.service docker/indexer/halo-indexer.env.example docker/indexer/INSTALL.txt /halo-indexer/
+
+FROM node:22-bookworm-slim
+# The registry is the public one on Base mainnet; set HALO_MODELS_REGISTRY for another.
+ENV NODE_ENV=production \
+    HOME=/data \
+    HALO_INDEXER_DATA=/data \
+    HALO_INDEXER_DB=/data/indexer.db \
+    HALO_INDEXER_HOST=0.0.0.0 \
+    HALO_INDEXER_PORT=8790 \
+    HALO_INDEXER_HF_WITNESS=1 \
+    HALO_MODELS_REGISTRY=0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a
+WORKDIR /app
+COPY --from=deps /app/node_modules node_modules
+COPY --from=deps /app/package.json package.json
+COPY --from=build /src/dist dist
+COPY docker/indexer/entrypoint.sh /usr/local/bin/halo-indexer-entrypoint
+RUN mkdir -p /data && chown node:node /data
+# The entrypoint drops root at once: the indexer runs as PUID:PGID (default 1000:1000).
+VOLUME ["/data"]
+EXPOSE 8790
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.HALO_INDEXER_PORT||8790)+'/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+ENTRYPOINT ["halo-indexer-entrypoint"]
+CMD ["node", "dist/cli.js", "indexer"]

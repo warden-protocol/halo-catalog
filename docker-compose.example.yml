@@ -1,0 +1,34 @@
+# Halo Catalog on a home server. Copy to docker-compose.yml, set the three values marked below, then:
+#   docker compose up -d        and open http://<this machine>:8780
+services:
+  halo-catalog:
+    build: .
+    # image: <your registry>/halo-catalog:latest
+    restart: unless-stopped
+    environment:
+      # 1. The password for the web interface (at least 8 characters). It also seals the wallet
+      #    in the data volume: keep it the same for as long as you keep that volume.
+      HALO_CATALOG_PASSWORD: "change-me-to-a-long-password"
+      # 2. The catalog to use: one or more indexer addresses, separated by commas.
+      HALO_MODELS_INDEXERS: "https://<an indexer>"
+      # The user the server runs as, so files in ./models belong to you (see `id -u` and `id -g`).
+      PUID: "1000"
+      PGID: "1000"
+      # The registry on Base and an RPC to send transactions through.
+      HALO_MODELS_REGISTRY: "0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a"
+      # HALO_MODELS_RPC: "https://base-rpc.publicnode.com"
+      # Publishers whose models count as verified, "0xaddress:label", separated by commas.
+      # HALO_MODELS_TRUSTED: ""
+    ports:
+      - "8780:8780" # the web interface
+      - "16881:16881/tcp" # sharing: forward this port on your router to this machine
+      - "16881:16881/udp"
+    volumes:
+      - halo-data:/data # wallet, settings
+      # 3. Where models are kept and shared from. Must be writable by the PUID above.
+      - ./models:/models
+      # More folders to share from (an Ollama models folder, a Hugging Face cache): mount them
+      # and name them in HALO_CATALOG_FOLDERS, separated by ":".
+      # - /srv/ollama/models:/ollama:ro
+volumes:
+  halo-data:
