@@ -739,6 +739,8 @@ export interface HaloModelsApi {
   sourceLookup(req: SourceLookupRequest): Promise<SourceListingView>;
   /** Starts a download (progress through onDownload). "folder" asks for the folder in the main process. */
   sourceDownload(req: SourceDownloadRequest): Promise<void>;
+  /** Before downloading from a source: are these files already in the catalog, and is anyone sharing them? */
+  sourceCatalogStatus(req: { key: string; optionId: string }): Promise<DownloadCatalogStatus>;
   /**
    * Vouch for the manifest shown on a model page: an attestation on Base from this app's wallet
    * (one small transaction). Progress arrives through onVouch; resolves when it's confirmed.
@@ -788,6 +790,7 @@ export const IPC = {
   hfSearch: "hm:hf-search",
   sourceLookup: "hm:source-lookup",
   sourceDownload: "hm:source-download",
+  sourceCatalogStatus: "hm:source-catalog-status",
   hfTokenSet: "hm:hf-token-set",
   setHfToken: "hm:set-hf-token",
   modelsChanged: "hm:models-changed",

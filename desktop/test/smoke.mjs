@@ -477,6 +477,13 @@ async function run(win) {
   // Get a model offers Hugging Face search and the other sources; bad input gets a plain answer without any network call.
   await js("document.querySelector('[data-tab=get]').click()");
   await waitFor(() => js("!!document.querySelector('#hf-search')"), "Hugging Face search");
+  // Halo Catalog is a source here too: the same listings, and picking one opens its page (where the peer-to-peer download starts).
+  await click(js, "[data-source=halo]");
+  await waitFor(() => js(`!!document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"]')`), "Get a model lists what is on Halo");
+  await shot(wc, "get-halo.png");
+  await js(`document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"] [data-action=open]').click()`);
+  await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${remoteId}"`), "a Halo result opens the model's page");
+  await js("document.querySelector('[data-tab=get]').click()");
   for (const s of ["ollama", "modelscope", "url", "huggingface"]) await js(`document.querySelector('[data-source=${s}]').click()`);
   const badHf = await js("window.haloModels.hfList('not a model').then(() => 'ok', (e) => e.message)");
   assert.match(badHf, /Hugging Face model/);

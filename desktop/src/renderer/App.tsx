@@ -13,7 +13,7 @@ type Tab = "models" | "get" | "discover" | "activity" | "settings";
 
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
   { id: "models", label: "My models", hint: "Share what you have" },
-  { id: "get", label: "Get a model", hint: "Hugging Face, Ollama, ModelScope, links" },
+  { id: "get", label: "Get a model", hint: "Halo, Hugging Face, Ollama, links" },
   { id: "discover", label: "Catalog", hint: "On Halo, downloads peer to peer" },
   { id: "activity", label: "Activity", hint: "Downloads, sharing, spot checks" },
   { id: "settings", label: "Settings", hint: "Network and wallet" },
@@ -43,6 +43,11 @@ export function App() {
     void api().takeOpenModel().then(open, () => {});
     return api().onOpenModel(open);
   }, []);
+  // From another section (a download's row, a result in Get a model): show that model's page in the Catalog.
+  const openModel = (id: string) => {
+    setTabState("discover");
+    setLinkedModel(id.toLowerCase());
+  };
   // Every section opens at the top; picking the section you're on scrolls it back up.
   const setTab = (next: Tab) => {
     if (next === tab) contentRef.current?.scrollTo({ top: 0 });
@@ -157,7 +162,10 @@ export function App() {
       <main className="content" id="content" ref={contentRef}>
         <ErrorBoundary key={tab} onReset={() => setTab("models")}>
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
-        {tab === "get" && <GetModelScreen onOpenSettings={() => setTab("settings")} />}
+        {tab === "get" && <GetModelScreen
+            onOpenSettings={() => setTab("settings")}
+            onOpenModel={openModel}
+          />}
         {tab === "discover" && (
           <DiscoverScreen
             onOpenSettings={() => setTab("settings")}
@@ -170,10 +178,7 @@ export function App() {
         {tab === "activity" && (
           <ActivityScreen
             onOpenModels={() => setTab("models")}
-            onOpenModel={(id) => {
-              setTabState("discover");
-              setLinkedModel(id);
-            }}
+            onOpenModel={openModel}
           />
         )}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}
