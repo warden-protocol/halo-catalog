@@ -196,7 +196,7 @@ export class IndexerClient implements IndexerApi {
   async postSeeds(claim: SignedSeedClaim, tokenFor?: (indexerUrl: string) => string | undefined) {
     return this.all((b) => {
       const proofToken = tokenFor?.(b);
-      return this.json<{ accepted: string[]; rejected: string[] }>(b, "/seeds", {
+      return this.json<{ accepted: string[]; rejected: string[]; proof?: "proven" | "pending" | "failed" }>(b, "/seeds", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ claim: claim.claim, signature: claim.signature, ...(proofToken ? { proofToken } : {}) }),

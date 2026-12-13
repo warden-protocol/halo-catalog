@@ -291,6 +291,11 @@ function StatusLine({ m, onRetry }: { m: LocalModel; onRetry: () => void }) {
       return (
         <span className="ok">
           <span className="dot dot-ok" /> Sharing
+          {m.shareUncounted && (
+            <span className="warn" data-share-uncounted title="Indexers can only confirm an address with the built-in engine.">
+              {" · "}not counted as a seeder in the catalog (Transmission)
+            </span>
+          )}
           {/* Published from here a moment ago: shared already, listed once the chain has finalised it. */}
           {m.shareMessage && (
             <span className="busy-text" data-share-waiting>

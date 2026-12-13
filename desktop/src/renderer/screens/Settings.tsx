@@ -152,10 +152,13 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
             <span>Also find people sharing through the BitTorrent network (DHT), so downloads keep working when indexers are down</span>
           </label>
           {form.engine.kind === "transmission" && (
-            <small className="hint">
-              With Transmission, others find you through its own DHT, but indexers can't confirm the address is yours, so you aren't counted as
-              a seeder. With the built-in engine you are.
-            </small>
+            <Notice tone="warn">
+              <span data-transmission-uncounted>
+                With Transmission you are not counted as a seeder. People can still download from you (they find you through Transmission's own
+                DHT), but indexers can only confirm an address with the built-in engine, so the catalog shows 0 seeders for a model only you
+                share. Choose Built-in to be counted.
+              </span>
+            </Notice>
           )}
           {!ON_SERVER && (
             <label className="check">
