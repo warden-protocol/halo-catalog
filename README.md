@@ -40,7 +40,8 @@ The sections from [How it works in detail](#how-it-works-in-detail) on go throug
 
 ## Get started
 
-- **Use it on a Mac:** `cd desktop && npm install && npm start` runs the app from source. There are no public downloads yet.
+- **Download it:** the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) has the Mac app (`.dmg`, Apple silicon), the server and indexer as Docker images for x86-64 and ARM (load one with `docker load < file.tar.gz`), and the indexer as a plain Linux package.
+- **Run the Mac app from source:** `cd desktop && npm install && npm start`.
 - **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker).
 - **Run an indexer:** [Run your own indexer](#run-your-own-indexer).
 - **Use the command line:** `npm install`, then `npm run cli -- --help`. See [Usage](#usage).
