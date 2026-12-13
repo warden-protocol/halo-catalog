@@ -1,4 +1,6 @@
-# Halo Catalog
+<p align="center"><img src="desktop/src/renderer/assets/halo-mark.svg" alt="Halo" width="96" height="96"></p>
+
+<h1 align="center">Halo Catalog</h1>
 
 Halo Catalog is an open catalog of open-weight AI models that nobody owns, with the files shared peer-to-peer. This repository (`halo-catalog`) holds all of it: the registry contract, the indexer, the apps and the command line.
 
