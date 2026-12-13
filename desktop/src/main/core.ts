@@ -53,7 +53,7 @@ import {
   type SignedManifest,
   type UpstreamInfo,
 } from "../../../src/manifest.js";
-import { confirmHfFiles, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
+import { confirmHfFiles, hfRepoFingerprints, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
 import { assertRegistryContract, estimateRegistryFee, publishArgs, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
 import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
@@ -124,6 +124,7 @@ import type {
   HfSearchRequest,
   HfSearchItem,
   HfSearchView,
+  RepoOnHalo,
   HfListingView,
   LocalModel,
   PeerRow,
@@ -326,6 +327,16 @@ const OLLAMA_API = process.env.OLLAMA_HOST
     : `http://${process.env.OLLAMA_HOST}`
   : "http://127.0.0.1:11434";
 
+/** Below this a file is a config or template, not weights. */
+const WEIGHT_MIN_BYTES = 16 * 1024 * 1024;
+
+/** "Q4_K_M" from "model-Q4_K_M.gguf" (a split part keeps its quant); else the file's name. */
+function sizeLabel(path: string): string {
+  const name = path.replace(/^.*\//, "");
+  const q = /[-_.]((?:I?Q\d[0-9A-Z_]*|BF16|FP?16|FP?32))(?=[-_.])/i.exec(name);
+  return q ? q[1]!.toUpperCase() : name;
+}
+
 export class Core {
   private engine: TorrentEngine | null = null;
   private engineStarting: Promise<TorrentEngine> | null = null;
@@ -395,6 +406,9 @@ export class Core {
   /** "Verify" results per local model (this session), what a running one is doing, and the queue they run in. */
   private verdicts = new Map<string, VerifyView>();
   private verifyingNow = new Map<string, string>();
+  private weightsCache: { at: number; key: string; map: Map<string, { filesId: string; name: string }> } | null = null;
+  private repoWeightsCache = new Map<string, { at: number; files: Array<{ path: string; sha256: string }> }>();
+  private hfSlowUntil = 0;
   private verifyChain: Promise<void> = Promise.resolve();
   /** Which manifest's upstream a catalog entry was checked against (filesId → manifestHash). */
   private upstreamHashByFiles = new Map<string, string>();
@@ -2651,6 +2665,97 @@ export class Core {
     const largest = (option?.files ?? []).filter((f) => typeof f.sha256 === "string" && /^[0-9a-f]{64}$/i.test(f.sha256)).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0];
     if (!largest) return { state: "unknown", checkedAt: Date.now() };
     return this.catalogStatus({ sha256: largest.sha256!.toLowerCase() }).catch((): DownloadCatalogStatus => ({ state: "unknown", checkedAt: Date.now() }));
+  }
+
+  /** The same question for every size of a result, a few at a time. A size nobody could answer for is left out. */
+  async sourceCatalogStatuses(req: { key: string }): Promise<Record<string, DownloadCatalogStatus>> {
+    const options = (this.sourceListings.get(req.key)?.options ?? []).filter((o) => !("unavailable" in o && o.unavailable)).slice(0, 60);
+    const out: Record<string, DownloadCatalogStatus> = {};
+    let next = 0;
+    const worker = async () => {
+      for (let o = options[next++]; o; o = options[next++]) {
+        const s = await this.sourceCatalogStatus({ key: req.key, optionId: o.id });
+        if (s.state !== "unknown") out[o.id] = s;
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    return out;
+  }
+
+  /**
+   * Which of these Hugging Face repositories the catalog already has something from. Two ways in:
+   * a listing names the repository as its source, or (the usual case, since many listings name no
+   * source) a listing holds a weight file with the same fingerprint as one the repository publishes.
+   */
+  async hfOnHalo(ids: string[]): Promise<Record<string, RepoOnHalo>> {
+    const { entries } = await this.fetchCatalog("", 60_000).catch(() => ({ entries: [] as CatalogEntry[] }));
+    const live = entries.filter((e) => !e.revoked);
+    const asked = new Map(ids.map((id) => [id.toLowerCase(), id]));
+    const found = new Map<string, { ids: Set<string>; names: string[]; sizes: string[] }>();
+    const add = (id: string, e: { filesId: string; name: string }, size?: string) => {
+      const m = found.get(id) ?? { ids: new Set<string>(), names: [], sizes: [] };
+      found.set(id, m);
+      m.ids.add(e.filesId.toLowerCase());
+      if (m.names.length < 3 && !m.names.includes(e.name)) m.names.push(e.name);
+      if (size && m.sizes.length < 4 && !m.sizes.includes(size)) m.sizes.push(size);
+    };
+    for (const e of live) {
+      // A listing whose files don't match the source it names says nothing about that repository.
+      if (e.upstreamVerified === false || !e.upstream?.startsWith("huggingface:")) continue;
+      const id = asked.get(e.upstream.slice("huggingface:".length).toLowerCase());
+      if (id) add(id, e);
+    }
+    const weights = live.length ? await this.catalogWeights(live) : new Map<string, { filesId: string; name: string }>();
+    if (weights.size) {
+      let next = 0;
+      const worker = async () => {
+        for (let id = ids[next++]; id; id = ids[next++]) {
+          for (const f of await this.repoWeights(id)) {
+            const e = weights.get(f.sha256);
+            if (e) add(id, e, sizeLabel(f.path));
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: 4 }, worker));
+    }
+    return Object.fromEntries([...found].map(([id, m]) => [id, { listings: m.ids.size, names: m.names, sizes: m.sizes }]));
+  }
+
+  /** Fingerprint of every weight file in the catalog's live listings, with the listing it is in. Kept five minutes. */
+  private async catalogWeights(live: CatalogEntry[]): Promise<Map<string, { filesId: string; name: string }>> {
+    const key = live.map((e) => e.filesId).join(",");
+    if (this.weightsCache && this.weightsCache.key === key && Date.now() - this.weightsCache.at < 5 * 60_000) return this.weightsCache.map;
+    const map = new Map<string, { filesId: string; name: string }>();
+    const list = live.slice(0, 400);
+    let next = 0;
+    const worker = async () => {
+      for (let e = list[next++]; e; e = list[next++]) {
+        const d = await this.detail(e.filesId, 5 * 60_000).catch(() => null);
+        for (const m of d?.manifests ?? []) {
+          for (const f of (m.body as { files?: Array<{ sha256?: string; size?: number }> }).files ?? []) {
+            // Small files (configs, templates) are shared between unrelated models: only weights identify one.
+            if (typeof f.sha256 === "string" && typeof f.size === "number" && f.size >= WEIGHT_MIN_BYTES && !map.has(f.sha256.toLowerCase())) map.set(f.sha256.toLowerCase(), { filesId: e.filesId, name: e.name });
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    this.weightsCache = { at: Date.now(), key, map };
+    return map;
+  }
+
+  /** The weight files a Hugging Face repository publishes, with their fingerprints. Kept half an hour; nothing while Hugging Face asks us to slow down. */
+  private async repoWeights(repo: string): Promise<Array<{ path: string; sha256: string }>> {
+    const hit = this.repoWeightsCache.get(repo.toLowerCase());
+    if (hit && Date.now() - hit.at < 30 * 60_000) return hit.files;
+    if (Date.now() < this.hfSlowUntil) return [];
+    const r = await hfRepoFingerprints(repo, { hfToken: this.opts.hfToken?.(), timeoutMs: 10_000 });
+    if (r.state === "limited") this.hfSlowUntil = Date.now() + 5 * 60_000;
+    if (r.state !== "ok") return [];
+    const files = r.files.filter((f) => /\.(gguf|safetensors)$/i.test(f.path) && (f.size ?? 0) >= WEIGHT_MIN_BYTES).map((f) => ({ path: f.path, sha256: f.sha256 }));
+    if (this.repoWeightsCache.size > 500) this.repoWeightsCache.clear();
+    this.repoWeightsCache.set(repo.toLowerCase(), { at: Date.now(), files });
+    return files;
   }
 
   private async catalogStatus(key: { filesId: string } | { sha256: string }): Promise<DownloadCatalogStatus> {

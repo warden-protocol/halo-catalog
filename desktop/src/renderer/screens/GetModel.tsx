@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
+import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress } from "../ui.js";
 import { CatalogRow } from "./Discover.js";
 import { HaloMark } from "./Downloads.js";
@@ -230,6 +230,24 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
   }, [query, format]);
 
   const results = view?.results ?? [];
+  // Which of these repositories already have listings in the catalog. Asked after the results show, so it never delays them.
+  const [onHalo, setOnHalo] = useState<Record<string, RepoOnHalo>>({});
+  const resultIds = results.map((r) => r.id).join("\n");
+  useEffect(() => {
+    let alive = true;
+    setOnHalo({});
+    const ids = resultIds ? resultIds.split("\n") : [];
+    // A few at a time, from the top, so the first rows are marked first and a new search stops the rest.
+    void (async () => {
+      for (let i = 0; i < ids.length && alive; i += 6) {
+        const m = await api().hfOnHalo(ids.slice(i, i + 6)).catch(() => null);
+        if (m && alive) setOnHalo((prev) => ({ ...prev, ...m }));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [resultIds]);
   const onKey = (e: KeyboardEvent) => {
     if (!results.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -292,7 +310,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       {view && results.length === 0 && !searching && !view.suggest && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any”.</Notice>}
       <ul className="results" ref={listRef} role="listbox" aria-label="Models on Hugging Face" data-testid="hf-results">
         {results.map((r, i) => (
-          <ResultRow key={r.id} item={r} active={i === active} busy={busy === r.id} onHover={() => setActive(i)} onOpen={() => onOpen(r.id)} />
+          <ResultRow key={r.id} item={r} onHalo={onHalo[r.id]} active={i === active} busy={busy === r.id} onHover={() => setActive(i)} onOpen={() => onOpen(r.id)} />
         ))}
       </ul>
     </div>
@@ -328,7 +346,7 @@ function updated(iso: string | null): string {
   return `updated ${Math.floor(days / 365)} y ago`;
 }
 
-function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem; active: boolean; busy: boolean; onHover: () => void; onOpen: () => void }) {
+function ResultRow({ item, onHalo, active, busy, onHover, onOpen }: { item: HfSearchItem; onHalo?: RepoOnHalo; active: boolean; busy: boolean; onHover: () => void; onOpen: () => void }) {
   const [author, name] = item.id.split("/");
   return (
     <li
@@ -347,6 +365,12 @@ function ResultRow({ item, active, busy, onHover, onOpen }: { item: HfSearchItem
             {name}
           </span>
           {item.official && <span className="badge badge-official" title="This account is on the list of well-known labs and publishers. It says who runs it, nothing about the files.">Official org</span>}
+          {onHalo && (
+            <span className="on-halo" data-on-halo-repo={item.id} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
+              <HaloMark />
+              On Halo · {onHalo.sizes.length ? `${onHalo.sizes.slice(0, 3).join(", ")}${onHalo.sizes.length > 3 ? " and more" : ""}` : `${onHalo.listings} ${onHalo.listings === 1 ? "version" : "versions"}`}
+            </span>
+          )}
           {item.gated && <span className="badge badge-gated" title="Needs a Hugging Face token and licence approval.">Gated</span>}
           {item.lookalikeOf && (
             <span className="badge badge-alert" title={`"${author}" looks like "${item.lookalikeOf}" but isn't. Check this is the publisher you expect.`}>
@@ -508,6 +532,18 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
     return [...m.entries()];
   }, [options]);
   const option = options.find((o) => o.id === selected)!;
+  // Which sizes are already in the catalog, matched by the fingerprint of their files.
+  const [listed, setListed] = useState<Record<string, DownloadCatalogStatus> | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setListed(null);
+    api().sourceCatalogStatuses({ key: listing.key }).then((m) => alive && setListed(m), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [listing.key]);
+  const count = listed ? Object.values(listed).filter((s) => s.state === "listed").length : 0;
+  const checked = listed ? Object.keys(listed).length : 0;
   return (
     <div className="panel" data-panel="variants">
       <h4>Pick a size</h4>
@@ -515,6 +551,13 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
         Smaller files run faster and need less memory; bigger ones answer better. We picked one that suits this Mac ({formatBytes(listing.memory)} of
         memory).
       </p>
+      {listed && checked > 0 && (
+        <p className="small muted" data-on-halo-count={count}>
+          {count === 0
+            ? "None of these sizes is in the Halo Catalog yet."
+            : `${count} of these ${checked} sizes ${count === 1 ? "is" : "are"} already in the Halo Catalog, marked below. The rest aren't there yet.`}
+        </p>
+      )}
       <div className="variants" role="radiogroup" aria-label="Size">
         {groups.map(([group, list]) => (
           <div key={group} className="variant-group">
@@ -532,6 +575,12 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
                 <span className="pill">{o.unavailable ? "Unavailable" : o.size === null ? "?" : formatBytes(o.size)}</span>
                 {o.recommended && !o.unavailable && <span className="badge badge-recommended">Recommended</span>}
                 {o.installed && <span className="pill pill-teal">In Ollama</span>}
+                {listed?.[o.id]?.state === "listed" && (
+                  <span className="on-halo" data-on-halo-option={o.id} title={listed[o.id]!.name ? `In the Halo Catalog as ${listed[o.id]!.name}` : "In the Halo Catalog"}>
+                    <HaloMark />
+                    On Halo
+                  </span>
+                )}
                 <span className={`small ${o.fit === "too-big" ? "warn" : "muted"}`}>{o.unavailable ?? o.hint}</span>
               </label>
             ))}

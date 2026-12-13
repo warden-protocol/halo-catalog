@@ -46,6 +46,8 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   sourceLookup: (req) =>
     invoke(IPC.sourceLookup, { source: String(req.source), input: String(req.input), ...(req.sha256 ? { sha256: String(req.sha256) } : {}) }),
   sourceCatalogStatus: (req) => invoke(IPC.sourceCatalogStatus, { key: String(req.key), optionId: String(req.optionId) }),
+  sourceCatalogStatuses: (req) => invoke(IPC.sourceCatalogStatuses, { key: String(req.key) }),
+  hfOnHalo: (ids) => invoke(IPC.hfOnHalo, { ids: ids.map(String) }),
   sourceDownload: (req) => invoke(IPC.sourceDownload, { key: String(req.key), optionId: String(req.optionId), target: String(req.target) }),
   hfTokenSet: () => invoke(IPC.hfTokenSet),
   setHfToken: (token) => invoke(IPC.setHfToken, token === null ? null : String(token)),

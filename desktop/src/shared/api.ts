@@ -600,6 +600,18 @@ export interface HfSearchItem {
   fit: MemoryFit;
 }
 
+/**
+ * What the catalog already has from a repository: listings holding one of its weight files (matched
+ * by fingerprint), or naming it as their source. Withdrawn listings and failed source checks are left out.
+ */
+export interface RepoOnHalo {
+  listings: number;
+  /** Names of up to three of them. */
+  names: string[];
+  /** Which of the repository's sizes those are ("Q4_K_M"), when matched by fingerprint. Up to four. */
+  sizes: string[];
+}
+
 export interface HfSearchView {
   /** Set when the input was a link: open it directly. */
   ref: string | null;
@@ -849,6 +861,10 @@ export interface HaloModelsApi {
   sourceDownload(req: SourceDownloadRequest): Promise<void>;
   /** Before downloading from a source: are these files already in the catalog, and is anyone sharing them? */
   sourceCatalogStatus(req: { key: string; optionId: string }): Promise<DownloadCatalogStatus>;
+  /** The same answer for every size of a result at once, by option id. Sizes whose files aren't known by fingerprint are left out. */
+  sourceCatalogStatuses(req: { key: string }): Promise<Record<string, DownloadCatalogStatus>>;
+  /** Which of these Hugging Face repositories already have listings in the catalog, by repository id. */
+  hfOnHalo(ids: string[]): Promise<Record<string, RepoOnHalo>>;
   /**
    * Vouch for the manifest shown on a model page: an attestation on Base from this app's wallet
    * (one small transaction). Progress arrives through onVouch; resolves when it's confirmed.
@@ -901,6 +917,8 @@ export const IPC = {
   sourceLookup: "hm:source-lookup",
   sourceDownload: "hm:source-download",
   sourceCatalogStatus: "hm:source-catalog-status",
+  sourceCatalogStatuses: "hm:source-catalog-statuses",
+  hfOnHalo: "hm:hf-on-halo",
   hfTokenSet: "hm:hf-token-set",
   setHfToken: "hm:set-hf-token",
   modelsChanged: "hm:models-changed",
