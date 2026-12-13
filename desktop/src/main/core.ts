@@ -1506,9 +1506,31 @@ export class Core {
     let headline = source ? `Identical to ${sourceRef(source)}` : "";
     let officialOrg = source ? isOfficialSource(source) : false;
 
-    // GGUF files with no hint of where they come from: search Hugging Face by name, settle by fingerprint.
+    // The Halo Catalog first: it is asked by fingerprint, so no name is involved. Which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
+    this.setVerifying(id, "Looking for these files in the Halo Catalog…");
+    const indexer = this.indexer();
+    const trusted = this.trusted();
+    const probe = files.find((f) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors") ?? files[0]!;
+    const found = indexer ? await findSourceByHash(indexer, probe.sha256, { trusted, hfToken: token }).catch(() => null) : null;
+    const live = (found?.matches ?? []).filter((m) => !m.revoked);
+    const listedAs = [...new Set(live.map((m) => m.name))].slice(0, 3);
+    if (!source && found?.matched) {
+      // A listing names a source and its files match it. That speaks for this model only when the listing is these same files.
+      const own = computeFilesId(files.map((f) => ({ sha256: f.sha256, size: f.size })));
+      const m = found.matches.find((x) => x.upstream?.match === true && (files.length === 1 || x.filesId.toLowerCase() === own.toLowerCase()));
+      if (m) {
+        headline = `Identical to ${found.matched.ref}`;
+        officialOrg = found.matched.officialOrg;
+      }
+    }
+    if (!realName && files.length === 1) {
+      const other = live.find((m) => m.path && namesDiffer(files[0]!.path, m.path));
+      if (other && !live.some((m) => m.path && !namesDiffer(files[0]!.path, m.path))) realName = other.path.replace(/^.*\//, "");
+    }
+    // GGUF files that nothing above placed: search Hugging Face by name, settle by fingerprint. Skipped when the
+    // catalog already answered, since that lookup is by fingerprint alone and a name can point the search the wrong way.
     let searched: string | null = null;
-    if (!source && src.kind === "files") {
+    if (!headline && src.kind === "files") {
       const first = src.folder?.files[0];
       const inside = first ? await readGgufInfo(first.realPath).catch(() => null) : null;
       this.setVerifying(id, "Looking for these files on Hugging Face…");
@@ -1531,27 +1553,6 @@ export class Core {
       }
     }
 
-    // The Halo Catalog: which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
-    this.setVerifying(id, "Looking for these files in the Halo Catalog…");
-    const indexer = this.indexer();
-    const trusted = this.trusted();
-    const probe = files.find((f) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors") ?? files[0]!;
-    const found = indexer ? await findSourceByHash(indexer, probe.sha256, { trusted, hfToken: token }).catch(() => null) : null;
-    const live = (found?.matches ?? []).filter((m) => !m.revoked);
-    const listedAs = [...new Set(live.map((m) => m.name))].slice(0, 3);
-    if (!source && found?.matched) {
-      // A listing names a source and its files match it. That speaks for this model only when the listing is these same files.
-      const own = computeFilesId(files.map((f) => ({ sha256: f.sha256, size: f.size })));
-      const m = found.matches.find((x) => x.upstream?.match === true && (files.length === 1 || x.filesId.toLowerCase() === own.toLowerCase()));
-      if (m) {
-        headline = `Identical to ${found.matched.ref}`;
-        officialOrg = found.matched.officialOrg;
-      }
-    }
-    if (!realName && files.length === 1) {
-      const other = live.find((m) => m.path && namesDiffer(files[0]!.path, m.path));
-      if (other && !live.some((m) => m.path && !namesDiffer(files[0]!.path, m.path))) realName = other.path.replace(/^.*\//, "");
-    }
     const org = source && source.source !== "ollama" ? source.repo.split("/")[0]! : null;
     const imitates = org ? lookalikeOrg(org) : null;
 
