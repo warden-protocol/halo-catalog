@@ -266,6 +266,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
             </div>
           </div>
         )}
+        <ReplaceWallet />
       </fieldset>
       <fieldset className="form" data-section="about">
         <legend>About</legend>
@@ -576,5 +577,64 @@ function SpeedLimit({ id, label, value, onChange }: { id: string; label: string;
         )}
       </div>
     </label>
+  );
+}
+
+/**
+ * Use a wallet you already have instead of the one this app made. What is pasted goes straight to
+ * the app's own process, which asks before anything changes; it is never shown again here.
+ */
+function ReplaceWallet() {
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    setBusy(true);
+    setError(null);
+    api()
+      .replaceWallet(secret)
+      .then(
+        () => {
+          setSecret("");
+          // Every screen shows the wallet somewhere: start them again with the new one.
+          window.location.reload();
+        },
+        (e) => {
+          setError(errorText(e));
+          setBusy(false);
+        },
+      );
+  };
+  return (
+    <details className="replace-wallet" data-panel="replace-wallet">
+      <summary>Use a wallet you already have</summary>
+      <p className="small muted">
+        Paste its private key or its recovery phrase. This app will then share, publish and vouch as that wallet. The wallet it replaces is kept in a
+        backup file on this Mac; show its backup first if you may need it.
+        {ON_SERVER ? " What you paste is sent to the server by this browser: only do this over HTTPS or on a network you trust." : ""}
+      </p>
+      <form
+        className="field-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (secret.trim() && !busy) submit();
+        }}
+      >
+        <input
+          type="password"
+          name="wallet-secret"
+          value={secret}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Private key (0x…) or recovery phrase"
+          aria-label="Private key or recovery phrase"
+          onChange={(e) => setSecret(e.target.value)}
+        />
+        <button type="submit" className="btn" disabled={busy || !secret.trim()}>
+          {busy ? "Replacing…" : "Replace wallet"}
+        </button>
+      </form>
+      {error && error !== "Cancelled." && <Notice tone="error">{error}</Notice>}
+    </details>
   );
 }

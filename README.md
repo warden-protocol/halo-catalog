@@ -289,6 +289,7 @@ Then open `http://<the machine>:8780` and sign in. `docker-compose.example.yml` 
 What is different from the Mac app:
 
 - **Folders are typed, not picked**, and only folders inside `/models` or `HALO_CATALOG_FOLDERS` are accepted.
+- **A wallet you already have can replace the one the app made** (Settings, in both builds): paste its private key or recovery phrase. The app shows both addresses and asks before anything changes, the replaced wallet is kept in a backup file beside the new one, and listings published from the old address stay under it. On the server what you paste travels from the browser to the server, so only do it over HTTPS or on a network you trust.
 - **Anything the wallet signs is confirmed with the password** (a first publish, adding a source, a vouch, showing the wallet's backup), in the page. With no page open, nothing is signed.
 - **The interface is served over plain HTTP.** On your own network that is usually fine. To reach it from outside, put it behind a reverse proxy with HTTPS; never expose port 8780 to the internet as it is. The wallet's backup is shown in the browser, so only ask for it over HTTPS or on a network you trust.
 - **One password, one user.** Whoever knows it can use the wallet. Sessions end when the server restarts.

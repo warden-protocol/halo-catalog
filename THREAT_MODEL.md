@@ -95,6 +95,17 @@ Attacks attempted during the audit that did not work, and why.
 - **Squatting a seeder's endpoint**, **forged caller IP headers**, **forged seed claims**: refused by proof, proxy secret and signature.
 - **A revocation signed by someone else**, **an attestation counted as trust**: ignored.
 
+## Putting in a wallet you already have
+
+Settings accepts a private key or a recovery phrase in place of the wallet the app made.
+
+| Check | Stops | Does not stop |
+|---|---|---|
+| The change needs the same confirmation as showing the backup: the native dialog and Touch ID on a Mac, the password in the page on the server | A compromised page swapping the wallet for one an attacker holds, so that later publishes and vouches are theirs | Someone at the unlocked Mac, or with the server's password |
+| Both addresses are shown before anything changes; the key or phrase is never shown again, logged, or repeated in an error | Confirming the wrong wallet; the secret leaking through a message | A key that was already exposed before it was pasted. A key used elsewhere is only as safe as this machine from then on |
+| The replaced wallet is copied to `keystore.replaced-<time>.json`, opened by the same passphrase; the new one is written in one atomic step | Losing the old wallet, or ending up with neither after a crash | Funds on the old address being forgotten: the app no longer shows it |
+| On the server the secret travels from the browser to the server | | Anyone who can read that connection when it is plain HTTP. The page says so; use HTTPS or a trusted network |
+
 ## Updates
 
 The packaged builds look for a newer version once a day by asking GitHub for this repository's latest published release.

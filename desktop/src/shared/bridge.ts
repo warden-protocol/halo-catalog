@@ -16,6 +16,7 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   wallet: () => invoke(IPC.wallet),
   balance: () => invoke(IPC.balance),
   showBackup: () => invoke(IPC.showBackup),
+  replaceWallet: (secret) => invoke(IPC.replaceWallet, String(secret)),
   listModels: () => invoke(IPC.listModels),
   setShare: (req) => invoke(IPC.setShare, { name: String(req.name), on: Boolean(req.on), license: req.license }),
   catalog: (q) => invoke(IPC.catalog, String(q)),

@@ -13,6 +13,7 @@ import { Wallet } from "ethers";
 import type { CatalogEntry } from "../../src/api.js";
 import { cameFromText, Core } from "../src/main/core.js";
 import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
+import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
@@ -369,6 +370,18 @@ async function main() {
     assert.equal((await w.check()).state, "off");
     assert.equal(asked, before);
     assert.equal(w.status().url, null);
+  });
+
+  await check("wallet: a pasted private key or recovery phrase is read, and a bad one is refused without repeating it", () => {
+    const key = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+    assert.equal(walletFromSecret(`0x${key}`).address, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
+    assert.equal(walletFromSecret(`  ${key.toUpperCase()}\n`).address, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
+    const phrase = "test test test test test test test test test test test junk";
+    assert.equal(walletFromSecret(phrase).address, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
+    assert.equal(walletFromSecret(`  Test test  test test test test test test test test test JUNK `).address, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266");
+    for (const bad of ["", "0x1234", "hello", `0x${key}00`, "one two three"]) assert.throws(() => walletFromSecret(bad), /Paste a private key/);
+    const wrong = "test test test test test test test test test test test test";
+    assert.throws(() => walletFromSecret(wrong), (e: Error) => /isn't valid/.test(e.message) && !e.message.includes("test test"));
   });
 
   await check("add-source: an unknown model id is an error, not a quiet success", async () => {
