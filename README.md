@@ -306,16 +306,16 @@ What is different from the Mac app:
 An indexer reads the registry's events from Base, checks every signature, and serves the catalog: the page at `/` and the API the apps use. Anyone can run one. There is a Docker image and a plain Linux build.
 
 ```sh
-docker build -f Dockerfile.indexer -t halo-indexer .
-docker run -d --name halo-indexer --restart unless-stopped \
+docker build -f Dockerfile.indexer -t halo-catalog-indexer .
+docker run -d --name halo-catalog-indexer --restart unless-stopped \
   -e HALO_MODELS_RPC='https://base-rpc.publicnode.com' \
-  -p 8790:8790 -v halo-indexer-data:/data \
-  halo-indexer
+  -p 8790:8790 -v halo-catalog-indexer-data:/data \
+  halo-catalog-indexer
 ```
 
 Then open `http://<the machine>:8790`, and `/health` shows how far it has read. `docker-compose.indexer.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`, runs as `PUID:PGID` (default 1000:1000), and defaults to the registry on Base mainnet with source checks against Hugging Face switched on.
 
-Without Docker: `scripts/package-indexer-linux.sh` writes `release/halo-indexer-<version>-linux-<arch>.tar.gz`, a folder with the indexer, the Node that runs it, a systemd unit and a settings file (`INSTALL.txt` inside has the steps). It needs a 64-bit Linux with glibc 2.28 or newer and nothing else.
+Without Docker: `scripts/package-indexer-linux.sh` writes `release/halo-catalog-indexer-<version>-linux-<arch>.tar.gz`, a folder with the indexer, the Node that runs it, a systemd unit and a settings file (`INSTALL.txt` inside has the steps). It needs a 64-bit Linux with glibc 2.28 or newer and nothing else.
 
 | Setting | What it is |
 |---|---|

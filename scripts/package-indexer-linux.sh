@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the indexer as a folder for Linux with its own Node (no Docker needed to run it), and
-# packs it: halo-indexer-<version>-linux-<arch>.tar.gz. Needs Docker to build.
+# packs it: halo-catalog-indexer-<version>-linux-<arch>.tar.gz. Needs Docker to build.
 #
 #   scripts/package-indexer-linux.sh [amd64|arm64 ...] [--out <dir>]
 set -e
@@ -21,8 +21,8 @@ out="$(cd "$out" && pwd)"
 for arch in $archs; do
   tmp="$(mktemp -d)"
   docker build -f Dockerfile.indexer --platform "linux/$arch" --target package --output "type=local,dest=$tmp" .
-  name="halo-indexer-$version-linux-$arch"
-  mv "$tmp/halo-indexer" "$tmp/$name"
+  name="halo-catalog-indexer-$version-linux-$arch"
+  mv "$tmp/halo-catalog-indexer" "$tmp/$name"
   tar -C "$tmp" -czf "$out/$name.tar.gz" "$name"
   rm -rf "$tmp"
   echo "$out/$name.tar.gz"
