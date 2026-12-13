@@ -100,4 +100,4 @@ In `desktop/`:
 
 Test runs use temp folders they remove afterwards, never the real profile, the real keychain items or `~/Halo/Catalog`, and never register themselves for `halo-catalog://` links.
 
-Auto-update (electron-updater) is not built yet.
+The app looks for a newer version once a day, downloads it and installs it when you quit (Settings has the switch).

@@ -8,6 +8,7 @@ import type { DownloadStatus, VouchStatus } from "../shared/api.js";
 import { IPC } from "../shared/api.js";
 import { confirmText } from "../main/confirm.js";
 import { Core, setDeviceName, type SpendRequest } from "../main/core.js";
+import { UpdateWatch } from "../main/updates.js";
 import { registerHandlers } from "../main/handlers.js";
 import { TokenStore } from "../main/secrets.js";
 import { SettingsStore } from "../main/settings.js";
@@ -66,6 +67,8 @@ export interface ServerConfig {
   askTimeoutMs?: number;
   /** Where the interface's files are (default: next to the server, as built). */
   webDir?: string;
+  /** False keeps a built server from looking for newer versions (tests). */
+  updateCheck?: boolean;
 }
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -200,8 +203,21 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     log,
   });
 
+  // A container is replaced, not patched: the server only tells the person a newer version exists.
+  const feed = /^(https:\/\/|http:\/\/127\.0\.0\.1[:/])/.test(process.env.HALO_CATALOG_UPDATE_BASE ?? "") ? `${process.env.HALO_CATALOG_UPDATE_BASE!.replace(/\/+$/, "")}/release.json` : undefined;
+  const updates = new UpdateWatch({
+    current: VERSION,
+    enabled: () => settings.get().checkForUpdates !== false,
+    onChange: (s) => send(IPC.updateEvent, s),
+    ...(feed ? { feed } : {}),
+    log,
+  });
+  // A build that knows its version looks; a development or test run doesn't.
+  if (VERSION !== "dev" && config.updateCheck !== false) updates.start();
+
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   registerHandlers((channel, fn) => handlers.set(channel, fn), core, settings, wallet, tokens, {
+    updates: { status: () => updates.status(), check: () => updates.check() },
     version: () => VERSION,
     chooseFolder,
     confirm: (message, detail, button) => confirm(message, detail, button),
@@ -398,6 +414,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       for (const res of streams) res.end();
       await new Promise<void>((r) => server.close(() => r()));
       server.closeAllConnections?.();
+      updates.stop();
       await core.stop();
     },
   };

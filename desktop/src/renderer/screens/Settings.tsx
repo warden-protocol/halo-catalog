@@ -139,6 +139,10 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </div>
           <small className="hint">So people outside your home network can download from you and you count as a seeder, enter your public IP here and forward the listening port on your router.</small>
           <label className="check">
+            <input type="checkbox" checked={form.checkForUpdates !== false} onChange={(e) => set({ checkForUpdates: e.target.checked })} name="checkForUpdates" />
+            <span>{ON_SERVER ? "Look for a newer version once a day and tell me (asks GitHub; nothing about this server is sent)" : "Look for a newer version once a day and install it (asks GitHub; nothing about this Mac is sent)"}</span>
+          </label>
+          <label className="check">
             <input type="checkbox" checked={form.dht} onChange={(e) => set({ dht: e.target.checked })} name="dht" />
             <span>Also find people sharing through the BitTorrent network (DHT), so downloads keep working when indexers are down</span>
           </label>

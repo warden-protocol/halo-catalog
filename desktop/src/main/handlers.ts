@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { IPC, OLLAMA_DOWNLOAD_URL, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest } from "../shared/api.js";
+import { IPC, OLLAMA_DOWNLOAD_URL, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
 import { type Core, explorerLink, hubLink } from "./core.js";
 import type { TokenStore } from "./secrets.js";
 import { type SettingsStore, syncsToICloud } from "./settings.js";
@@ -28,6 +28,8 @@ export interface Host {
   /** A model a link asked to open, once. */
   takeOpenModel(): string | null;
   syncLoginItem(on: boolean): void;
+  /** The daily look for a newer version, and (Mac app only) restarting into a downloaded one. */
+  updates: { status(): UpdateStatus; check(): Promise<UpdateStatus>; install?(): void };
 }
 
 export type HandleFn = (channel: string, fn: (...args: unknown[]) => unknown) => void;
@@ -220,6 +222,18 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     core.cancelDownload(id);
   });
   handle(IPC.clearDownloads, () => core.clearDownloads());
+  handle(IPC.updateStatus, () => host.updates.status());
+  handle(IPC.checkUpdate, () => host.updates.check());
+  handle(IPC.installUpdate, () => {
+    if (!host.updates.install || host.updates.status().state !== "ready") throw new Error("No update is ready to install.");
+    host.updates.install();
+  });
+  handle(IPC.openRelease, async () => {
+    // Only the release page the update check itself accepted (a github.com page of this project).
+    const url = host.updates.status().url;
+    if (!url) throw new Error("No newer version is known.");
+    await host.openExternal(url);
+  });
   handle(IPC.resumeDownload, (id) => {
     if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
     return core.resumeDownload(id);

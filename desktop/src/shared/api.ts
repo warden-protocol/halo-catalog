@@ -33,6 +33,8 @@ export interface Settings {
   resetOnLoad?: string[];
   /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
   dht: boolean;
+  /** Look for a newer version once a day. */
+  checkForUpdates: boolean;
   /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
   downloadLimit: number;
   uploadLimit: number;
@@ -460,6 +462,24 @@ export interface DownloadCatalogStatus {
   checkedAt: number;
 }
 
+/**
+ * What is known about a newer version:
+ *   "off"          the daily look is switched off
+ *   "unknown"      not looked yet, or the look failed
+ *   "current"      this is the latest
+ *   "available"    `latest` is newer; `url` is its release page
+ *   "downloading"  the Mac app is fetching it
+ *   "ready"        the Mac app has it and installs it on restart
+ */
+export interface UpdateStatus {
+  current: string;
+  latest: string | null;
+  url: string | null;
+  state: "off" | "unknown" | "current" | "available" | "downloading" | "ready";
+  /** Epoch ms of the last look that got an answer. */
+  checkedAt: number | null;
+}
+
 /** Live network totals for the Activity screen and the sidebar meter. */
 export interface TransferStats {
   /** Bytes per second, all running downloads. */
@@ -734,6 +754,15 @@ export interface HaloModelsApi {
   cancelDownload(id: string): Promise<void>;
   /** Remove finished and failed downloads from the list. */
   clearDownloads(): Promise<DownloadStatus[]>;
+  /** Whether a newer version is known, and how far along it is. */
+  updateStatus(): Promise<UpdateStatus>;
+  /** Look for a newer version now. */
+  checkUpdate(): Promise<UpdateStatus>;
+  /** Mac app, when an update is ready: restart into it. */
+  installUpdate(): Promise<void>;
+  /** Open the new version's release page. */
+  openRelease(): Promise<void>;
+  onUpdate(cb: (s: UpdateStatus) => void): () => void;
   /** Carry on an unfinished download from what is already on disk. Returns the list as it is now. */
   resumeDownload(id: string): Promise<DownloadStatus[]>;
   /** Forget an unfinished download and delete its partial data. Returns the list as it is now. */
@@ -806,6 +835,11 @@ export const IPC = {
   transferStats: "hm:transfer-stats",
   cancelDownload: "hm:cancel-download",
   clearDownloads: "hm:clear-downloads",
+  updateStatus: "hm:update-status",
+  checkUpdate: "hm:check-update",
+  installUpdate: "hm:install-update",
+  openRelease: "hm:open-release",
+  updateEvent: "hm:update-event",
   resumeDownload: "hm:resume-download",
   removeDownload: "hm:remove-download",
   vouch: "hm:vouch",

@@ -1,6 +1,7 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OllamaStatus, WalletInfo } from "../shared/api.js";
 import { ActivityScreen } from "./screens/Activity.js";
+import { UpdateNotice } from "./UpdateNotice.js";
 import { DiscoverScreen } from "./screens/Discover.js";
 import { FirstRun } from "./screens/FirstRun.js";
 import { GetModelScreen } from "./screens/GetModel.js";
@@ -160,6 +161,7 @@ export function App() {
         </div>
       </aside>
       <main className="content" id="content" ref={contentRef}>
+        <UpdateNotice />
         <ErrorBoundary key={tab} onReset={() => setTab("models")}>
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
         {tab === "get" && <GetModelScreen

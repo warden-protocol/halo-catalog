@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Wallet } from "ethers";
 import type { CatalogEntry } from "../../src/api.js";
 import { cameFromText, Core } from "../src/main/core.js";
+import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
@@ -317,6 +318,57 @@ async function main() {
     } finally {
       await c2.stop();
     }
+  });
+
+  await check("updates: only a newer published x.y.z release of this project counts, and switching it off asks nobody", async () => {
+    assert.equal(isNewer("0.0.17", "0.0.16"), true);
+    assert.equal(isNewer("v0.1.0", "0.0.99"), true);
+    assert.equal(isNewer("0.0.16", "0.0.16"), false);
+    assert.equal(isNewer("0.0.15", "0.0.16"), false);
+    assert.equal(isNewer("9.9.9-beta", "0.0.16"), false, "anything but x.y.z is never newer");
+    const page = "https://github.com/warden-protocol/halo-catalog/releases/tag/v0.0.17";
+    assert.deepEqual(latestRelease({ tag_name: "v0.0.17", html_url: page }), { version: "0.0.17", url: page });
+    assert.equal(latestRelease({ tag_name: "v0.0.17", html_url: page, draft: true }), null);
+    assert.equal(latestRelease({ tag_name: "v0.0.17", html_url: page, prerelease: true }), null);
+    assert.equal(latestRelease({ tag_name: "v0.0.17", html_url: "https://evil.example/releases/tag/v0.0.17" }), null, "a link elsewhere is refused");
+    assert.equal(latestRelease({ tag_name: "latest", html_url: page }), null);
+
+    let on = true;
+    let asked = 0;
+    let answer: unknown = { tag_name: "v0.0.17", html_url: page };
+    const seen: string[] = [];
+    const told: string[] = [];
+    const w = new UpdateWatch({
+      current: "0.0.16",
+      enabled: () => on,
+      onChange: (st) => seen.push(st.state),
+      onAvailable: (v) => told.push(v),
+      fetchImpl: (async () => {
+        asked++;
+        if (answer === "down") throw new Error("offline");
+        return new Response(JSON.stringify(answer), { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(w.status().state, "unknown");
+    const first = await w.check();
+    assert.deepEqual([first.state, first.latest, first.url], ["available", "0.0.17", page]);
+    // The host reports its download; another look at the same version keeps that, and tells the host only once.
+    w.set("ready");
+    assert.equal((await w.check()).state, "ready");
+    assert.deepEqual(told, ["0.0.17"]);
+    // A failed look keeps what was known.
+    answer = "down";
+    assert.equal((await w.check()).state, "ready");
+    // Nothing newer.
+    answer = { tag_name: "v0.0.16", html_url: "https://github.com/warden-protocol/halo-catalog/releases/tag/v0.0.16" };
+    const none = await w.check();
+    assert.deepEqual([none.state, none.latest], ["current", null]);
+    // Switched off: no request at all.
+    on = false;
+    const before = asked;
+    assert.equal((await w.check()).state, "off");
+    assert.equal(asked, before);
+    assert.equal(w.status().url, null);
   });
 
   await check("add-source: an unknown model id is an error, not a quiet success", async () => {

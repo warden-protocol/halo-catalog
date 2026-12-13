@@ -95,6 +95,16 @@ Attacks attempted during the audit that did not work, and why.
 - **Squatting a seeder's endpoint**, **forged caller IP headers**, **forged seed claims**: refused by proof, proxy secret and signature.
 - **A revocation signed by someone else**, **an attestation counted as trust**: ignored.
 
+## Updates
+
+The packaged builds look for a newer version once a day by asking GitHub for this repository's latest published release.
+
+| Check | Stops | Does not stop |
+|---|---|---|
+| The Mac app's update is installed by macOS only when it is signed by the same developer as the running app | A tampered download, a look-alike release, someone in the network path serving their own build | Whoever holds the project's signing key or can publish a release in this repository: they can ship anything to every Mac that updates. Auto-update makes those two things as sensitive as the app itself |
+| The release link shown is accepted only if it is a release page of this repository, and only for a plain `x.y.z` version newer than the running one | A feed answer that points the notice somewhere else, or that offers a downgrade | GitHub knowing the address that asked, once a day. Settings switches the look off |
+| The server build never downloads or runs anything from an update: it shows a notice | A bad release replacing a running server | Someone following the notice to a bad release by hand |
+
 ## Not addressed
 
 - No external audit. The contract is 37 lines and has been read many times; the client and indexer are much larger.

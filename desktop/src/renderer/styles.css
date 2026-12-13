@@ -2242,3 +2242,24 @@ details summary {
   right: 18px;
   z-index: 20;
 }
+
+/* A newer version: one calm line above every screen. */
+.update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  max-width: 1140px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel, transparent);
+  font-size: 13.5px;
+}
+.update-actions {
+  display: inline-flex;
+  gap: 8px;
+  flex: none;
+}
