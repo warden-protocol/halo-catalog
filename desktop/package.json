@@ -1,6 +1,6 @@
 {
   "name": "halo-models-desktop",
-  "version": "0.0.18",
+  "version": "0.0.19",
   "private": true,
   "description": "Halo Catalog: download, catalogue and share open-weight models peer-to-peer",
   "main": "dist/main/index.mjs",
