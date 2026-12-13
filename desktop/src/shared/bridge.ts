@@ -54,6 +54,8 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   transferStats: () => invoke(IPC.transferStats),
   cancelDownload: (id) => invoke(IPC.cancelDownload, String(id)),
   clearDownloads: () => invoke(IPC.clearDownloads),
+  resumeDownload: (id) => invoke(IPC.resumeDownload, String(id)),
+  removeDownload: (id) => invoke(IPC.removeDownload, String(id)),
   vouch: (filesId, manifestHash) => invoke(IPC.vouch, String(filesId), String(manifestHash)),
   onVouch: (cb) => subscribe<VouchStatus>(IPC.vouchEvent, cb),
   addSource: (modelId) => invoke(IPC.addSource, String(modelId)),

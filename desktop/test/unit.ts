@@ -11,12 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Wallet } from "ethers";
 import type { CatalogEntry } from "../../src/api.js";
-import { Core } from "../src/main/core.js";
+import { cameFromText, Core } from "../src/main/core.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
-import { chainName, onChainText, type Settings } from "../src/shared/api.js";
+import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
 
 const desktop = process.cwd();
 const work = mkdtempSync(join(tmpdir(), "hm-unit-"));
@@ -273,6 +273,50 @@ async function main() {
     await assert.rejects(ask({ sha256: sha("5e") }));
     settings.indexers = [];
     assert.equal((await ask({ sha256: sha("5e") })).state, "unknown");
+  });
+
+  await check("downloads: a catalog download says where its files really came from", () => {
+    assert.equal(cameFromText(2, 0, "huggingface"), ". It came from people on Halo.");
+    assert.equal(cameFromText(0, 1, "huggingface"), ". It came from Hugging Face: nobody sharing it could be reached.");
+    assert.equal(cameFromText(1, 2, "ollama"), ". 1 file came from people on Halo and 2 files from the Ollama library.");
+    assert.equal(cameFromText(0, 3), ". It came from its source: nobody sharing it could be reached.");
+    assert.equal(cameFromText(0, 0, "huggingface"), "");
+  });
+
+  await check("unfinished downloads: partial data with no record is found, listed, and removed with its data", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const data = join(work, "data-unfinished");
+    const dl = join(work, "downloads-unfinished");
+    const staging = join(dl, "some-org", "Some-Model-GGUF", ".halo-downloads");
+    mkdirSync(staging, { recursive: true });
+    const part = join(staging, `sha256-${"ab".repeat(32)}.part`);
+    writeFileSync(part, Buffer.alloc(4096));
+    // A file this app didn't name is never deleted, wherever a record points.
+    const stranger = join(dl, "some-org", "Some-Model-GGUF", "notes.txt");
+    writeFileSync(stranger, "keep me");
+    mkdirSync(data, { recursive: true });
+    const s2: Settings = { ...settings, downloadDir: dl };
+    const rows: DownloadStatus[] = [];
+    const c2 = new Core({ dataDir: data, settings: () => s2, signer: async () => wallet, onModelsChanged: () => {}, onDownload: (d) => rows.push(d), log: () => {} });
+    try {
+      await (c2 as unknown as { unfinishedLoaded: Promise<void> }).unfinishedLoaded;
+      const found = c2.downloads();
+      assert.equal(found.length, 1);
+      assert.deepEqual([found[0]!.name, found[0]!.phase, found[0]!.resumable, found[0]!.downloaded], ["some-org/Some-Model-GGUF", "error", true, 4096]);
+      assert.equal(c2.transferStats().active, 0, "an unfinished download isn't a running one");
+      assert.equal(c2.clearDownloads().length, 1, "clearing the list keeps it: its data is still on disk");
+      const saved = JSON.parse(readFileSync(join(data, "unfinished-downloads.json"), "utf8")) as Array<{ parts: string[] }>;
+      saved[0]!.parts.push(stranger);
+      writeFileSync(join(data, "unfinished-downloads.json"), JSON.stringify(saved));
+      (c2 as unknown as { unfinished: Map<string, { parts: string[] }> }).unfinished.get(found[0]!.filesId)!.parts.push(stranger);
+      assert.equal((await c2.removeDownload(found[0]!.filesId)).length, 0);
+      assert.equal(existsSync(part), false, "the partial data is deleted");
+      assert.equal(existsSync(staging), false, "and the empty staging folder with it");
+      assert.equal(existsSync(stranger), true, "nothing else is touched");
+      await assert.rejects(c2.resumeDownload(found[0]!.filesId), /can't be resumed/);
+    } finally {
+      await c2.stop();
+    }
   });
 
   await check("add-source: an unknown model id is an error, not a quiet success", async () => {

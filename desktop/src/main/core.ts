@@ -8,9 +8,9 @@
  */
 import { existsSync } from "node:fs";
 import { writeFileAtomic } from "../../../src/atomic.js";
-import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../../../src/api.js";
 import { IndexerClient, type IndexerApi } from "../../../src/client.js";
@@ -34,7 +34,7 @@ import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, pa
 import { fetchFollow } from "../../../src/download.js";
 import { MODELSCOPE_ORIGIN, modelScopeLicense, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
 import { hfHubCache } from "../../../src/hfcache.js";
-import { repoFolderName, type InstallTarget } from "../../../src/install.js";
+import { repoFolderName, stagingDir, type InstallTarget } from "../../../src/install.js";
 import {
   buildOllamaManifest,
   computeFilesId,
@@ -209,6 +209,39 @@ type ShareSource =
   | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: GgufUpstream; folder?: LocalGgufModel; record?: GgufRecord }
   | { kind: "repo"; id: string; name: string; size: number; upstream?: RepoUpstream; repo: LocalRepoModel };
 
+/**
+ * Where a download from the catalog really came from, for its row: people on Halo, the listing's
+ * source when nobody sharing could be reached, or both. Empty when every file was already here.
+ */
+export function cameFromText(fromPeers: number, fromSource: number, source?: string): string {
+  const where = source === "huggingface" ? "Hugging Face" : source === "modelscope" ? "ModelScope" : source === "ollama" ? "the Ollama library" : "its source";
+  const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  if (fromPeers > 0 && fromSource > 0) return `. ${files(fromPeers)} came from people on Halo and ${files(fromSource)} from ${where}.`;
+  if (fromSource > 0) return `. It came from ${where}: nobody sharing it could be reached.`;
+  if (fromPeers > 0) return ". It came from people on Halo.";
+  return "";
+}
+
+/** What an unfinished download's row says until it is resumed. */
+const UNFINISHED_MESSAGE = "Not finished. Resume carries on from what is already downloaded.";
+
+const FOUND_MESSAGE = "Unfinished data from an earlier download was found in this folder. Resume looks the model up again and carries on from it.";
+
+/** Enough to start a download again where it stopped: how it was asked for, and the partial files it left. */
+interface UnfinishedDownload {
+  id: string;
+  name: string;
+  source?: DownloadStatus["source"];
+  total: number;
+  destination?: string;
+  startedAt: number;
+  how:
+    | { kind: "peers"; filesId: string; target: CatalogTarget; allowUnverified: boolean }
+    | { kind: "source"; lookup: SourceLookupRequest; optionId: string; target: GetTarget; folder?: string; sha256?: string };
+  /** Staging files of this download (whole and partial), to count and to delete. */
+  parts: string[];
+}
+
 /** A download's "in the catalog? anyone sharing?" answer is asked again after this long. */
 const CATALOG_STATUS_MAX_AGE_MS = 60_000;
 /** Only the most recent downloads are brought up to date when the Activity screen opens. */
@@ -309,6 +342,13 @@ export class Core {
   private folderScan: { at: number; key: string; models: LocalGgufModel[]; repos: LocalRepoModel[]; missing: string[] } | null = null;
   private hfListings = new Map<string, HfListing>();
   private sourceListings = new Map<string, SourceListing>();
+  /** What was typed to find each listing, so an unfinished download can look it up again. */
+  private lookupByKey = new Map<string, SourceLookupRequest>();
+  /** Downloads that started and haven't finished, kept on disk so they can carry on after a restart. */
+  private unfinished = new Map<string, UnfinishedDownload>();
+  private unfinishedFile: string;
+  private unfinishedLoaded: Promise<void>;
+  private unfinishedSaving: Promise<void> = Promise.resolve();
   /** Confirmed upstreams by file SHA-256 (downloads, and sources inferred and checked by hash). */
   private readonly provenance: ProvenanceStore;
   /** Local models whose source was looked for this session (inferred in the background, once). */
@@ -338,6 +378,8 @@ export class Core {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
     this.transferTimer = setInterval(() => this.sampleTransfer(), 1000);
     this.transferTimer.unref?.();
+    this.unfinishedFile = join(opts.dataDir, "unfinished-downloads.json");
+    this.unfinishedLoaded = this.loadUnfinished();
     this.hashCache = new HashCache(join(opts.dataDir, "gguf-hashes.json"));
     this.hashCacheLoaded = this.hashCache.load();
     this.linkDir = join(opts.dataDir, "seed-links");
@@ -2124,6 +2166,180 @@ export class Core {
 
   // ── Downloads ───────────────────────────────────────────────────────────
 
+  // ── Unfinished downloads ────────────────────────────────────────────────
+
+  /** Read what was still downloading when the app last stopped, and list each as unfinished. */
+  private async loadUnfinished(): Promise<void> {
+    const raw = await readFile(this.unfinishedFile, "utf8").catch(() => null);
+    let list: unknown = [];
+    try {
+      if (raw) list = JSON.parse(raw);
+    } catch {
+      // A damaged file: the partial data on disk is still found below.
+    }
+    for (const r of (Array.isArray(list) ? list : []) as UnfinishedDownload[]) {
+      if (!r || typeof r.id !== "string" || !r.how || (r.how.kind !== "peers" && r.how.kind !== "source") || !Array.isArray(r.parts)) continue;
+      this.unfinished.set(r.id, r);
+    }
+    await this.adoptOrphanParts().catch((e: Error) => this.log(`looking for unfinished downloads: ${e.message}`));
+    for (const r of [...this.unfinished.values()]) {
+      // A record whose data is gone (deleted by hand) has nothing to carry on from.
+      if (r.how.kind === "source" && r.parts.length > 0 && (await this.partBytes(r)) === 0) {
+        this.unfinished.delete(r.id);
+        continue;
+      }
+      if (this.downloadsById.has(r.id)) continue;
+      const row: DownloadStatus = {
+        filesId: r.id,
+        name: String(r.name),
+        ...(r.source ? { source: r.source } : {}),
+        phase: "error",
+        downloaded: Math.min(await this.partBytes(r), r.total || Number.MAX_SAFE_INTEGER),
+        total: Number(r.total) || 0,
+        peers: 0,
+        message: r.id.startsWith("found:") ? FOUND_MESSAGE : UNFINISHED_MESSAGE,
+        resumable: true,
+        ...(r.destination ? { destination: r.destination } : {}),
+        startedAt: r.startedAt,
+        finishedAt: r.startedAt,
+        updatedAt: Date.now(),
+      };
+      this.downloadsById.set(r.id, row);
+      this.opts.onDownload(row);
+    }
+  }
+
+  /**
+   * Partial data in the download folder that no record names: left by a version that didn't keep
+   * records, or after the data folder was lost. The folder says which model it is
+   * (<org>/<repo>/.halo-downloads), and the file's name is its SHA-256, which finds the variant
+   * again when it is resumed.
+   */
+  private async adoptOrphanParts(): Promise<void> {
+    const root = this.downloadDir();
+    const named = new Set([...this.unfinished.values()].flatMap((r) => r.parts));
+    const dirs = async (d: string) => (await readdir(d, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name);
+    let adopted = 0;
+    for (const org of await dirs(root)) {
+      if (org === "Ollama library" || org === "Links") continue;
+      for (const repo of await dirs(join(root, org))) {
+        const staging = join(root, org, repo, ".halo-downloads");
+        const shas = (await readdir(staging).catch(() => [])).map((n) => /^sha256-([0-9a-f]{64})\.part$/.exec(n)?.[1]).filter((x): x is string => !!x);
+        for (const sha of shas) {
+          const part = join(staging, `sha256-${sha}.part`);
+          if (named.has(part)) continue;
+          const id = `found:${org}/${repo}:${sha}`;
+          const r: UnfinishedDownload = {
+            id,
+            name: `${org}/${repo}`,
+            source: "huggingface",
+            total: 0,
+            destination: tilde(join(root, org, repo)),
+            startedAt: (await stat(part).catch(() => null))?.mtimeMs ?? Date.now(),
+            how: { kind: "source", lookup: { source: "huggingface", input: `${org}/${repo}` }, optionId: "", target: "halo", sha256: sha },
+            parts: [join(staging, `sha256-${sha}`), part],
+          };
+          this.unfinished.set(id, r);
+          if (++adopted >= 200) break;
+        }
+      }
+    }
+    if (adopted) await this.saveUnfinished();
+  }
+
+  /** Bytes of this download already on disk (finished files waiting to be installed, and partial ones). */
+  private async partBytes(r: UnfinishedDownload): Promise<number> {
+    let n = 0;
+    for (const p of r.parts) n += (await stat(p).catch(() => null))?.size ?? 0;
+    return n;
+  }
+
+  private async saveUnfinished(): Promise<void> {
+    // One write at a time, each with the list as it is when its turn comes.
+    this.unfinishedSaving = this.unfinishedSaving
+      .then(async () => {
+        await mkdir(this.opts.dataDir, { recursive: true });
+        await writeFileAtomic(this.unfinishedFile, JSON.stringify([...this.unfinished.values()], null, 1));
+      })
+      .catch((e: Error) => this.log(`unfinished downloads not saved: ${e.message}`));
+    await this.unfinishedSaving;
+  }
+
+  private rememberUnfinished(r: UnfinishedDownload): void {
+    this.unfinished.set(r.id, r);
+    void this.saveUnfinished();
+  }
+
+  private forgetUnfinished(id: string): void {
+    if (this.unfinished.delete(id)) void this.saveUnfinished();
+  }
+
+  /** Carry on an unfinished download. The data already on disk is checked and kept; only the rest is fetched. */
+  async resumeDownload(id: string): Promise<DownloadStatus[]> {
+    await this.unfinishedLoaded;
+    const r = this.unfinished.get(id);
+    if (!r) throw new Error("This download can't be resumed. Start it again from where you found the model.");
+    const current = this.downloadsById.get(id);
+    if (current && current.phase !== "done" && current.phase !== "error") return this.downloads();
+    if (r.how.kind === "peers") {
+      // The catalog cache names it and sizes it; fill it when this is the first thing done after a restart.
+      if (!this.catalogCache) await this.fetchCatalog("", 30_000).catch(() => undefined);
+      this.download(r.how.filesId, r.how.target, r.how.allowUnverified);
+      return this.downloads();
+    }
+    // The listing is looked up again: it holds the links, and they may have changed.
+    let how = r.how;
+    let view = await this.sourceLookup(how.lookup).catch(async (err: Error) => {
+      // Partial data found on disk doesn't say where it came from: the same folder layout is used for ModelScope.
+      if (!how.sha256 || how.lookup.source !== "huggingface") throw err;
+      return this.sourceLookup({ ...how.lookup, source: "modelscope" });
+    });
+    if (how.sha256 && !how.optionId) {
+      const byHash = (v: SourceListingView) => this.sourceListings.get(v.key)?.options.find((o) => o.files.some((f) => f.sha256 === how.sha256))?.id;
+      let optionId = byHash(view);
+      if (!optionId && how.lookup.source === "huggingface") {
+        const other = await this.sourceLookup({ ...how.lookup, source: "modelscope" }).catch(() => null);
+        if (other && byHash(other)) {
+          view = other;
+          optionId = byHash(other);
+        }
+      }
+      if (!optionId) throw new Error("Couldn't tell which model this unfinished data belongs to: no file where it is published has this fingerprint any more. Remove it and get the model again.");
+      how = { ...how, optionId };
+    }
+    if (!view.options.some((o) => o.id === how.optionId)) throw new Error("This model has changed where it is published, so the download can't carry on. Remove it and get the model again.");
+    const next = `get:${view.key}:${how.optionId}`;
+    this.sourceDownload({ key: view.key, optionId: how.optionId, target: how.target }, how.folder);
+    if (next !== id) {
+      // A newer revision: the files that didn't change still carry on from their partial data.
+      this.forgetUnfinished(id);
+      this.downloadsById.delete(id);
+    }
+    return this.downloads();
+  }
+
+  /** Forget an unfinished download and delete the partial data it left. Finished models are never touched. */
+  async removeDownload(id: string): Promise<DownloadStatus[]> {
+    await this.unfinishedLoaded;
+    const r = this.unfinished.get(id);
+    if (!r) throw new Error("This download isn't unfinished.");
+    const current = this.downloadsById.get(id);
+    if (current && current.phase !== "done" && current.phase !== "error") throw new Error("Stop the download first.");
+    const dirs = new Set<string>();
+    for (const p of r.parts) {
+      // Only the staging files this app names itself, inside a staging folder.
+      if (!/[\\/]\.halo-(downloads|staging)[\\/](sha256-[0-9a-f]{64}|url-[0-9a-f]{32})(\.part)?$/.test(p)) continue;
+      await rm(p, { force: true }).catch(() => undefined);
+      dirs.add(dirname(p));
+    }
+    for (const d of dirs) await rmdir(d).catch(() => undefined); // only when empty
+    this.forgetUnfinished(id);
+    this.downloadsById.delete(id);
+    this.catalogKeyById.delete(id);
+    this.catalogById.delete(id);
+    return this.downloads();
+  }
+
   downloads(): DownloadStatus[] {
     // Opening the Activity screen brings "is anyone sharing it now?" up to date for what it shows.
     for (const id of [...this.downloadsById.keys()].slice(-CATALOG_STATUS_ROWS)) void this.refreshCatalogStatus(id);
@@ -2208,6 +2424,10 @@ export class Core {
       sample = { at: now, bytes: s.downloaded, rate: sample.rate ? sample.rate * 0.6 + inst * 0.4 : inst };
     }
     this.speedById.set(s.filesId, sample);
+    // Finished: nothing left to carry on. Stopped before it began (unverified and not confirmed, or
+    // a peer download that received nothing): nothing on disk to carry on from either.
+    const u = this.unfinished.get(s.filesId);
+    if (u && (s.phase === "done" || (s.phase === "error" && (s.needsConfirm || (u.how.kind === "peers" && s.downloaded === 0))))) this.forgetUnfinished(s.filesId);
     const speed = s.phase === "downloading" || s.phase === "finding" ? sample.rate : 0;
     const left = s.total > 0 ? s.total - s.downloaded : 0;
     const out: DownloadStatus = {
@@ -2218,6 +2438,7 @@ export class Core {
       etaSeconds: speed > 1024 && left > 0 ? Math.round(left / speed) : null,
       cancellable: !finished && this.abortById.has(s.filesId),
       ...(this.catalogById.has(s.filesId) ? { catalog: this.catalogById.get(s.filesId)! } : {}),
+      resumable: s.phase === "error" && this.unfinished.has(s.filesId),
       ...(finished ? { finishedAt: s.finishedAt ?? prev?.finishedAt ?? now } : { finishedAt: undefined }),
     };
     if (finished) {
@@ -2282,7 +2503,8 @@ export class Core {
 
   /** Drop finished and failed downloads from the list; running ones stay. */
   clearDownloads(): DownloadStatus[] {
-    for (const [id, d] of this.downloadsById) if (d.phase === "done" || d.phase === "error") this.downloadsById.delete(id);
+    // Unfinished downloads stay: their partial data is on disk until they are resumed or removed.
+    for (const [id, d] of this.downloadsById) if ((d.phase === "done" || d.phase === "error") && !this.unfinished.has(id)) this.downloadsById.delete(id);
     return this.downloads();
   }
 
@@ -2323,6 +2545,7 @@ export class Core {
       return;
     }
     this.watchCatalogStatus(filesId, { filesId });
+    this.rememberUnfinished({ id: filesId, name, source: "peers", total, startedAt: Date.now(), how: { kind: "peers", filesId, target, allowUnverified }, parts: [] });
     void (async () => {
       try {
         const fetched = await this.detail(filesId, 10_000);
@@ -2395,11 +2618,11 @@ export class Core {
           ...(result.install.runCommand ? { runCommand: result.install.runCommand } : {}),
           ...(result.install.target !== "ollama" ? { savedTo: tilde(result.install.where) } : {}),
           message:
-            result.install.target === "ollama"
+            (result.install.target === "ollama"
               ? "Installed in Ollama"
               : result.install.target === "hf-cache"
                 ? "Saved to the Hugging Face cache"
-                : `Saved to ${tilde(result.install.where)}`,
+                : `Saved to ${tilde(result.install.where)}`) + cameFromText(result.downloaded.length, result.fromUpstream.length, upstreamOf(b)?.source ?? (b.kind === "ollama" ? "ollama" : undefined)),
         });
         this.opts.onModelsChanged();
       } catch (err) {
@@ -2506,6 +2729,7 @@ export class Core {
     await screenGgufOptions(listing).catch(() => undefined);
     const key = `${listing.source}:${listing.repo}@${listing.pinned || "-"}`;
     this.sourceListings.set(key, listing);
+    this.lookupByKey.set(key, { source: req.source, input: req.input.trim(), ...(req.sha256 ? { sha256: req.sha256 } : {}) });
     if (req.source === "huggingface" && !wantFile) wantFile = parseHfRef(input).file;
     const memory = totalmem();
     // Split sets with parts missing are listed (with the reason) but never advised or picked.
@@ -2560,6 +2784,12 @@ export class Core {
     };
     emit({});
     this.watchCatalogStatus(id, { files: option.files });
+    const lookup = this.lookupByKey.get(req.key);
+    if (lookup) {
+      const staging = stagingDir(req.target === "ollama" ? { kind: "ollama", root: this.root } : req.target === "hf-cache" ? { kind: "hf-cache", cache: hfHubCache() } : { kind: "folder", dir: halo ? halo.installDir : folder! });
+      const parts = option.files.filter((f) => typeof f.sha256 === "string" && /^[0-9a-f]{64}$/.test(f.sha256)).flatMap((f) => [join(staging, `sha256-${f.sha256}`), join(staging, `sha256-${f.sha256}.part`)]);
+      this.rememberUnfinished({ id, name, source: listing.source as GetSource, total: option.size ?? 0, destination, startedAt: Date.now(), how: { kind: "source", lookup, optionId: req.optionId, target: req.target, ...(folder ? { folder } : {}) }, parts });
+    }
     void (async () => {
       try {
         const target: InstallTarget =

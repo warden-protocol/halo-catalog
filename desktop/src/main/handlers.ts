@@ -220,6 +220,14 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     core.cancelDownload(id);
   });
   handle(IPC.clearDownloads, () => core.clearDownloads());
+  handle(IPC.resumeDownload, (id) => {
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    return core.resumeDownload(id);
+  });
+  handle(IPC.removeDownload, (id) => {
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    return core.removeDownload(id);
+  });
   handle(IPC.activity, async () => core.activity((await wallet.signer()).address));
   handle(IPC.checkReach, () => core.checkReach());
   handle(IPC.getSettings, () => settings.get());

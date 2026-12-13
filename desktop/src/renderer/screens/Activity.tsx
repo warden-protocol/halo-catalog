@@ -9,9 +9,11 @@ import { DownloadRow, NetPanel } from "./Downloads.js";
  */
 export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: () => void; onOpenModel?: (filesId: string) => void }) {
   const { data, error } = usePoll(() => api().activity(), 5000);
-  const { list, clear } = useDownloads();
+  const { list, clear, resume, remove } = useDownloads();
   const active = list.filter(isActive);
-  const finished = list.filter((d) => !isActive(d));
+  // Stopped before the end, with data on disk: listed apart until resumed or removed.
+  const unfinished = list.filter((d) => !isActive(d) && d.resumable);
+  const finished = list.filter((d) => !isActive(d) && !d.resumable);
   const totalLeft = active.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
   const sharing = data?.seeding.filter((s) => s.state === "sharing").length ?? 0;
   const checks = data?.spotChecks;
@@ -43,6 +45,20 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
           <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} />
         ))}
       </ul>
+
+      {unfinished.length > 0 && (
+        <>
+          <h3 className="section-title" data-section="unfinished">
+            Unfinished · {unfinished.length}
+          </h3>
+          <p className="muted small">These stopped before the end. Resume carries on from what is already downloaded; Remove deletes it.</p>
+          <ul className="list">
+            {unfinished.map((d) => (
+              <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} onResume={resume} onRemove={remove} />
+            ))}
+          </ul>
+        </>
+      )}
 
       <h3 className="section-title" data-section="sharing">
         Sharing{sharing > 0 ? ` · ${sharing} model${sharing === 1 ? "" : "s"}` : ""}
