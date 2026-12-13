@@ -1,12 +1,16 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import WebTorrent from "webtorrent";
-import type { ProofSigner } from "../protocol.js";
-import { haloHashesExtension } from "../hashproof.js";
+import { ENDPOINT_PROOF_EXTENSION, type ProofSigner } from "../protocol.js";
+import { haloHashesExtension, PIECE_PROOF_EXTENSION } from "../hashproof.js";
+import { clientFromPeerId } from "./peerid.js";
 import { haloProofExtension, ProofTokens } from "../proof.js";
 import { readTorrent } from "../torrent.js";
 import { Sha256Store } from "./sha256store.js";
-import type { DownloadOptions, TorrentEngine, TorrentStats } from "./types.js";
+import type { DownloadOptions, PeerInfo, TorrentEngine, TorrentStats } from "./types.js";
+
+/** Addresses remembered per torrent to size its swarm. */
+const MAX_KNOWN_PEERS = 5000;
 
 /** For a hybrid torrent: the store that also checks every downloaded piece against the SHA-256 hash tree. */
 function sha256Check(info: { v2?: { pieceLayer: string[] } }): Record<string, unknown> {
@@ -108,6 +112,7 @@ export class WebTorrentEngine implements TorrentEngine {
 
   /** One secret per indexer: only a request carrying one gets an ownership proof. */
   readonly proofTokens = new ProofTokens();
+  private known = new Map<string, Set<string>>();
 
   proofToken(indexerUrl: string): string | undefined {
     return this.opts.proofSigner ? this.proofTokens.issue(indexerUrl) : undefined;
@@ -236,9 +241,39 @@ export class WebTorrentEngine implements TorrentEngine {
     for (const [infohash, uploaded] of this.uploadedBefore) out.set(infohash, { infohash, uploaded, peers: 0 });
     for (const [infohash, entry] of this.torrents) {
       const before = out.get(infohash)?.uploaded ?? 0;
-      out.set(infohash, { infohash, uploaded: before + (Number(entry.torrent.uploaded) || 0), peers: Number(entry.torrent.numPeers) || 0 });
+      out.set(infohash, { infohash, uploaded: before + (Number(entry.torrent.uploaded) || 0), peers: Number(entry.torrent.numPeers) || 0, known: this.known.get(infohash)?.size ?? 0 });
     }
     return [...out.values()];
+  }
+
+  async connectedPeers(): Promise<PeerInfo[]> {
+    const out: PeerInfo[] = [];
+    for (const [infohash, entry] of this.torrents) {
+      const t = entry.torrent;
+      const pieces = Number(t.pieces?.length) || 0;
+      for (const wire of (t.wires ?? []) as any[]) {
+        const host = String(wire.remoteAddress ?? "");
+        if (!host) continue;
+        let progress: number | null = null;
+        // Counted from the pieces the peer says it has. (WebTorrent's own "is a seeder" flag is also set for a peer that has said nothing yet.)
+        if (pieces > 0 && wire.peerPieces?.get) {
+          let have = 0;
+          for (let i = 0; i < pieces; i++) if (wire.peerPieces.get(i)) have++;
+          progress = have / pieces;
+        }
+        const m = (wire.peerExtendedMapping ?? {}) as Record<string, unknown>;
+        out.push({
+          infohash,
+          address: `${host}:${wire.remotePort ?? 0}`,
+          client: clientFromPeerId(wire.peerId),
+          halo: !!(m[ENDPOINT_PROOF_EXTENSION] || m[PIECE_PROOF_EXTENSION]),
+          progress,
+          uploaded: Number(wire.uploaded) || 0,
+          uploadSpeed: typeof wire.uploadSpeed === "function" ? Number(wire.uploadSpeed()) || 0 : 0,
+        });
+      }
+    }
+    return out;
   }
 
   async stop(): Promise<void> {
@@ -256,6 +291,15 @@ export class WebTorrentEngine implements TorrentEngine {
         ...extra,
       });
       this.torrents.set(infohash, { torrent, dir });
+      // Everyone heard of for this torrent (DHT, trackers, other peers), so the swarm's size can be shown. Addresses only, capped.
+      const known = this.known.get(infohash) ?? new Set<string>();
+      this.known.set(infohash, known);
+      const note = (addr: unknown) => {
+        // By host, so a peer that dials in (from a random port) and is also listed (at its listening port) counts once.
+        if (typeof addr === "string" && known.size < MAX_KNOWN_PEERS) known.add(addr.replace(/:\d+$/, ""));
+      };
+      torrent.on("peer", note);
+      torrent.on("wire", (wire: any) => note(wire.remoteAddress ? `${wire.remoteAddress}:${wire.remotePort ?? 0}` : null));
       // Answer indexers' ownership proofs on every connection for this torrent.
       if (this.opts.proofSigner) {
         const ext = haloProofExtension(this.opts.proofSigner, infohash, this.proofTokens);

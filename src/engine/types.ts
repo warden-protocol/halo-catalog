@@ -21,6 +21,25 @@ export interface TorrentStats {
   infohash: string;
   uploaded: number;
   peers: number;
+  /** Peers heard of for this torrent since the engine started (DHT, trackers, other peers), connected or not. */
+  known?: number;
+}
+
+/** One peer connected right now, for one torrent. Any BitTorrent client, not only this project's. */
+export interface PeerInfo {
+  infohash: string;
+  /** "ip:port" as connected. */
+  address: string;
+  /** The program at the other end, read from its peer id ("Transmission 4.1.4"), or "" when unknown. */
+  client: string;
+  /** Speaks this project's extensions, so it is this project's app or command line. */
+  halo: boolean;
+  /** How much of the file the peer has, 0 to 1 (1 = a seeder), or null when it hasn't said. */
+  progress: number | null;
+  /** Bytes sent to this peer on this connection, when the engine counts them. */
+  uploaded?: number;
+  /** Bytes per second going to this peer now. */
+  uploadSpeed: number;
 }
 
 export interface TorrentEngine {
@@ -49,6 +68,8 @@ export interface TorrentEngine {
    * kept when a torrent is removed and added again, so totals never go backwards.
    */
   stats?(): TorrentStats[];
+  /** Everyone connected right now, across torrents. */
+  connectedPeers?(): Promise<PeerInfo[]>;
   /** Speed limits in bytes per second; 0 means no limit. */
   setSpeedLimits?(downloadBytesPerSecond: number, uploadBytesPerSecond: number): Promise<void>;
 }

@@ -1,7 +1,14 @@
+import type { PeerRow } from "../../shared/api.js";
 import { ReachPanel } from "../reach.js";
 import { isActive, useDownloads } from "../transfers.js";
 import { api, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
 import { DownloadRow, NetPanel } from "./Downloads.js";
+
+function peerDoing(p: PeerRow): string {
+  if (p.progress === 1) return "has the whole file";
+  if (p.progress === null) return p.connected ? "connected" : "was connected";
+  return `${p.connected ? "downloading" : "downloaded"}, has ${Math.floor(p.progress * 100)}%`;
+}
 
 /**
  * Everything moving on this machine in one place: the speed graph, what is downloading, what is
@@ -16,6 +23,8 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
   const finished = list.filter((d) => !isActive(d) && !d.resumable);
   const totalLeft = active.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
   const sharing = data?.seeding.filter((s) => s.state === "sharing").length ?? 0;
+  const peers = data?.peers ?? [];
+  const connected = peers.filter((p) => p.connected);
   const checks = data?.spotChecks;
   const checked = checks ? checks.passed + checks.missed : 0;
   return (
@@ -78,12 +87,42 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
                 <span className={`pill ${s.state === "sharing" ? "pill-teal" : ""}`}>{s.state === "sharing" ? "Sharing" : s.state}</span>
               </div>
               <div className="row-sub muted">
-                {s.blobs} file{s.blobs === 1 ? "" : "s"} · {formatBytes(s.uploaded)} uploaded · {s.peers} peer{s.peers === 1 ? "" : "s"}
+                {s.blobs} file{s.blobs === 1 ? "" : "s"} · {formatBytes(s.uploaded)} uploaded · {s.peers} peer{s.peers === 1 ? "" : "s"} connected
+                {s.peers > 0 && s.seeds !== undefined && s.downloaders !== undefined ? ` (${s.downloaders} downloading, ${s.seeds} with the whole file)` : ""}
+                {s.known !== undefined && s.known > s.peers ? ` · ${s.known} seen on the BitTorrent network` : ""}
               </div>
             </div>
           </li>
         ))}
       </ul>
+
+      <h3 className="section-title" data-section="peers">
+        Peers{connected.length > 0 ? ` · ${connected.length} connected` : ""}
+      </h3>
+      <p className="muted small">
+        Everyone connected for the models you share, whatever BitTorrent program they use: Halo Catalog or any other. Addresses are shortened here
+        and never sent anywhere.
+      </p>
+      {peers.length === 0 && <p className="muted small">Nobody connected right now.</p>}
+      {peers.length > 0 && (
+        <ul className="list peer-list" data-testid="peer-list">
+          {peers.map((p) => (
+            <li key={p.id} className={`row peer-row ${p.connected ? "" : "peer-gone"}`}>
+              <div className="row-main">
+                <div className="row-title">
+                  <span className="peer-client">{p.halo ? "Halo Catalog" : p.client || "BitTorrent client"}</span>
+                  <span className="muted small mono">{p.address}</span>
+                </div>
+                <div className="row-sub muted small">
+                  {p.model} · {peerDoing(p)} · {formatBytes(p.uploaded)} sent
+                  {p.connected && p.uploadSpeed > 0 ? ` · ${formatBytes(p.uploadSpeed)}/s` : ""}
+                  {!p.connected ? ` · left ${timeAgo(Math.floor(p.lastSeen / 1000))}` : ""}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="section-row">
         <h3 className="section-title" data-section="finished">

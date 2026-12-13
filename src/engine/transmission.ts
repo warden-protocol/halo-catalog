@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readTorrent } from "../torrent.js";
-import type { DownloadOptions, TorrentEngine } from "./types.js";
+import type { DownloadOptions, PeerInfo, TorrentEngine } from "./types.js";
 
 /**
  * Adapter for an existing Transmission (transmission-daemon, or the desktop app with
@@ -215,6 +215,28 @@ export class TransmissionEngine implements TorrentEngine {
       }
       await this.sleep();
     }
+  }
+
+  /** Transmission names each peer's client itself. It can't tell this project's app apart, and has no per-peer byte count. */
+  async connectedPeers(): Promise<PeerInfo[]> {
+    const r = await this.rpc<{ torrents?: Array<{ hashString: string; peers?: Array<{ address?: string; port?: number; clientName?: string; progress?: number; rateToPeer?: number }> }> }>("torrent-get", {
+      fields: ["hashString", "peers"],
+    });
+    const out: PeerInfo[] = [];
+    for (const t of r.torrents ?? []) {
+      for (const p of t.peers ?? []) {
+        if (!p.address) continue;
+        out.push({
+          infohash: t.hashString,
+          address: `${p.address.includes(":") ? `[${p.address}]` : p.address}:${p.port ?? 0}`,
+          client: String(p.clientName ?? "").slice(0, 60),
+          halo: false,
+          progress: typeof p.progress === "number" ? Math.max(0, Math.min(1, p.progress)) : null,
+          uploadSpeed: Number(p.rateToPeer) || 0,
+        });
+      }
+    }
+    return out;
   }
 
   async remove(infohash: string): Promise<void> {

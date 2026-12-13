@@ -270,6 +270,45 @@ async function main() {
     }
   });
 
+  await check("peers: listed per shared model with a shortened address, kept after they leave if they were sent something", async () => {
+    type Peer = { infohash: string; address: string; client: string; halo: boolean; progress: number | null; uploaded?: number; uploadSpeed: number };
+    type Internals = {
+      engine: { connectedPeers(): Promise<Peer[]>; stop(): Promise<void>; stats(): unknown[] } | null;
+      shares: Map<string, { state: string; message: string | null; filesId: string | null; infohashes: string[] }>;
+    };
+    const cp = new Core({ dataDir: join(work, "peer-data"), settings: () => settings, signer: async () => wallet, onModelsChanged: () => {}, onDownload: () => {}, log: () => {} });
+    try {
+      const c = cp as unknown as Internals;
+      const ih = "ab".repeat(20);
+      let live: Peer[] = [
+        { infohash: ih, address: "203.0.113.77:51413", client: "Transmission 4.1.4", halo: false, progress: 0.4, uploadSpeed: 1000 },
+        { infohash: ih, address: "[2001:db8:1:2::9]:6881", client: "WebTorrent 2.8", halo: true, progress: 1, uploaded: 0, uploadSpeed: 0 },
+        { infohash: "cd".repeat(20), address: "198.51.100.5:1", client: "", halo: false, progress: null, uploaded: 5, uploadSpeed: 0 },
+      ];
+      c.engine = { connectedPeers: async () => live, stop: async () => {}, stats: () => [], endpoint: () => null } as Internals["engine"];
+      c.shares.set("my-model", { state: "sharing", message: null, filesId: null, infohashes: [ih] });
+      let act = await cp.activity(wallet.address);
+      assert.deepEqual(act.peers!.map((p) => [p.model, p.address, p.client, p.halo, p.connected]), [
+        ["my-model", "203.0.113.x", "Transmission 4.1.4", false, true],
+        ["my-model", "2001:db8:1:…", "WebTorrent 2.8", true, true],
+      ], "only peers of models shared from here, and never a whole address");
+      assert.ok(!JSON.stringify(act).includes("203.0.113.77") && !JSON.stringify(act).includes("51413"));
+      assert.deepEqual([act.seeding[0]!.peers, act.seeding[0]!.seeds, act.seeding[0]!.downloaders], [2, 1, 1]);
+      // an engine with no per-peer count: what was sent is worked out from the speed it reports
+      await new Promise((r) => setTimeout(r, 1100));
+      act = await cp.activity(wallet.address);
+      const sent = act.peers!.find((p) => p.address === "203.0.113.x")!.uploaded;
+      assert.ok(sent > 500 && sent < 5000, `estimated ${sent}`);
+      // both leave: the one that was sent something stays listed as gone, the other is dropped
+      live = [];
+      act = await cp.activity(wallet.address);
+      assert.deepEqual(act.peers!.map((p) => [p.address, p.connected, p.uploadSpeed]), [["203.0.113.x", false, 0]]);
+      assert.equal(act.seeding[0]!.peers, 0);
+    } finally {
+      await cp.stop();
+    }
+  });
+
   await check("vouch and add-source: an unknown model is 'not listed', an unreachable indexer is 'can't be reached'", async () => {
     const { createServer } = await import("node:http");
     const server = createServer((req, res) => {
