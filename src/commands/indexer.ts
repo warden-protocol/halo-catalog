@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { challengePiece } from "../challenge.js";
 import { proveEndpoint } from "../proof.js";
-import { startIndexer } from "../indexer/index.js";
+import { startIndexer, type IndexerConfig } from "../indexer/index.js";
 import type { Finality } from "../registry.js";
 
 const USAGE = `halo-share indexer --rpc <url> --registry <address> [options]
@@ -45,16 +45,37 @@ Options:
                               that arrive from loopback (a local reverse proxy or tunnel). Off by
                               default. Only use it when that proxy overwrites those headers itself:
                               one that passes a client's header through lets callers forge their IP.
+
+Every option can also be set by a variable, and the flag wins: HALO_MODELS_RPC, HALO_MODELS_REGISTRY,
+HALO_INDEXER_FROM_BLOCK, _SNAPSHOT, _SNAPSHOT_PEERS (comma-separated), _SNAPSHOT_SKIP_RECEIPTS, _DB,
+_PORT, _HOST, _POLL, _HF_WITNESS, _CHALLENGE_INTERVAL, _FINALITY, _CONFIRMATIONS,
+_ALLOW_PRIVATE_ENDPOINTS, _PROXY_SECRET, _PROXY_SECRET_FILE, _TRUST_PROXY_HEADERS. On/off ones take 1 or 0.
 `;
 
 function int(value: string | undefined, name: string, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (value === undefined || value === "") return fallback;
   const n = Number(value);
-  if (!Number.isInteger(n) || n < 0) throw new Error(`--${name} must be a non-negative integer`);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a non-negative integer`);
   return n;
 }
 
-export async function cmdIndexer(args: string[]): Promise<number> {
+function flag(value: string | undefined, name: string): boolean {
+  if (value === undefined || value === "" || value === "0" || value === "false") return false;
+  if (value === "1" || value === "true") return true;
+  throw new Error(`${name} must be 1 or 0`);
+}
+
+type Env = Record<string, string | undefined>;
+
+/** What the indexer is started with, minus the functions and the log. */
+export type IndexerSettings = Omit<IndexerConfig, "challenge" | "prove" | "log"> & { challengeIntervalMs: number };
+
+/**
+ * Read the command line and the environment. A flag wins over its variable, so one image or one
+ * service file can be configured by variables alone. Returns "help" for --help and null when the
+ * RPC or the registry is missing.
+ */
+export function indexerSettings(args: string[], env: Env = process.env): IndexerSettings | "help" | null {
   const { values } = parseArgs({
     args,
     options: {
@@ -63,56 +84,70 @@ export async function cmdIndexer(args: string[]): Promise<number> {
       "from-block": { type: "string" },
       snapshot: { type: "string" },
       "snapshot-peer": { type: "string", multiple: true },
-      "snapshot-skip-receipts": { type: "boolean", default: false },
+      "snapshot-skip-receipts": { type: "boolean" },
       db: { type: "string" },
       port: { type: "string" },
       host: { type: "string" },
       poll: { type: "string" },
-      "hf-witness": { type: "boolean", default: false },
+      "hf-witness": { type: "boolean" },
       "challenge-interval": { type: "string" },
       confirmations: { type: "string" },
       finality: { type: "string" },
-      "allow-private-endpoints": { type: "boolean", default: false },
-      points: { type: "boolean", default: false },
+      "allow-private-endpoints": { type: "boolean" },
+      points: { type: "boolean" },
       "proxy-secret-file": { type: "string" },
-      "trust-proxy-headers": { type: "boolean", default: false },
+      "trust-proxy-headers": { type: "boolean" },
       help: { type: "boolean", default: false },
     },
   });
-  if (values.help) {
+  if (values.help) return "help";
+  const set = (v: string | undefined): string | undefined => (v === undefined || v.trim() === "" ? undefined : v.trim());
+  const rpcUrl = values.rpc ?? set(env.HALO_MODELS_RPC);
+  const registry = values.registry ?? set(env.HALO_MODELS_REGISTRY);
+  if (!rpcUrl || !registry) return null;
+  const finality = (values.finality ?? set(env.HALO_INDEXER_FINALITY) ?? "safe") as Finality;
+  if (!["safe", "finalized", "latest"].includes(finality)) throw new Error("--finality must be safe, finalized or latest");
+  const secretFile = values["proxy-secret-file"] ?? set(env.HALO_INDEXER_PROXY_SECRET_FILE);
+  const proxySecret = (secretFile ? readFileSync(secretFile, "utf8") : (env.HALO_INDEXER_PROXY_SECRET ?? "")).trim();
+  if (proxySecret && proxySecret.length < 16) throw new Error("the proxy secret must be at least 16 characters");
+  const fromBlock = values["from-block"] ?? set(env.HALO_INDEXER_FROM_BLOCK);
+  const snapshot = values.snapshot ?? set(env.HALO_INDEXER_SNAPSHOT);
+  const snapshotPeers = values["snapshot-peer"] ?? (set(env.HALO_INDEXER_SNAPSHOT_PEERS)?.split(",").map((s) => s.trim()).filter(Boolean) ?? []);
+  return {
+    rpcUrl,
+    registry,
+    ...(fromBlock !== undefined ? { fromBlock: int(fromBlock, "--from-block", 0) } : {}),
+    ...(snapshot ? { snapshot: { source: snapshot, peers: snapshotPeers, skipReceipts: values["snapshot-skip-receipts"] ?? flag(env.HALO_INDEXER_SNAPSHOT_SKIP_RECEIPTS, "HALO_INDEXER_SNAPSHOT_SKIP_RECEIPTS") } } : {}),
+    dbPath: values.db ?? set(env.HALO_INDEXER_DB) ?? "halo-indexer.db",
+    port: int(values.port ?? set(env.HALO_INDEXER_PORT), "--port", 8790),
+    host: values.host ?? set(env.HALO_INDEXER_HOST) ?? "127.0.0.1",
+    pollMs: int(values.poll ?? set(env.HALO_INDEXER_POLL), "--poll", 4000),
+    hfWitness: values["hf-witness"] ?? flag(env.HALO_INDEXER_HF_WITNESS, "HALO_INDEXER_HF_WITNESS"),
+    challengeIntervalMs: int(values["challenge-interval"] ?? set(env.HALO_INDEXER_CHALLENGE_INTERVAL), "--challenge-interval", 300_000),
+    confirmations: int(values.confirmations ?? set(env.HALO_INDEXER_CONFIRMATIONS), "--confirmations", 10),
+    finality,
+    allowPrivateEndpoints: values["allow-private-endpoints"] ?? flag(env.HALO_INDEXER_ALLOW_PRIVATE_ENDPOINTS, "HALO_INDEXER_ALLOW_PRIVATE_ENDPOINTS"),
+    points: values.points ?? flag(env.HALO_INDEXER_POINTS, "HALO_INDEXER_POINTS"),
+    ...(proxySecret ? { proxySecret } : {}),
+    trustProxyHeaders: values["trust-proxy-headers"] ?? flag(env.HALO_INDEXER_TRUST_PROXY_HEADERS, "HALO_INDEXER_TRUST_PROXY_HEADERS"),
+  };
+}
+
+export async function cmdIndexer(args: string[]): Promise<number> {
+  const settings = indexerSettings(args);
+  if (settings === "help") {
     console.log(USAGE);
     return 0;
   }
-  const rpcUrl = values.rpc ?? process.env.HALO_MODELS_RPC;
-  const registry = values.registry ?? process.env.HALO_MODELS_REGISTRY;
-  if (!rpcUrl || !registry) {
+  if (!settings) {
     console.error(USAGE);
     return 2;
   }
-  const finality = (values.finality ?? process.env.HALO_INDEXER_FINALITY ?? "safe") as Finality;
-  if (!["safe", "finalized", "latest"].includes(finality)) throw new Error("--finality must be safe, finalized or latest");
-  const challengeIntervalMs = int(values["challenge-interval"], "challenge-interval", 300_000);
-  const proxySecret = (values["proxy-secret-file"] ? readFileSync(values["proxy-secret-file"], "utf8") : (process.env.HALO_INDEXER_PROXY_SECRET ?? "")).trim();
-  if (values["proxy-secret-file"] && proxySecret.length < 16) throw new Error("--proxy-secret-file must hold a secret of at least 16 characters");
+  const { registry } = settings;
   const ix = await startIndexer({
-    rpcUrl,
-    registry,
-    ...(values["from-block"] !== undefined ? { fromBlock: int(values["from-block"], "from-block", 0) } : {}),
-    ...(values.snapshot ? { snapshot: { source: values.snapshot, peers: values["snapshot-peer"] ?? [], skipReceipts: values["snapshot-skip-receipts"] } } : {}),
-    dbPath: values.db ?? "halo-indexer.db",
-    port: int(values.port, "port", 8790),
-    host: values.host ?? "127.0.0.1",
-    pollMs: int(values.poll, "poll", 4000),
-    hfWitness: values["hf-witness"],
-    challenge: challengeIntervalMs > 0 ? challengePiece : null,
-    challengeIntervalMs,
+    ...settings,
+    challenge: settings.challengeIntervalMs > 0 ? challengePiece : null,
     prove: proveEndpoint,
-    confirmations: int(values.confirmations, "confirmations", 10),
-    finality,
-    allowPrivateEndpoints: values["allow-private-endpoints"],
-    points: values.points || process.env.HALO_INDEXER_POINTS === "1",
-    ...(proxySecret ? { proxySecret } : {}),
-    trustProxyHeaders: values["trust-proxy-headers"],
     // Sync and challenge failures go to stderr with a timestamp, so a rate-limited RPC is visible.
     log: (m) => console.error(`${new Date().toISOString()} [indexer] ${m}`),
   });

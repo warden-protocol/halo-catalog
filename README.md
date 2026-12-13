@@ -6,7 +6,7 @@ This is a proof of concept on Base mainnet (registry `0xdbe000832AEAB2c6Bb61ee40
 
 ## Status
 
-Everything below is built and tested: 219 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
+Everything below is built and tested: 224 unit and integration tests (including property tests of the GGUF and safetensors parsers), plus `npm run mesh`, which runs the full flow end to end with real processes.
 
 | Piece | Where |
 |---|---|
@@ -249,6 +249,38 @@ What is different from the Mac app:
 
 `cd desktop && npm run server` runs the same thing without Docker (Node 22; set the same variables, and `HALO_CATALOG_DATA` / `HALO_CATALOG_MODELS` to folders of yours).
 
+## Run your own indexer
+
+An indexer reads the registry's events from Base, checks every signature, and serves the catalog: the page at `/` and the API the apps use. Anyone can run one. There is a Docker image and a plain Linux build.
+
+```sh
+docker build -f Dockerfile.indexer -t halo-indexer .
+docker run -d --name halo-indexer --restart unless-stopped \
+  -e HALO_MODELS_RPC='https://base-rpc.publicnode.com' \
+  -p 8790:8790 -v halo-indexer-data:/data \
+  halo-indexer
+```
+
+Then open `http://<the machine>:8790`, and `/health` shows how far it has read. `docker-compose.indexer.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`, runs as `PUID:PGID` (default 1000:1000), and defaults to the registry on Base mainnet with source checks against Hugging Face switched on.
+
+Without Docker: `scripts/package-indexer-linux.sh` writes `release/halo-indexer-<version>-linux-<arch>.tar.gz`, a folder with the indexer, the Node that runs it, a systemd unit and a settings file (`INSTALL.txt` inside has the steps). It needs a 64-bit Linux with glibc 2.28 or newer and nothing else.
+
+| Setting | What it is |
+|---|---|
+| `HALO_MODELS_RPC` | Required. A Base JSON-RPC endpoint |
+| `HALO_MODELS_REGISTRY` | The registry (the image defaults to the one on Base mainnet) |
+| `HALO_INDEXER_SNAPSHOT`, `HALO_INDEXER_SNAPSHOT_PEERS` | Start from another indexer's `/snapshot` when the RPC doesn't serve old logs, and name one or more other indexers (comma-separated) that must report the same fingerprint |
+| `HALO_INDEXER_HF_WITNESS` | `1` checks the sources listings name on Hugging Face (on in the image), `0` doesn't |
+| `HALO_INDEXER_PROXY_SECRET` (or `_FILE`) | Behind a gateway: the secret it sends with the caller's address (see Caller IP above) |
+| `/data` | The catalog database. Safe to delete: it is rebuilt from Base |
+| `8790` | The page and the API (`HALO_INDEXER_PORT`) |
+
+`halo-share indexer --help` lists every option; each has a variable.
+
+To use it, add its address in the app's Settings, or in `HALO_MODELS_INDEXERS` for the server build. An app with two or more indexers compares them and warns when they disagree. To offer it to people outside your network, put it behind a reverse proxy with HTTPS; the indexer itself speaks plain HTTP.
+
+**How indexers stay in step.** They don't talk to each other. Each one reads the same events from Base and applies the same rules, so each arrives at the same catalog on its own, and the `fingerprint` in `/health` lets anyone see that they did. Two things are not on the chain and are sent by the apps to every indexer they are set to use: which seeders are online (signed seed claims, repeated every few minutes) and `.torrent` files. So a new indexer has the whole catalog as soon as it has read the chain, but it only counts the seeders whose apps know its address. Each indexer also makes its own spot checks and its own source checks; those results are its own observations, not shared state. The one time an indexer reads from another is a snapshot start, and then it checks the snapshot's signatures, its transactions and a second indexer's fingerprint.
+
 ## Documents
 
 - [VERIFY.md](VERIFY.md): check a listing yourself, step by step, with `cast`, `curl`, `jq` and `shasum`.
@@ -263,7 +295,7 @@ This is a proof of concept. Know these before you rely on it.
 - **A match is not a safety review.** "Matches <source>" means the files are identical to the source the publisher named. It does not mean the source is the model's author, that the model is what its name says, or that it is safe to run. Nothing here inspects what a model does.
 - **A listing is permanent; a file is not.** Listings stay on Base. The files are available only while someone seeds them or the named source is online. A model nobody seeds, whose source is gone, can't be downloaded.
 - **Rebuilding from Base needs history.** A new indexer needs an RPC that serves logs back to the registry's deploy block, or a snapshot from another indexer. Free public RPCs mostly serve neither old logs nor many log requests.
-- **Indexers are few.** There is one hosted indexer. The app compares indexers when it has more than one; with one, an indexer that leaves listings out goes unnoticed.
+- **Indexers are few.** There is one hosted indexer, and anyone can run another (Run your own indexer). A seeder is only counted by the indexers its app is set to use, so a new indexer shows every listing but few seeders at first. The app compares indexers when it has more than one; with one, an indexer that leaves listings out goes unnoticed.
 - **Licences are statements.** The licence shown is what the publisher said. Nobody checks it, and the catalog does not know whether a model may be redistributed. A listing can pin the exact licence text by hash, and an indexer says whether that text is a licence file of the named source; that shows which text is meant, not that it applies. "Permissive", "Has use conditions" and "Non-commercial only" are read from the licence's identifier alone. Gating is reported when the source says so; the files can still travel between peers.
 - **Older listings and other clients still rest on SHA-1 in transit.** New listings use hybrid torrents, and this project's client checks every piece against a SHA-256 hash tree. Listings published before that are BitTorrent v1 only, and a v1-only client (Transmission, for one) checks a hybrid torrent's pieces with SHA-1. In both cases the whole-file SHA-256 against the signed manifest is what decides; a third-party client's user has to run that check themselves (VERIFY.md).
 - **Data moves over the v1 protocol.** The built-in engine does not speak the BitTorrent v2 wire protocol, so it meets peers in the v1 swarm only. A v2-only client can't exchange with it.
@@ -273,7 +305,7 @@ This is a proof of concept. Know these before you rely on it.
 - **Ollama models that name a Hugging Face or ModelScope repo can't be confirmed** against it, by design. Listings published that way before this rule show as unverified until their files are also shared as plain GGUF (`kind "files"`).
 - **The known-orgs list is short and hand-kept.** "Official org" only appears for accounts on it. A real lab that is missing gets no mark and may get a look-alike note.
 - **Old and new versions.** A seeder from this version doesn't answer proof requests from an indexer older than it (no token), so it isn't counted there. Update indexers first.
-- **A Mac app and a Docker image are the packaged clients.** The Docker image is new and has had far less use than the Mac app. Linux and Windows desktop builds are planned. The CLI runs anywhere Node 22 does.
+- **A Mac app and a Docker image are the packaged clients.** The indexer's systemd unit has not been run on a real machine yet. The Docker image is new and has had far less use than the Mac app. Linux and Windows desktop builds are planned. The CLI runs anywhere Node 22 does.
 - **Built-in engine only for counting.** Seeding with Transmission works, but only the built-in engine answers endpoint proofs, so only it is counted as a seeder.
 - **Gated Hugging Face repos need a token**, and the app can't accept a model's terms for you.
 - **No external audit.** The project has reviewed and attacked its own code (THREAT_MODEL.md). Nobody independent has. The contract has no owner and can't be fixed in place: a flaw there means a successor registry.
