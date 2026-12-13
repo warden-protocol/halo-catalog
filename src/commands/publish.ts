@@ -32,7 +32,7 @@ import { blobFileName, digestHex, formatModelRef, manifestPath, modelsRoot, pars
 import { requireAddress } from "../errors.js";
 import { stat } from "node:fs/promises";
 import { latestBlock, measureBlockSeconds, publishManifest, registryInterface } from "../registry.js";
-import { createBlobTorrent, type BlobTorrent, type TorrentFormat } from "../torrent.js";
+import { createBlobTorrent, formatOf, type BlobTorrent, type TorrentFormat } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
 
 export interface PrepareOptions {
@@ -49,6 +49,11 @@ export interface PrepareOptions {
    * that listing's form, so everyone sharing the files stays in one swarm.
    */
   torrentFormat?: TorrentFormat;
+  /**
+   * Asked once the files are known, when `torrentFormat` isn't given: the form to use for this
+   * filesId (the form of the listing these files already have), or undefined for the default.
+   */
+  formatFor?: (filesId: string) => Promise<TorrentFormat | undefined>;
   /** Kind "files" only: the licence text at the source, by hash (the other kinds carry their own). */
   licenseFile?: LicenseFileRef;
   now?: number;
@@ -65,13 +70,14 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
   const publisher = await signer.getAddress();
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   // Pass 1 enforces the file policy (and hashes, unless --fast) before we spend time on torrents.
-  await buildOllamaManifest(root, name, publisher, { license: opts.license, upstream: opts.upstream, nameAs: opts.nameAs, trustBlobNames: opts.fast, now });
+  const first = await buildOllamaManifest(root, name, publisher, { license: opts.license, upstream: opts.upstream, nameAs: opts.nameAs, trustBlobNames: opts.fast, now });
+  const format = opts.torrentFormat ?? (await opts.formatFor?.(first.filesId));
   const { manifest } = await readOllamaManifest(root, parseModelName(name));
   const torrents = new Map<string, BlobTorrent>();
   for (const layer of [manifest.config, ...manifest.layers]) {
     const hex = digestHex(layer.digest);
     if (torrents.has(hex)) continue;
-    torrents.set(hex, await createBlobTorrent(join(root, "blobs", blobFileName(layer.digest)), layer.size, { announce: opts.trackers, format: opts.torrentFormat }));
+    torrents.set(hex, await createBlobTorrent(join(root, "blobs", blobFileName(layer.digest)), layer.size, { announce: opts.trackers, format }));
   }
   const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   // The licence text the model carries, pinned by hash.
@@ -104,11 +110,12 @@ export async function prepareFilesModel(inputs: GgufFileInput[], signer: Signer,
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   // Pass 1: policy + hashes (unless fast and every hash is already known).
   const checked = await buildFilesManifest(inputs, publisher, { name: opts.name, license: opts.license, upstream: opts.upstream, trustHashes: opts.fast, now });
+  const format = opts.torrentFormat ?? (await opts.formatFor?.(checked.filesId));
   const torrents = new Map<string, BlobTorrent>();
   for (const f of checked.files) {
     const input = inputs.find((i) => i.fileName === f.path)!;
     const dir = await linkForSeeding(opts.linkDir, input.path, f.sha256);
-    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers, format: opts.torrentFormat }));
+    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers, format }));
   }
   const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.fileName)!.sha256 }));
@@ -142,12 +149,13 @@ export async function prepareRepoModel(inputs: RepoFileInput[], signer: Signer, 
   const publisher = await signer.getAddress();
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const checked = await buildRepoManifest(inputs, publisher, { name: opts.name, license: opts.license, upstream: opts.upstream, trustHashes: opts.fast, now });
+  const format = opts.torrentFormat ?? (await opts.formatFor?.(checked.filesId));
   const torrents = new Map<string, BlobTorrent>();
   for (const f of checked.files) {
     if (torrents.has(f.sha256)) continue;
     const input = inputs.find((i) => i.path === f.path)!;
     const dir = await linkForSeeding(opts.linkDir, input.diskPath, f.sha256);
-    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers, format: opts.torrentFormat }));
+    torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers, format }));
   }
   const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.path)!.sha256 }));
@@ -298,7 +306,23 @@ export async function findEquivalentListing(
   return null;
 }
 
-export async function publishModel(opts: PublishOptions): Promise<PublishResult> {
+/**
+ * The torrent form of the listing these files already have: the earliest standing manifest's
+ * (the one a reader with no trusted publisher follows). Undefined when the files are new, the
+ * indexer can't be asked, or that listing names no torrents.
+ */
+export async function standingTorrentFormat(indexer: IndexerApi, filesId: string): Promise<TorrentFormat | undefined> {
+  const detail = await indexer.model(filesId).catch(() => null);
+  if (!detail) return undefined;
+  const set = verifiedSet(detail, filesId);
+  const first = set.manifests.find((m) => !set.revoked.has(m.manifestHash.toLowerCase()) && m.body.files.some((f) => f.torrent));
+  return first ? formatOf(first.body.files.find((f) => f.torrent)!.torrent) : undefined;
+}
+
+export async function publishModel(input: PublishOptions): Promise<PublishResult> {
+  // Files that already have a listing keep its torrent form, so everyone sharing them stays in one swarm.
+  const indexer = input.indexer;
+  const opts: PublishOptions = input.torrentFormat || input.formatFor || !indexer ? input : { ...input, formatFor: (filesId) => standingTorrentFormat(indexer, filesId) };
   const prepared = opts.repo
     ? await prepareRepoModel(opts.repo.files, opts.signer, { ...opts, upstream: opts.repo.upstream, linkDir: opts.repo.linkDir })
     : opts.gguf

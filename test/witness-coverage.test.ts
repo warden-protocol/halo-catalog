@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import type { ModelDetail } from "../src/api.js";
-import { IndexerDb } from "../src/indexer/db.js";
+import { IndexerDb, SCHEMA_VERSION } from "../src/indexer/db.js";
 import { checkUpstream, witnessUpstream, type FetchImpl } from "../src/indexer/witness.js";
 import { computeFilesId, signManifest, verifyManifest, type ModelManifestBody } from "../src/manifest.js";
 import { MEDIA_CONFIG, MEDIA_MODEL } from "../src/ollama.js";
@@ -153,7 +153,7 @@ test("an existing indexer database migrates in place: verdicts from the old rule
 
   const db = new IndexerDb(path);
   try {
-    assert.equal(db.getMeta("schema"), "4");
+    assert.equal(db.getMeta("schema"), String(SCHEMA_VERSION));
     assert.equal(db.getMeta("cursor"), "20", "no resync");
     assert.equal(db.fingerprint(20), fingerprint, "nothing derived from the chain changed");
     assert.equal(db.manifestRow(bypass.manifestHash)?.upstream_verified, null, "the old 'verified' is gone");

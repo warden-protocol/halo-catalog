@@ -21,7 +21,7 @@ export const DEFAULT_CHALLENGE_TIMEOUT_MS = 20_000;
 /** Outstanding block requests at once. Small enough to stay under every client's queue limit. */
 const PIPELINE = 8;
 const PEER_ID_PREFIX = "-HM0001-";
-const NO_PROOF = "the seeder can't prove a piece against the manifest, and the challenger doesn't hold the .torrent";
+export const NO_PROOF = "the seeder can't prove a piece against the manifest, and the challenger doesn't hold the .torrent";
 /** How long a proof may trail the piece it is for. */
 const PROOF_GRACE_MS = 3_000;
 

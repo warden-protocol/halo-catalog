@@ -196,7 +196,7 @@ export async function readTorrent(buf: Buffer): Promise<TorrentInfo> {
     pieces: t.pieces,
     announce: t.announce ?? [],
   };
-  const v2 = readV2(Buffer.from(buf), info);
+  const v2 = readV2(Buffer.from(buf), info, (t as { info?: Record<string, unknown> }).info?.["meta version"] !== undefined);
   return v2 ? { ...info, v2 } : info;
 }
 
@@ -205,13 +205,14 @@ export async function readTorrent(buf: Buffer): Promise<TorrentInfo> {
  * must be exactly the single-file hybrid this project makes, and its piece layer must hash up to
  * its pieces root; anything else is refused rather than half believed.
  */
-function readV2(buf: Buffer, v1: TorrentInfo): TorrentV2 | undefined {
+function readV2(buf: Buffer, v1: TorrentInfo, saysV2: boolean): TorrentV2 | undefined {
   let top: BValue;
   let spans: Map<string, [number, number]>;
   try {
     ({ value: top, spans } = decode(buf));
   } catch {
-    // Not canonical bencode: fine for a v1 torrent from elsewhere, which is all it can be.
+    // Not canonical bencode. A v1 torrent from elsewhere may be like that; one that says it is v2 is refused, never read as plain v1.
+    if (saysV2) throw new Error("hybrid torrent is not in canonical form");
     return undefined;
   }
   if (!(top instanceof BDict)) return undefined;

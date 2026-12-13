@@ -155,7 +155,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["torrent_refs", "pieces_root", "TEXT"],
 ];
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /** Tables that carry an on-chain position (tx_hash, sender, block_time). */
 export const CHAIN_TABLES = ["manifests", "attestations", "revocations"] as const;
@@ -309,6 +309,12 @@ export class IndexerDb {
     // witness runs again for them on the next passes, which also records when it matched, the
     // source's licence and whether it is gated.
     if (version < 4) this.db.exec("UPDATE manifests SET upstream_verified = NULL, witness_tried_at = NULL, witness_retry_at = NULL WHERE upstream_verified = 1 OR upstream_verified IS NULL");
+    // Version 5 reads manifest version 2. A database synced by older code skipped those manifests
+    // for good (its cursor is past them), so the blocks it has already read are read once more
+    // (Indexer.sync, the "rescan" mark): every insert is idempotent, nothing already stored
+    // changes, and the cursor doesn't move back.
+    const cursor = this.getMeta("cursor");
+    if (version < 5 && cursor !== undefined) this.setMeta("rescan", cursor);
     if (version !== SCHEMA_VERSION) this.setMeta("schema", String(SCHEMA_VERSION));
   }
 
@@ -356,6 +362,10 @@ export class IndexerDb {
   getMeta(key: string): string | undefined {
     const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
     return row?.value;
+  }
+
+  deleteMeta(key: string): void {
+    this.db.prepare("DELETE FROM meta WHERE key = ?").run(key);
   }
 
   setMeta(key: string, value: string): void {
@@ -655,9 +665,19 @@ export class IndexerDb {
     return this.db.prepare("SELECT * FROM torrent_refs WHERE infohash = ?").all(infohash) as unknown as TorrentRefRow[];
   }
 
-  /** A manifest's reference to this infohash as a hybrid torrent (it names a pieces root), if any. */
+  /**
+   * What the manifests say about this infohash as a hybrid torrent, but only when EVERY manifest
+   * that names the infohash says the same (size, piece length, pieces root, v2 infohash). Anyone
+   * can publish a manifest that pairs someone else's infohash with a made-up root, and nothing in
+   * a manifest ties the two together; a single differing or root-less reference therefore means
+   * there is no root to rely on, and the piece can only be checked with the .torrent itself.
+   */
   rootRef(infohash: string): TorrentRefRow | undefined {
-    return this.db.prepare("SELECT * FROM torrent_refs WHERE infohash = ? AND pieces_root IS NOT NULL LIMIT 1").get(infohash) as unknown as TorrentRefRow | undefined;
+    const rows = this.torrentRefsByInfohash(infohash);
+    const first = rows[0];
+    if (!first?.pieces_root || !first.infohash_v2) return undefined;
+    const same = rows.every((r) => r.pieces_root === first.pieces_root && r.infohash_v2 === first.infohash_v2 && r.size === first.size && r.piece_length === first.piece_length && r.sha256 === first.sha256);
+    return same ? first : undefined;
   }
 
   isKnownInfohash(infohash: string): boolean {

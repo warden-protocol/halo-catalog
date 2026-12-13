@@ -83,7 +83,8 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
           ...(shown.witness_reason ? { reason: shown.witness_reason } : {}),
           ...(shown.upstream_license ? { sourceLicense: shown.upstream_license, licenseDiffers: !sameLicense(shown.upstream_license, named.license) } : {}),
           ...(shown.upstream_gated != null ? { sourceGated: shown.upstream_gated === 1 } : {}),
-          ...(shown.license_text_ok != null ? { licenseTextAtSource: shown.license_text_ok === 1 } : {}),
+          // The entry shows the naming manifest's pinned text: the finding is reported only when it is about that manifest.
+          ...(shown.license_text_ok != null && shown.manifest_hash === named.manifest_hash ? { licenseTextAtSource: shown.license_text_ok === 1 } : {}),
         }
       : null;
   const blobs = requiredBlobs(db, filesId);

@@ -18,6 +18,7 @@ import { publishModel } from "../../../src/commands/publish.js";
 import { pullModel } from "../../../src/commands/pull.js";
 import {
   buildSeedClaims,
+  checkTorrent,
   ggufFilesIdOfOllamaModel,
   SEED_CLAIM_INTERVAL_MS,
   seedableFiles,
@@ -46,6 +47,7 @@ import {
   verifyManifest,
   type GgufFileInput,
   type GgufUpstream,
+  type ManifestFile,
   type ModelManifestBody,
   type RepoUpstream,
   type SignedManifest,
@@ -1241,7 +1243,7 @@ export class Core {
   }
 
   /** A GGUF's chat template: from a local copy (Ollama blob or a folder file), else from peers' pieces. */
-  private async templateFor(f: { sha256: string; size: number; torrent?: { infohash: string } }, detail: ModelDetail): Promise<{ text: string | null; from: string }> {
+  private async templateFor(f: ManifestFile, detail: ModelDetail): Promise<{ text: string | null; from: string }> {
     const key = `sha:${f.sha256}`;
     const hit = this.templateCache.get(key);
     if (hit) return { text: hit.text, from: "this Mac" };
@@ -1260,6 +1262,10 @@ export class Core {
     if (!f.torrent) throw new Error("It isn't on this Mac, and there's no torrent to read it from.");
     const buf = await this.indexer()?.torrent(f.torrent.infohash).catch(() => null);
     if (!buf) throw new Error("Couldn't get its torrent to read the template.");
+    // Only the torrent the listing names (its hash tree included) may vouch for pieces read from peers.
+    await checkTorrent(buf, f).catch(() => {
+      throw new Error("The torrent doesn't match the signed file.");
+    });
     const info = await readTorrent(buf);
     if (info.infohash !== f.torrent.infohash || info.length !== f.size) throw new Error("The torrent doesn't match the signed file.");
     const endpoints = detail.seeders.filter((s) => s.infohashes.includes(info.infohash)).map((s) => s.endpoint);
@@ -1915,13 +1921,23 @@ export class Core {
         return;
       }
       const infohashes: string[] = [];
+      const seeded = new Set<string>();
       for (const f of seedable.files) {
         const dir = seedable.dirs.get(f.sha256)!;
-        const buf = await torrentForFile(dir, f, indexer);
-        await engine.seed(buf, dir);
-        const ih = (await readTorrent(buf)).infohash;
-        infohashes.push(ih);
-        this.torrentFiles.set(ih, buf);
+        // A file can be listed with more than one torrent (an older listing's and a newer one's).
+        // The first is the one this model is shared by; the others are joined when they can be.
+        const extra = seeded.has(f.sha256);
+        try {
+          const buf = await torrentForFile(dir, f, indexer);
+          await engine.seed(buf, dir);
+          const ih = (await readTorrent(buf)).infohash;
+          infohashes.push(ih);
+          this.torrentFiles.set(ih, buf);
+          seeded.add(f.sha256);
+        } catch (err) {
+          if (!extra) throw err;
+          this.log(`${id}: couldn't also join another listing's torrent for ${f.path}: ${(err as Error).message}`);
+        }
       }
       // Seeded from a listing published here that the indexers haven't read yet: say so, and keep sharing.
       const waiting = local.has(seedable.filesId.toLowerCase());

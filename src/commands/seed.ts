@@ -65,6 +65,29 @@ async function catalogManifests(indexer: IndexerApi, filesId: string, label: str
   );
 }
 
+/**
+ * The files to seed for a model: the best listing's, and then every other torrent the standing
+ * listings name for the same bytes. Listings for the same files can name different torrents (an
+ * older v1 one and a newer hybrid one), and a downloader follows whichever listing it trusts, so
+ * a seeder joins all of those swarms. It is the same file on disk each time.
+ */
+function everyTorrentForm(manifests: SignedManifest[]): ManifestFile[] {
+  const best = manifests[0]!;
+  const files = [...best.body.files];
+  const seen = new Set(files.map((f) => `${f.sha256}:${f.torrent?.infohash ?? ""}`));
+  const mine = new Map(best.body.files.map((f) => [f.sha256, f.size]));
+  for (const m of manifests.slice(1)) {
+    if (m.body.kind !== best.body.kind) continue;
+    for (const f of m.body.files) {
+      const key = `${f.sha256}:${f.torrent?.infohash ?? ""}`;
+      if (!f.torrent || seen.has(key) || mine.get(f.sha256) !== f.size) continue;
+      seen.add(key);
+      files.push(f);
+    }
+  }
+  return files;
+}
+
 /** One local Ollama model, matched as itself, then as plain GGUF weights. Null if neither is in the catalog. */
 export async function seedableOllamaModel(root: string, name: string, indexer: IndexerApi, log: Log = () => {}): Promise<SeedableModel | null> {
   const blobs = join(root, "blobs");
@@ -76,12 +99,14 @@ export async function seedableOllamaModel(root: string, name: string, indexer: I
     log(`skip ${name}: ${(err as Error).message}`);
     return null;
   }
-  const best = (await catalogManifests(indexer, filesId, name, log))[0];
-  if (best) return { name, filesId, kind: "ollama", files: best.body.files, dirs: new Map(best.body.files.map((f) => [f.sha256, blobs])) };
+  const all = await catalogManifests(indexer, filesId, name, log);
+  const best = all[0];
+  if (best) return { name, filesId, kind: "ollama", files: everyTorrentForm(all), dirs: new Map(best.body.files.map((f) => [f.sha256, blobs])) };
   const { manifest } = await readOllamaManifest(root, parseModelName(name));
   const gguf = ggufFilesIdOfOllamaModel(manifest);
-  const asFiles = gguf ? (await catalogManifests(indexer, gguf.filesId, name, () => {}))[0] : undefined;
-  if (asFiles) return { name, filesId: gguf!.filesId, kind: "files", files: asFiles.body.files, dirs: new Map(asFiles.body.files.map((f) => [f.sha256, blobs])) };
+  const allAsFiles = gguf ? await catalogManifests(indexer, gguf.filesId, name, () => {}) : [];
+  const asFiles = allAsFiles[0];
+  if (asFiles) return { name, filesId: gguf!.filesId, kind: "files", files: everyTorrentForm(allAsFiles), dirs: new Map(asFiles.body.files.map((f) => [f.sha256, blobs])) };
   log(`skip ${name}: not in the catalog (filesId ${filesId})`);
   return null;
 }
@@ -97,14 +122,15 @@ export interface HashedFile {
 /** Files with known hashes, matched by filesId against the catalog (kind "files" or "repo"); links them into linkDir for seeding. */
 export async function seedableFiles(name: string, inputs: Array<HashedFile | GgufFileInput>, indexer: IndexerApi, linkDir: string, log: Log = () => {}): Promise<SeedableModel | null> {
   const filesId = computeFilesId(inputs.map((f) => ({ sha256: f.sha256!, size: f.size })));
-  const best = (await catalogManifests(indexer, filesId, name, log))[0];
+  const all = await catalogManifests(indexer, filesId, name, log);
+  const best = all[0];
   if (!best) {
     log(`skip ${name}: not in the catalog (filesId ${filesId})`);
     return null;
   }
   const dirs = new Map<string, string>();
   for (const f of inputs) dirs.set(f.sha256!, await linkForSeeding(linkDir, f.path, f.sha256!));
-  return { name, filesId, kind: best.body.kind === "repo" ? "repo" : "files", files: best.body.files, dirs };
+  return { name, filesId, kind: best.body.kind === "repo" ? "repo" : "files", files: everyTorrentForm(all), dirs };
 }
 
 /** A repository on disk as seedable files. */

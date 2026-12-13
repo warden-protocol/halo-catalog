@@ -192,6 +192,14 @@ async function catalogScreens(wc, js) {
   await click(js, "[data-filter=verified]");
   await click(js, "[data-format=gguf]");
   await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 1"), "GGUF filter");
+  // Licence terms are read from the publisher's statement, shown in plain words, and can be filtered on.
+  assert.equal(await js(`document.querySelector(${q(`${remote} [data-licence-terms]`)})?.dataset.licenceTerms ?? null`), "conditions", "llama3.2 has use conditions");
+  const pickLicence = (v) => js(`(() => { const s = document.querySelector('[data-filter=licence]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${q(v)}); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await pickLicence("noncommercial");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 0"), "licence filter hides what doesn't match");
+  await pickLicence("conditions");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 1"), "licence filter keeps what matches");
+  await pickLicence("any");
   await shot(wc, "catalog-list.png");
 
   // The model page: header, tabs, the use panel; back keeps the filters.

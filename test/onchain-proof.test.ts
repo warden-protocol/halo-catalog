@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { getAddress, toUtf8Bytes } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../src/api.js";
 import { mergeCatalogs, mergeDetails } from "../src/client.js";
-import { IndexerDb } from "../src/indexer/db.js";
+import { IndexerDb, SCHEMA_VERSION } from "../src/indexer/db.js";
 import { Indexer } from "../src/indexer/index.js";
 import { buildEntry, modelDetail } from "../src/indexer/views.js";
 import { computeFilesId, computeManifestHash, type FilesManifestBody, type SignedManifest, type SignedRevocation } from "../src/manifest.js";
@@ -109,7 +109,7 @@ test("schema 3 migrates a schema 2 database in place, backfills transactions fro
   // Fingerprint as schema 2 computed it (same query, by hash only).
   const before = new IndexerDb(path);
   const fp = before.fingerprint(6000);
-  assert.equal(before.getMeta("schema"), "4");
+  assert.equal(before.getMeta("schema"), String(SCHEMA_VERSION));
   const cols = (before.db.prepare("PRAGMA table_info(manifests)").all() as { name: string }[]).map((c) => c.name);
   for (const c of ["tx_hash", "sender", "block_time"]) assert.ok(cols.includes(c), `manifests.${c} added`);
   assert.equal(before.manifestRow(m1.manifestHash)!.tx_hash, null, "old rows have no transaction yet");
@@ -195,7 +195,7 @@ test("new events store their transaction, sender and (once fetched) block time; 
   assert.deepEqual(db.blocksMissingTime(5), [9]);
   db.close();
   const again = new IndexerDb(path);
-  assert.equal(again.getMeta("schema"), "4");
+  assert.equal(again.getMeta("schema"), String(SCHEMA_VERSION));
   assert.equal(again.manifestRow(m.manifestHash)!.tx_hash, tx(9));
   again.close();
   await rm(dir, { recursive: true, force: true });

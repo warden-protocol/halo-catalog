@@ -327,7 +327,8 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       const infohash = f.torrent?.infohash;
       const endpoints = infohash ? detail.seeders.filter((s) => s.infohashes.includes(infohash)).map((s) => s.endpoint) : [];
       const buf = infohash && endpoints.length ? await opts.indexer.torrent(infohash).catch(() => null) : null;
-      const info = buf ? await readTorrent(buf).catch(() => null) : null;
+      // Only the torrent the listing names (its hash tree included) may vouch for pieces read from peers.
+      const info = buf && (await checkTorrent(buf, f).then(() => true, () => false)) ? await readTorrent(buf).catch(() => null) : null;
       const fromUpstream = async (): Promise<PrefixFetcher | null> => {
         const remote = mayUpstream ? await getUpstream() : null;
         const r = remote?.files.get(f.sha256);
@@ -387,7 +388,19 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       }
     }
 
-    const buf = await opts.indexer.torrent(f.torrent.infohash).catch(() => null);
+    let buf = await opts.indexer.torrent(f.torrent.infohash).catch(() => null);
+    // A .torrent that isn't the one this listing names (a wrong hash tree, say) is no .torrent at all:
+    // the file is then asked for by infohash, or fetched from the source, and checked whole either way.
+    if (buf) {
+      const problem = await checkTorrent(buf, f).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+      if (problem) {
+        log(`  the .torrent an indexer serves for ${f.path} doesn't match its listing (${problem}); not using it`);
+        buf = null;
+      }
+    }
     const byInfohash = !buf && opts.engine instanceof WebTorrentEngine;
     if (!buf && !byInfohash) {
       const path = await fetchUpstream(f, "no indexer serves its .torrent");

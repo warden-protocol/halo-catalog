@@ -142,7 +142,9 @@ An indexer that does not hold a hybrid torrent's `.torrent` checks the piece aga
 { "piece": 12, "proof": ["<64 hex>", "…"] }
 ```
 
-`proof` is the sibling hashes from that piece's node up to the root, lowest first; its length is log2 of the piece count rounded up to a power of two. Everything in it is derived from the file, so anyone may ask. A seeder that does not speak `halo_hashes` can only be challenged by an indexer that holds the `.torrent`.
+`proof` is the sibling hashes from that piece's node up to the root, lowest first; its length is log2 of the piece count rounded up to a power of two. Everything in it is derived from the file, so anyone may ask. A seeder that does not speak `halo_hashes` can only be challenged by an indexer that holds the `.torrent`; being unable to supply a proof is not a failed challenge.
+
+Nothing in a manifest ties a `piecesRoot` to an `infohash`: anyone can publish a manifest that pairs someone else's infohash with a root of their own. An indexer therefore uses a root this way only when every manifest that names the infohash gives the same size, piece length, root and v2 infohash. When they differ, or one of them names no root, the infohash is challenged with its `.torrent` or not at all. A `.torrent` settles it: its info dictionary hashes to the infohash and carries its own root.
 
 Public responses never pair a wallet with an endpoint: `/models/:filesId` lists endpoints without wallets, `/challenges` lists wallets without endpoints.
 
@@ -161,7 +163,7 @@ Two forms exist. Both are a pure function of the file's bytes, so everyone who h
 
 A client that speaks only v1 reads a hybrid torrent as a v1 torrent; both kinds of client meet in the v1 swarm. A reader must refuse a torrent offered for a hybrid reference unless its pieces root and v2 infohash are the manifest's and its piece layer hashes up to that root. This project's own client exchanges data over the v1 protocol and checks every downloaded piece against the SHA-256 tree before writing it. A client that only has an infohash fetches the metadata from peers and must find exactly that name and length; it then has no piece layer, and relies on the whole-file SHA-256.
 
-A manifest published again for files that already have a listing keeps that listing's torrent form, so the files stay in one swarm.
+A client that publishes a manifest for files that already have a listing uses the torrent form of the earliest standing one, so the files stay in one swarm. Nothing enforces that, so a seeder seeds every torrent the standing manifests name for its files (the same bytes each time), and a downloader offered a `.torrent` that does not match its manifest's reference treats it as absent.
 
 ## 10. Versions and successors
 

@@ -86,8 +86,8 @@ export function licensePathsFirst(paths: string[]): string[] {
 export type LicenseTerms = "open" | "conditions" | "noncommercial" | "unknown";
 
 const OPEN = /^(apache-2\.0|mit|mit-0|bsd(-[0-9]-clause(-clear)?)?|isc|unlicense|cc0-1\.0|cc-by-[0-9.]+|cdla-permissive-[0-9.]+|pddl|wtfpl|zlib|bsl-1\.0|postgresql|ncsa|afl-3\.0|artistic-2\.0|ecl-2\.0|ms-pl|odc-by|etalab-2\.0)$/;
-const NONCOMMERCIAL = /(^|[-_ ])(nc|non-?commercial|research(-only)?|mnpl|mrl)([-_ ]|$)|research-only|non-commercial|fair-noncommercial|deepfloyd-if/;
-const CONDITIONS = /^(meta-)?(llama-?[0-9.]*(-community)?|gemma|qwen|tongyi-qianwen|deepseek|openrail(\+\+)?|creativeml-openrail-m|bigscience-openrail-m|bigscience-bloom-rail-1\.0|bigcode-openrail-m|open-mdw|apple-[\w-]+|intel-research|nvidia-open-model-license|h-research|.*gpl-[0-9.]+(-only|-or-later)?|mpl-2\.0|epl-[0-9.]+|eupl-[0-9.]+|osl-3\.0|cc-by-sa-[0-9.]+|cdla-sharing-[0-9.]+|odbl|gfdl|lppl-[0-9.c]+|ofl-1\.1)$/;
+const NONCOMMERCIAL = /(^|[-_ ])(nc|non-?commercial|research(-only)?|mnpl|mrl)([-_ ]|$)|research-only|non-commercial|fair-noncommercial|deepfloyd-if|^apple-amlr$/;
+const CONDITIONS = /^(meta-)?(llama-?[0-9.]*(-community)?|gemma|qwen|tongyi-qianwen|deepseek|openrail(\+\+)?|creativeml-openrail-m|bigscience-openrail-m|bigscience-bloom-rail-1\.0|bigcode-openrail-m|open-mdw|apple-ascl|nvidia-open-model|.*gpl-[0-9.]+(-only|-or-later)?|mpl-2\.0|epl-[0-9.]+|eupl-[0-9.]+|osl-3\.0|cc-by-sa-[0-9.]+|cdla-sharing-[0-9.]+|odbl|gfdl|lppl-[0-9.c]+|ofl-1\.1)$/;
 
 export function licenseTerms(license: string): LicenseTerms {
   const id = license

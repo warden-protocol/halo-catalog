@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { FetchRequest, getAddress, JsonRpcProvider, Network } from "ethers";
 import type { ChallengeFn, ChallengeResult } from "../api.js";
 import { isRevocation, verifyManifest, verifyRevocation, type SignedManifest, type SignedRevocation } from "../manifest.js";
-import { parseEndpoint } from "../challenge.js";
+import { NO_PROOF, parseEndpoint } from "../challenge.js";
 import { PROOF_TOKEN, type ProveFn } from "../proof.js";
 import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from "../protocol.js";
 import { isPrivateAddress } from "../reach.js";
@@ -297,6 +297,14 @@ export class Indexer {
     const head = target.block - this.confirmations;
     void this.measureBlockSeconds().catch(() => null);
     let from = Math.max(this.fromBlock, this.syncedBlock() + 1);
+    // After an upgrade that reads manifests the older code skipped, the blocks already synced are
+    // read once more before going on. The cursor stays where it was meanwhile.
+    const rescanTo = Number(this.db.getMeta("rescan") ?? NaN);
+    const rescanning = Number.isFinite(rescanTo);
+    if (rescanning) {
+      from = this.fromBlock;
+      this.log(`reading blocks ${from}-${rescanTo} again for listings an older version skipped`);
+    }
     // One range at a time: its events and the cursor are stored in one transaction, so a crash
     // or an RPC failure part-way never leaves half a range behind, and a long catch-up keeps
     // what it has read so far.
@@ -316,7 +324,8 @@ export class Indexer {
           await new Promise((r) => setTimeout(r, wait));
         }
       }
-      const fresh = this.applyEvents(events, to);
+      const fresh = this.applyEvents(events, rescanning ? Math.max(to, rescanTo) : to);
+      if (rescanning && to >= rescanTo && this.db.getMeta("rescan") !== undefined) this.db.deleteMeta("rescan");
       // The witness talks to the network, so it runs after the range is stored and can never
       // hold it back; anything it couldn't do is picked up again by rewitness().
       if (this.config.hfWitness) for (const m of fresh) if (m.body.upstream) await this.witness(m).catch(() => undefined);
@@ -722,7 +731,9 @@ export class Indexer {
         const candidates = claim.infohashes.filter((h) => stored.has(h) || !!this.db.rootRef(h));
         if (!candidates.length) return;
         const infohash = candidates[randomInt(candidates.length)]!;
-        const info = stored.has(infohash) ? await this.torrentInfo(infohash) : undefined;
+        // A stored torrent this code can't read any more is one this round can't use, not a reason to stop the round.
+        const info = stored.has(infohash) ? await this.torrentInfo(infohash).catch(() => undefined) : undefined;
+        if (stored.has(infohash) && !info) return;
         const ref = info ? undefined : this.db.rootRef(infohash);
         const pieces = info ? info.pieces.length : ref?.pieces_root ? Math.ceil(ref.size / ref.piece_length) : 0;
         if (!pieces) return;
@@ -739,6 +750,8 @@ export class Indexer {
         } catch (err) {
           result = { ok: false, endpoint: claim.endpoint, infohash, pieceIndex, ms: Date.now() - started, error: (err as Error).message };
         }
+        // A seeder that can't supply a proof (another client, an older version) wasn't checked at all: that is not a failed check.
+        if (!result.ok && !info && result.error === NO_PROOF) return;
         if (!result.ok) this.log(`challenge failed: ${claim.address} at ${claim.endpoint}, piece ${pieceIndex} of ${infohash}: ${result.error ?? "no data"}`);
         // Trust only our own view of what was asked, not fields echoed by the challenger.
         const at = this.now();
