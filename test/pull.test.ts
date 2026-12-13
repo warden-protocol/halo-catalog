@@ -19,7 +19,7 @@ import { ggufBytes, writeGguf } from "./gguf-fixture.js";
 import { pullModel } from "../src/commands/pull.js";
 import { startSeeder } from "../src/commands/seed.js";
 import { WebTorrentEngine } from "../src/engine/webtorrent.js";
-import { buildOllamaManifest, signManifest, verifyFilesOnDisk, type SignedManifest, type TorrentRef } from "../src/manifest.js";
+import { buildOllamaManifest, signManifest, torrentRefOf, verifyFilesOnDisk, type SignedManifest, type TorrentRef } from "../src/manifest.js";
 import { blobPath, listLocalModels, manifestPath, parseModelName } from "../src/ollama.js";
 import { verifySeedClaim, type SignedSeedClaim } from "../src/protocol.js";
 import { createBlobTorrent } from "../src/torrent.js";
@@ -177,8 +177,8 @@ test("pull: refuses to install when the downloaded bytes do not match the signed
 
   // Honest torrents for the small layers, the evil one for the weights; the manifest still signs the real sha256.
   const prepared = await prepareModel(op.root, "tiny:1b", publisher, { license: "Apache-2.0" });
-  const refs = new Map<string, TorrentRef>([...prepared.torrents].map(([h, t]) => [h, { infohash: t.infohash, pieceLength: t.pieceLength }]));
-  refs.set(weightsHex, { infohash: evilTorrent.infohash, pieceLength: evilTorrent.pieceLength });
+  const refs = new Map<string, TorrentRef>([...prepared.torrents].map(([h, t]) => [h, torrentRefOf(t)]));
+  refs.set(weightsHex, torrentRefOf(evilTorrent));
   const body = await buildOllamaManifest(op.root, "tiny:1b", publisher.address, { license: "Apache-2.0", trustBlobNames: true, torrents: refs });
   const signed = await signManifest(body, publisher);
   const torrents = new Map([...prepared.torrents.values()].map((t) => [t.infohash, t.torrent]));

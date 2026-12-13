@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Wallet } from "ethers";
 import { HttpError } from "../src/indexer/index.js";
-import { buildRevocation, signRevocation } from "../src/manifest.js";
+import { buildRevocation, signRevocation, torrentRefOf } from "../src/manifest.js";
 import { createBlobTorrent } from "../src/torrent.js";
 import { FakeChain, filesManifest, makeIndexer } from "./fake-chain.js";
 
@@ -20,7 +20,7 @@ async function listing(name: string) {
   const path = join(dir, `sha256-${sha256}`);
   await writeFile(path, content);
   const t = await createBlobTorrent(path, content.length);
-  const manifest = await filesManifest(w, { name, files: [{ path: `${name}.gguf`, size: content.length, sha256, torrent: { infohash: t.infohash, pieceLength: t.pieceLength } }] });
+  const manifest = await filesManifest(w, { name, files: [{ path: `${name}.gguf`, size: content.length, sha256, torrent: torrentRefOf(t) }] });
   return { manifest, torrent: Buffer.from(t.torrent), infohash: t.infohash };
 }
 

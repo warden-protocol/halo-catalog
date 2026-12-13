@@ -9,7 +9,7 @@ import { hashRepoFiles, scanRepoFolder, type LocalRepoModel } from "../repos.js"
 import { buildOllamaManifest, computeFilesId, verifyManifest, type GgufFileInput, type ManifestFile, type SignedManifest } from "../manifest.js";
 import { digestHex, listLocalModels, MEDIA_MODEL, MEDIA_PROJECTOR, modelsRoot, parseModelName, readOllamaManifest, type OllamaManifest } from "../ollama.js";
 import { MAX_INFOHASHES_PER_CLAIM, signSeedClaim, type SignedSeedClaim } from "../protocol.js";
-import { createBlobTorrent, readTorrent } from "../torrent.js";
+import { createBlobTorrent, formatOf, readTorrent } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
 
 export const SEED_CLAIM_INTERVAL_MS = 5 * 60 * 1000;
@@ -158,7 +158,8 @@ export async function torrentForFile(dir: string, file: ManifestFile, indexer: I
     );
     if (!ok) buf = null;
   }
-  if (!buf) buf = (await createBlobTorrent(join(dir, `sha256-${file.sha256}`), file.size, { announce: trackers })).torrent;
+  // Rebuilt in the form the listing was made in: hybrid for new listings, plain v1 for older ones.
+  if (!buf) buf = (await createBlobTorrent(join(dir, `sha256-${file.sha256}`), file.size, { announce: trackers, format: formatOf(file.torrent) })).torrent;
   await checkTorrent(buf, file);
   return buf;
 }
@@ -174,6 +175,13 @@ export async function checkTorrent(buf: Buffer, file: Pick<ManifestFile, "sha256
   if (info.name !== `sha256-${file.sha256}`) throw new Error(`torrent name ${info.name} != sha256-${file.sha256}`);
   if (info.length !== file.size) throw new Error(`torrent length ${info.length} != ${file.size}`);
   if (file.torrent && info.infohash !== file.torrent.infohash) throw new Error(`infohash ${info.infohash} != manifest ${file.torrent.infohash}`);
+  // A listing that names a SHA-256 hash tree is only matched by a torrent that carries exactly that tree.
+  if (file.torrent?.piecesRoot) {
+    if (!info.v2) throw new Error("the listing names a SHA-256 hash tree and this torrent has none");
+    if (info.v2.piecesRoot !== file.torrent.piecesRoot) throw new Error(`pieces root ${info.v2.piecesRoot} != manifest ${file.torrent.piecesRoot}`);
+    if (info.v2.infohash !== file.torrent.infohashV2) throw new Error(`v2 infohash ${info.v2.infohash} != manifest ${String(file.torrent.infohashV2)}`);
+    if (info.pieceLength !== file.torrent.pieceLength) throw new Error("piece length differs from the manifest");
+  }
   return info.infohash;
 }
 

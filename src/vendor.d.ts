@@ -22,3 +22,4 @@ declare module "parse-torrent" {
 declare module "webtorrent";
 declare module "bittorrent-protocol";
 declare module "bittorrent-tracker";
+declare module "fs-chunk-store";

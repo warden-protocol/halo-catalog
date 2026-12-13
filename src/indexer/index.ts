@@ -535,7 +535,15 @@ export class Indexer {
       throw new HttpError(400, `not a valid .torrent: ${(err as Error).message}`);
     }
     const refs = this.db.torrentRefsByInfohash(info.infohash);
-    const match = refs.find((r) => info.name === `sha256-${r.sha256}` && info.length === r.size && info.pieceLength === r.piece_length);
+    // A manifest that names a SHA-256 hash tree is only matched by a torrent carrying exactly that tree
+    // (readTorrent has already checked that the tree's piece layer hashes up to its root).
+    const match = refs.find(
+      (r) =>
+        info.name === `sha256-${r.sha256}` &&
+        info.length === r.size &&
+        info.pieceLength === r.piece_length &&
+        (r.pieces_root ? info.v2?.piecesRoot === r.pieces_root && info.v2?.infohash === r.infohash_v2 : !info.v2),
+    );
     if (!match) throw new HttpError(400, refs.length ? "torrent does not match the manifest file" : "no known manifest references this infohash");
     if (this.db.getTorrent(info.infohash)) return info.infohash; // already held: nothing to store or count
     // What one caller may add per day, so a single address can't fill the store.
@@ -708,16 +716,26 @@ export class Indexer {
 
     await Promise.all(
       live.map(async (claim) => {
-        const candidates = this.db.storedTorrents(claim.infohashes);
+        // What can be checked: torrents this indexer holds, and hybrid torrents it doesn't hold,
+        // whose pieces are checked against the pieces root in the signed manifest instead.
+        const stored = new Set(this.db.storedTorrents(claim.infohashes));
+        const candidates = claim.infohashes.filter((h) => stored.has(h) || !!this.db.rootRef(h));
         if (!candidates.length) return;
         const infohash = candidates[randomInt(candidates.length)]!;
-        const info = await this.torrentInfo(infohash);
-        if (!info || !info.pieces.length) return;
-        const pieceIndex = randomInt(info.pieces.length);
+        const info = stored.has(infohash) ? await this.torrentInfo(infohash) : undefined;
+        const ref = info ? undefined : this.db.rootRef(infohash);
+        const pieces = info ? info.pieces.length : ref?.pieces_root ? Math.ceil(ref.size / ref.piece_length) : 0;
+        if (!pieces) return;
+        const pieceIndex = randomInt(pieces);
         const started = Date.now();
         let result: ChallengeResult;
         try {
-          result = await fn({ endpoint: claim.endpoint, info, pieceIndex, timeoutMs: this.config.challengeTimeoutMs ?? 20_000 });
+          result = await fn({
+            endpoint: claim.endpoint,
+            ...(info ? { info } : { root: { infohash, piecesRoot: ref!.pieces_root!, size: ref!.size, pieceLength: ref!.piece_length } }),
+            pieceIndex,
+            timeoutMs: this.config.challengeTimeoutMs ?? 20_000,
+          });
         } catch (err) {
           result = { ok: false, endpoint: claim.endpoint, infohash, pieceIndex, ms: Date.now() - started, error: (err as Error).message };
         }

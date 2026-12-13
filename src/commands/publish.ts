@@ -1,4 +1,4 @@
-import { LICENSE_STATEMENT_NOTE, licenseStatement } from "../license.js";
+import { LICENSE_STATEMENT_NOTE, licensePathsFirst, licenseStatement } from "../license.js";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -14,6 +14,9 @@ import {
   buildOllamaManifest,
   buildRepoManifest,
   isRevocation,
+  MAX_LICENSE_FILE_BYTES,
+  torrentRefOf,
+  type LicenseFileRef,
   verifyManifest,
   verifyRevocation,
   type GgufFileInput,
@@ -63,9 +66,12 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
     if (torrents.has(hex)) continue;
     torrents.set(hex, await createBlobTorrent(join(root, "blobs", blobFileName(layer.digest)), layer.size, { announce: opts.trackers }));
   }
-  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, { infohash: t.infohash, pieceLength: t.pieceLength }]));
+  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
+  // The licence text the model carries, pinned by hash.
+  const licenseLayer = manifest.layers.find((l) => l.mediaType === "application/vnd.ollama.image.license" && l.size > 0 && l.size <= MAX_LICENSE_FILE_BYTES);
   const body = await buildOllamaManifest(root, name, publisher, {
     license: opts.license,
+    ...(licenseLayer ? { licenseFile: { sha256: digestHex(licenseLayer.digest), size: licenseLayer.size } } : {}),
     upstream: opts.upstream,
     nameAs: opts.nameAs,
     trustBlobNames: true, // verified in pass 1
@@ -76,6 +82,8 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
 }
 
 export interface PrepareFilesOptions extends PrepareOptions {
+  /** The licence text at the source these files came from, by hash (plain GGUF files carry no licence text of their own). */
+  licenseFile?: LicenseFileRef;
   /** The Ollama name the model installs under on the receiving side. */
   name: string;
   /** Where "sha256-<hex>" symlinks to the files are made (torrents are named after the hash). */
@@ -97,11 +105,12 @@ export async function prepareFilesModel(inputs: GgufFileInput[], signer: Signer,
     const dir = await linkForSeeding(opts.linkDir, input.path, f.sha256);
     torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers }));
   }
-  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, { infohash: t.infohash, pieceLength: t.pieceLength }]));
+  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.fileName)!.sha256 }));
   const body = await buildFilesManifest(withHashes, publisher, {
     name: opts.name,
     license: opts.license,
+    ...(opts.licenseFile ? { licenseFile: opts.licenseFile } : {}),
     upstream: opts.upstream,
     trustHashes: true, // verified in pass 1
     torrents: refs,
@@ -135,9 +144,20 @@ export async function prepareRepoModel(inputs: RepoFileInput[], signer: Signer, 
     const dir = await linkForSeeding(opts.linkDir, input.diskPath, f.sha256);
     torrents.set(f.sha256, await createBlobTorrent(join(dir, `sha256-${f.sha256}`), f.size, { announce: opts.trackers }));
   }
-  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, { infohash: t.infohash, pieceLength: t.pieceLength }]));
+  const refs = new Map<string, TorrentRef>([...torrents].map(([h, t]) => [h, torrentRefOf(t)]));
   const withHashes = inputs.map((i) => ({ ...i, sha256: checked.files.find((f) => f.path === i.path)!.sha256 }));
-  const body = await buildRepoManifest(withHashes, publisher, { name: opts.name, license: opts.license, upstream: opts.upstream, trustHashes: true, torrents: refs, now });
+  // The repo's own licence text (LICENSE first), pinned by hash.
+  const licensePath = licensePathsFirst(checked.files.map((f) => f.path))[0];
+  const licenseEntry = checked.files.find((f) => f.path === licensePath && f.size <= MAX_LICENSE_FILE_BYTES);
+  const body = await buildRepoManifest(withHashes, publisher, {
+    name: opts.name,
+    license: opts.license,
+    ...(licenseEntry ? { licenseFile: { sha256: licenseEntry.sha256, size: licenseEntry.size } } : {}),
+    upstream: opts.upstream,
+    trustHashes: true,
+    torrents: refs,
+    now,
+  });
   return { signed: await signManifest(body, signer), torrents };
 }
 

@@ -267,14 +267,29 @@ export interface ChallengeResult {
   address?: string; // seeder, set by the indexer
 }
 
+/** A file's torrent as the signed manifest names it: enough to check a piece without the .torrent. */
+export interface RootTarget {
+  infohash: string; // v1, 40 hex: what the seeder is dialled for
+  piecesRoot: string; // 64 hex
+  size: number;
+  pieceLength: number;
+}
+
 export interface ChallengeArgs {
   endpoint: string; // "host:port"
-  info: TorrentInfo;
+  /** The parsed .torrent, when the challenger holds it. */
+  info?: TorrentInfo;
+  /** Otherwise: the manifest's reference to a hybrid torrent. The seeder supplies a proof up to the pieces root. */
+  root?: RootTarget;
   pieceIndex: number;
   timeoutMs?: number;
 }
 
-/** Fetch one whole piece from the endpoint over the BitTorrent wire protocol and check its SHA-1. */
+/**
+ * Fetch one whole piece from the endpoint over the BitTorrent wire protocol and check it: against
+ * the SHA-256 hash tree for a hybrid torrent (the piece layer of a held .torrent, or a proof from
+ * the seeder up to the manifest's pieces root), against the SHA-1 piece hash for a v1 torrent.
+ */
 export type ChallengeFn = (args: ChallengeArgs) => Promise<ChallengeResult>;
 
 export const TORRENT_CONTENT_TYPE = "application/x-bittorrent";

@@ -59,3 +59,60 @@ export function licenseFromText(text: string): string | null {
   for (const [re, id] of LICENSE_TEXTS) if (re.test(head)) return id;
   return null;
 }
+
+/**
+ * Is this path a licence text of a model repository? ("LICENSE", "LICENSE.md", "LICENCE.txt",
+ * "COPYING", "NOTICE", "USE_POLICY.md"; at the top of the repo only.)
+ */
+export function isLicensePath(path: string): boolean {
+  return /^(licen[sc]e|copying|notice|use[_-]?policy)([._-][\w.-]*)?$/i.test(path) && !path.includes("/");
+}
+
+/** Licence files of a repo, the main one first ("LICENSE" before "NOTICE" or a use policy). */
+export function licensePathsFirst(paths: string[]): string[] {
+  const rank = (p: string) => (/^licen[sc]e(\.(md|txt))?$/i.test(p) ? 0 : /^licen[sc]e/i.test(p) ? 1 : /^copying/i.test(p) ? 2 : 3);
+  return paths.filter(isLicensePath).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * What a licence statement broadly allows, from its identifier alone. It reads the publisher's
+ * statement; it is not legal advice and it checks nothing.
+ *   "open"          permissive or public-domain style (Apache-2.0, MIT, BSD, CC-BY, CC0)
+ *   "conditions"    free to use and share under conditions that go beyond attribution: a model
+ *                   licence with an acceptable-use policy (Llama, Gemma, OpenRAIL), or copyleft
+ *   "noncommercial" research or non-commercial use only
+ *   "unknown"       not a licence this list recognises (including "other" and free text)
+ */
+export type LicenseTerms = "open" | "conditions" | "noncommercial" | "unknown";
+
+const OPEN = /^(apache-2\.0|mit|mit-0|bsd(-[0-9]-clause(-clear)?)?|isc|unlicense|cc0-1\.0|cc-by-[0-9.]+|cdla-permissive-[0-9.]+|pddl|wtfpl|zlib|bsl-1\.0|postgresql|ncsa|afl-3\.0|artistic-2\.0|ecl-2\.0|ms-pl|odc-by|etalab-2\.0)$/;
+const NONCOMMERCIAL = /(^|[-_ ])(nc|non-?commercial|research(-only)?|mnpl|mrl)([-_ ]|$)|research-only|non-commercial|fair-noncommercial|deepfloyd-if/;
+const CONDITIONS = /^(llama[0-9.]*|llama[0-9.]*-community|gemma|qwen|tongyi-qianwen|deepseek|openrail(\+\+)?|creativeml-openrail-m|bigscience-openrail-m|bigscience-bloom-rail-1\.0|bigcode-openrail-m|open-mdw|apple-[\w-]+|intel-research|nvidia-open-model-license|h-research|.*gpl-[0-9.]+(-only|-or-later)?|mpl-2\.0|epl-[0-9.]+|eupl-[0-9.]+|osl-3\.0|cc-by-sa-[0-9.]+|cdla-sharing-[0-9.]+|odbl|gfdl|lppl-[0-9.c]+|ofl-1\.1)$/;
+
+export function licenseTerms(license: string): LicenseTerms {
+  const id = license
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-licen[sc]e$/, "");
+  if (!id || id === "other" || id === "unknown") return "unknown";
+  if (NONCOMMERCIAL.test(id) || /^cc-by-nc/.test(id)) return "noncommercial";
+  if (OPEN.test(id)) return "open";
+  if (CONDITIONS.test(id)) return "conditions";
+  return "unknown";
+}
+
+/** A few plain words for each, shown next to the licence. */
+export const LICENSE_TERMS_LABEL: Record<LicenseTerms, string> = {
+  open: "Permissive",
+  conditions: "Has use conditions",
+  noncommercial: "Non-commercial only",
+  unknown: "Terms not recognised",
+};
+
+export const LICENSE_TERMS_NOTE: Record<LicenseTerms, string> = {
+  open: "A permissive licence: use and redistribution are allowed with attribution. Read from the publisher's statement, not checked.",
+  conditions: "Use and redistribution are allowed under conditions, such as an acceptable-use policy or share-alike terms. Read the licence before you use or share it.",
+  noncommercial: "The stated licence allows research or non-commercial use only. Read it before you use or share the model.",
+  unknown: "The stated licence isn't one this app recognises. Read the source's licence before you use or share the model.",
+};

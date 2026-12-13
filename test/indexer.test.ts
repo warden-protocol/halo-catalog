@@ -15,6 +15,7 @@ import {
   type ModelManifestBody,
   type SignedManifest,
   type Upstream,
+  torrentRefOf,
 } from "../src/manifest.js";
 import { blobPath, manifestPath, parseModelName } from "../src/ollama.js";
 import { SEED_CLAIM_TTL_SECONDS, signSeedClaim } from "../src/protocol.js";
@@ -60,7 +61,7 @@ async function signedWithTorrents(publisher: Wallet | HDNodeWallet, fill: number
   for (const f of built.files) {
     const t = await createBlobTorrent(join(fx.root, f.path), f.size);
     torrents.set(t.infohash, t.torrent);
-    files.push({ ...f, torrent: { infohash: t.infohash, pieceLength: t.pieceLength } });
+    files.push({ ...f, torrent: torrentRefOf(t) });
   }
   const body: ModelManifestBody = { ...built, files };
   return { ...fx, signed: await signManifest(body, publisher), torrents };
@@ -92,7 +93,7 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
   const challenge = async (args: ChallengeArgs): Promise<ChallengeResult> => {
     challengeCalls.push(args);
     const ok = !failEndpoints.has(args.endpoint);
-    return { ok, endpoint: args.endpoint, infohash: args.info.infohash, pieceIndex: args.pieceIndex, ms: 1, ...(ok ? {} : { error: "bad piece" }) };
+    return { ok, endpoint: args.endpoint, infohash: args.info!.infohash, pieceIndex: args.pieceIndex, ms: 1, ...(ok ? {} : { error: "bad piece" }) };
   };
 
   // HF stub: the "good" commit lists the good model's weights hash; anything else does not.
@@ -312,7 +313,7 @@ test("indexer", { skip: !HAS_ANVIL && "anvil not installed" }, async (t) => {
       await ix!.challengeOnce();
       assert.equal(challengeCalls.length, 1);
       assert.equal(challengeCalls[0]!.endpoint, "10.0.0.1:6881");
-      assert.ok(mainHashes.includes(challengeCalls[0]!.info.infohash));
+      assert.ok(mainHashes.includes(challengeCalls[0]!.info!.infohash));
       let pts = await getJson<PointsRow[]>(`${base}/points`);
       assert.deepEqual(pts, [{ address: seederA.address, points: 20, passed: 1, failed: 0 }]); // n=1 → 20
       assert.equal((await getJson<CatalogEntry[]>(`${base}/catalog`)).find((c) => c.filesId === filesId)!.seeders, 1);

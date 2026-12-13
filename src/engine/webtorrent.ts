@@ -2,9 +2,17 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import WebTorrent from "webtorrent";
 import type { ProofSigner } from "../protocol.js";
+import { haloHashesExtension } from "../hashproof.js";
 import { haloProofExtension, ProofTokens } from "../proof.js";
 import { readTorrent } from "../torrent.js";
+import { Sha256Store } from "./sha256store.js";
 import type { DownloadOptions, TorrentEngine } from "./types.js";
+
+/** For a hybrid torrent: the store that also checks every downloaded piece against the SHA-256 hash tree. */
+function sha256Check(info: { v2?: { pieceLayer: string[] } }): Record<string, unknown> {
+  if (!info.v2) return {};
+  return { store: Sha256Store, storeOpts: { haloPieceLayer: info.v2.pieceLayer.map((h) => Buffer.from(h, "hex")) } };
+}
 
 /**
  * Built-in engine on WebTorrent (Node: TCP + optional uTP/DHT/trackers).
@@ -16,6 +24,11 @@ import type { DownloadOptions, TorrentEngine } from "./types.js";
  * `deselect: true` so that, if any piece failed to verify, nothing is ever fetched or
  * written: seed() rejects instead and drops the torrent. Torrents are always removed with
  * destroyStore=false, so stop()/remove() never delete data.
+ *
+ * Hybrid torrents (BitTorrent v1 and v2 in one) are exchanged over the v1 protocol, which is what
+ * WebTorrent speaks, and every downloaded piece is also checked against the torrent's SHA-256
+ * hash tree before it is written (sha256store.ts). A download that starts from an infohash alone
+ * has no piece layer to check against; its files are still checked whole against the manifest.
  */
 
 export interface WebTorrentEngineOptions {
@@ -129,7 +142,7 @@ export class WebTorrentEngine implements TorrentEngine {
       throw new Error(`torrent ${info.infohash} is already active and incomplete`);
     }
     await this.listening;
-    const torrent = await this.add(buf, dir, info.infohash, { deselect: true });
+    const torrent = await this.add(buf, dir, info.infohash, { deselect: true, ...sha256Check(info) });
     await new Promise((r) => setImmediate(r)); // _checkDone runs right after 'ready'
     if (!torrent.done) {
       await this.remove(info.infohash);
@@ -141,7 +154,7 @@ export class WebTorrentEngine implements TorrentEngine {
     const info = await readTorrent(buf);
     await this.listening;
     let entry = this.torrents.get(info.infohash);
-    const torrent = entry ? entry.torrent : await this.add(buf, dir, info.infohash, {});
+    const torrent = entry ? entry.torrent : await this.add(buf, dir, info.infohash, sha256Check(info));
     if (entry && entry.dir !== dir) throw new Error(`torrent ${info.infohash} is already active in ${entry.dir}`);
     await this.waitDone(torrent, info.infohash, info.name, info.length, opts);
   }
@@ -236,6 +249,17 @@ export class WebTorrentEngine implements TorrentEngine {
         torrent.on("wire", (wire: any) => {
           try {
             wire.use(ext);
+          } catch {
+            // Never let a proof problem break the transfer.
+          }
+        });
+      }
+      // For a hybrid torrent, hand out the short proof that ties a piece to the manifest's pieces root.
+      const layer = (extra.storeOpts as { haloPieceLayer?: Buffer[] } | undefined)?.haloPieceLayer;
+      if (layer) {
+        torrent.on("wire", (wire: any) => {
+          try {
+            wire.use(haloHashesExtension(layer, torrent.pieceLength));
           } catch {
             // Never let a proof problem break the transfer.
           }

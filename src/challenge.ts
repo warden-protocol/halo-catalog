@@ -2,12 +2,17 @@ import { randomBytes } from "node:crypto";
 import net from "node:net";
 import Wire from "bittorrent-protocol";
 import type { ChallengeArgs, ChallengeFn, ChallengeResult } from "./api.js";
+import { parsePieceProof, PIECE_PROOF_EXTENSION } from "./hashproof.js";
+import { pieceCount, pieceHash, verifyPieceProof } from "./merkle.js";
 import { BLOCK_LENGTH, pieceSize, sha1Hex, type TorrentInfo } from "./torrent.js";
 
 /**
  * Seeding challenges: prove that a seeder really serves a blob by fetching one whole
  * piece over the plain BitTorrent wire protocol (BEP 3, optionally BEP 6 fast) and
- * checking it against the piece hash in the torrent. Uses only what every mainstream
+ * checking it against the torrent: the SHA-256 hash tree of a hybrid torrent, the SHA-1 piece
+ * hash of a v1 torrent. Without the .torrent, a hybrid torrent's piece is checked against the
+ * pieces root in the signed manifest with a proof the seeder supplies ("halo_hashes"), which
+ * needs a seeder that speaks it (this project's own engine). Otherwise uses only what every mainstream
  * client speaks (Transmission, qBittorrent/libtorrent, WebTorrent): plaintext
  * handshake, interested -> unchoke, request/piece.
  */
@@ -39,13 +44,14 @@ export function newPeerId(): Buffer {
 }
 
 export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<ChallengeResult> => {
-  const { endpoint, info, pieceIndex } = args;
+  const { endpoint, info, root, pieceIndex } = args;
+  const infohashOf = info?.infohash ?? root?.infohash ?? "";
   const timeoutMs = args.timeoutMs ?? DEFAULT_CHALLENGE_TIMEOUT_MS;
   const started = Date.now();
   const result = (ok: boolean, error?: string): ChallengeResult => ({
     ok,
     endpoint,
-    infohash: info?.infohash,
+    infohash: infohashOf,
     pieceIndex,
     ms: Date.now() - started,
     ...(error === undefined ? {} : { error }),
@@ -53,16 +59,49 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
 
   let host: string;
   let port: number;
-  let expected: string;
   let length: number;
+  let pieces: number;
+  /** The seeder's proof up to the manifest's pieces root (only when there is no .torrent to check against). */
+  let proof: Buffer[] | null = null;
+  const needsProof = !info && !!root;
+  /** Check a whole piece; an error message when it fails. */
+  let check: (piece: Buffer) => string | null;
   try {
     ({ host, port } = parseEndpoint(endpoint));
-    if (!/^[0-9a-f]{40}$/i.test(info.infohash)) throw new Error(`invalid infohash "${info.infohash}"`);
-    if (!Number.isInteger(pieceIndex) || pieceIndex < 0 || pieceIndex >= info.pieces.length) {
-      throw new Error(`piece index ${pieceIndex} out of range (0..${info.pieces.length - 1})`);
+    if (!/^[0-9a-f]{40}$/i.test(infohashOf)) throw new Error(`invalid infohash "${infohashOf}"`);
+    if (info) {
+      pieces = info.pieces.length;
+      if (!Number.isInteger(pieceIndex) || pieceIndex < 0 || pieceIndex >= pieces) throw new Error(`piece index ${pieceIndex} out of range (0..${pieces - 1})`);
+      length = pieceSize(info, pieceIndex);
+      if (info.v2) {
+        const want = String(info.v2.pieceLayer[pieceIndex]).toLowerCase();
+        check = (piece) => {
+          const got = pieceHash(piece, info.pieceLength, pieces === 1).toString("hex");
+          return got === want ? null : `SHA-256 hash mismatch for piece ${pieceIndex}: got ${got}, want ${want}`;
+        };
+      } else {
+        const want = String(info.pieces[pieceIndex]).toLowerCase();
+        check = (piece) => {
+          const got = sha1Hex(piece);
+          return got === want ? null : `hash mismatch for piece ${pieceIndex}: got ${got}, want ${want}`;
+        };
+      }
+    } else if (root) {
+      if (!/^[0-9a-f]{64}$/.test(root.piecesRoot)) throw new Error("invalid pieces root");
+      if (!Number.isSafeInteger(root.size) || root.size <= 0) throw new Error("invalid size");
+      pieces = pieceCount(root.size, root.pieceLength);
+      if (!Number.isInteger(pieceIndex) || pieceIndex < 0 || pieceIndex >= pieces) throw new Error(`piece index ${pieceIndex} out of range (0..${pieces - 1})`);
+      length = pieceIndex === pieces - 1 ? root.size - (pieces - 1) * root.pieceLength : root.pieceLength;
+      const top = Buffer.from(root.piecesRoot, "hex");
+      // Also throws here, not later, if the piece length is not a power of two of 16 KiB blocks.
+      pieceHash(Buffer.alloc(1), root.pieceLength, true);
+      check = (piece) => {
+        if (!proof) return "the seeder sent no proof";
+        return verifyPieceProof(pieceHash(piece, root.pieceLength, pieces === 1), pieceIndex, pieces, proof, top) ? null : `piece ${pieceIndex} does not hash up to the manifest's pieces root`;
+      };
+    } else {
+      throw new Error("nothing to check the piece against");
     }
-    expected = String(info.pieces[pieceIndex]).toLowerCase();
-    length = pieceSize(info, pieceIndex);
     if (!(length > 0)) throw new Error(`piece ${pieceIndex} has no length`);
   } catch (err) {
     return result(false, (err as Error).message);
@@ -97,6 +136,15 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
     let received = 0;
     let requesting = false;
 
+    let whole: Buffer | null = null;
+    /** Decide once the piece is here, and its proof too when one is needed. */
+    const settleIfReady = () => {
+      if (settled || !whole || (needsProof && !proof)) return;
+      const error = check(whole);
+      if (error) fail(error);
+      else finish(true);
+    };
+
     const requestMore = () => {
       while (!settled && nextBlock < nBlocks && nextBlock - received < PIPELINE) {
         const b = nextBlock++;
@@ -109,9 +157,8 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
           blocks[b] = Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
           received++;
           if (received === nBlocks) {
-            const got = sha1Hex(Buffer.concat(blocks, length));
-            if (got === expected) finish(true);
-            else fail(`hash mismatch for piece ${pieceIndex}: got ${got}, want ${expected}`);
+            whole = Buffer.concat(blocks, length);
+            settleIfReady();
           } else {
             requestMore();
           }
@@ -135,6 +182,24 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
       socket.on("close", () => fail(`connection closed by peer (${stage})`));
 
       wire = new Wire("tcpOutgoing");
+      if (needsProof) {
+        // Ask the seeder for the sibling hashes from this piece up to the pieces root.
+        class ProofAsker {
+          constructor(private w: any) {}
+          onExtendedHandshake(h: { m?: Record<string, unknown> }): void {
+            if (!h?.m || !(PIECE_PROOF_EXTENSION in h.m)) return fail("the seeder can't prove a piece against the manifest, and this indexer doesn't hold the .torrent");
+            this.w.extended(PIECE_PROOF_EXTENSION, Buffer.from(JSON.stringify({ piece: pieceIndex })));
+          }
+          onMessage(buf: Uint8Array): void {
+            if (proof) return;
+            proof = parsePieceProof(buf, pieceIndex);
+            if (!proof) return fail("the seeder sent a malformed proof");
+            settleIfReady();
+          }
+        }
+        (ProofAsker.prototype as unknown as { name: string }).name = PIECE_PROOF_EXTENSION;
+        wire.use(ProofAsker);
+      }
       wire.on("error", (err: Error) => fail(`${stage}: ${err.message}`));
       wire.on("close", () => fail(`connection closed (${stage})`));
       wire.on("end", () => fail(`connection ended by peer (${stage})`));
@@ -142,13 +207,14 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
       socket.on("connect", () => {
         stage = "handshaking";
         socket!.pipe(wire).pipe(socket!);
-        wire.handshake(info.infohash.toLowerCase(), newPeerId(), { fast: true });
+        wire.handshake(infohashOf.toLowerCase(), newPeerId(), { fast: true });
       });
 
       wire.on("handshake", (infoHash: string) => {
-        if (infoHash.toLowerCase() !== info.infohash.toLowerCase()) {
-          return fail(`peer answered with infohash ${infoHash}, want ${info.infohash}`);
+        if (infoHash.toLowerCase() !== infohashOf.toLowerCase()) {
+          return fail(`peer answered with infohash ${infoHash}, want ${infohashOf}`);
         }
+        if (needsProof && !wire.peerExtensions?.extended) return fail("the seeder can't prove a piece against the manifest, and this indexer doesn't hold the .torrent");
         stage = "waiting for unchoke";
         wire.interested();
       });

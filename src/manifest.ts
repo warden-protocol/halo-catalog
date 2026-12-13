@@ -2,6 +2,7 @@ import { getAddress, isAddress, verifyTypedData, type Signer, type TypedDataDoma
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalHash, SHA256_HEX, sha256File } from "./hash.js";
+import { isLicensePath } from "./license.js";
 import { isPartialDownload, splitGgufName } from "./gguf.js";
 import { checkFileOnDisk, checkPathSet, classifyFile, isWeightsMedia, MAX_REPO_FILES, MEDIA_SAFETENSORS, SMALL_FILE_MAX_BYTES, type FileRole } from "./safety.js";
 import {
@@ -43,10 +44,43 @@ import {
 
 export const MANIFEST_VERSION = 1 as const;
 
+const MEDIA_LICENSE = "application/vnd.ollama.image.license";
+
 export interface TorrentRef {
   infohash: string; // v1 SHA-1 infohash, 40 hex chars
   pieceLength: number;
+  /**
+   * Set together for a hybrid torrent (BitTorrent v1 and v2 in one, BEP 52); absent for the plain
+   * v1 torrents of older listings. `infohashV2` is the SHA-256 of the same info dictionary (64
+   * hex). `piecesRoot` is the top of the file's SHA-256 hash tree (64 hex): any piece can be
+   * checked against it with a short proof, without the .torrent.
+   */
+  infohashV2?: string;
+  piecesRoot?: string;
 }
+
+/** Exactly the fields of a torrent reference, from anything that carries them. */
+export function torrentRefOf(t: TorrentRef): TorrentRef {
+  return {
+    infohash: t.infohash,
+    pieceLength: t.pieceLength,
+    ...(t.infohashV2 && t.piecesRoot ? { infohashV2: t.infohashV2, piecesRoot: t.piecesRoot } : {}),
+  };
+}
+
+/**
+ * The licence text the publisher states the files were released under, pinned by the SHA-256 of
+ * the exact file (a LICENSE file of the source repo, or an Ollama model's licence layer). It turns
+ * "the licence is X" into "the licence is this text". For kinds "ollama" and "repo" the text must
+ * be one of the listing's own licence files, so it travels with the model.
+ */
+export interface LicenseFileRef {
+  sha256: string;
+  size: number;
+}
+
+/** A licence text is small. */
+export const MAX_LICENSE_FILE_BYTES = 1024 * 1024;
 
 export interface ManifestFile {
   /**
@@ -103,6 +137,8 @@ interface ManifestBodyBase {
   filesId: `0x${string}`;
   createdAt: number; // unix seconds
   publisher: string; // checksummed address
+  /** The exact licence text, by hash. Absent from older manifests and when no text is known. */
+  licenseFile?: LicenseFileRef;
 }
 
 export interface OllamaManifestBody extends ManifestBodyBase {
@@ -297,6 +333,8 @@ export interface BuildOptions {
   now?: number;
   /** Torrent references by blob sha256 (hex); set as files[i].torrent. */
   torrents?: Map<string, TorrentRef>;
+  /** The licence text by hash (see LicenseFileRef). */
+  licenseFile?: LicenseFileRef;
 }
 
 /** Build an unsigned manifest for a locally installed Ollama model, enforcing the file policy. */
@@ -321,7 +359,7 @@ export async function buildOllamaManifest(
       size: layer.size,
       sha256: actual,
       mediaType: layer.mediaType,
-      ...(torrent ? { torrent: { infohash: torrent.infohash, pieceLength: torrent.pieceLength } } : {}),
+      ...(torrent ? { torrent: torrentRefOf(torrent) } : {}),
     });
   }
   if (!manifest.layers.some((l) => l.mediaType === "application/vnd.ollama.image.model")) {
@@ -334,6 +372,7 @@ export async function buildOllamaManifest(
     format: "gguf",
     license: opts.license,
     ...(opts.upstream ? { upstream: opts.upstream } : {}),
+    ...(opts.licenseFile ? { licenseFile: { sha256: opts.licenseFile.sha256, size: opts.licenseFile.size } } : {}),
     ollamaManifest: raw,
     files,
     filesId: computeFilesId(files),
@@ -375,7 +414,7 @@ export async function buildFilesManifest(inputs: GgufFileInput[], publisher: str
       size: f.size,
       sha256: actual,
       mediaType: f.mediaType,
-      ...(torrent ? { torrent: { infohash: torrent.infohash, pieceLength: torrent.pieceLength } } : {}),
+      ...(torrent ? { torrent: torrentRefOf(torrent) } : {}),
     });
   }
   const body: FilesManifestBody = {
@@ -385,6 +424,7 @@ export async function buildFilesManifest(inputs: GgufFileInput[], publisher: str
     format: "gguf",
     license: opts.license,
     ...(opts.upstream ? { upstream: opts.upstream } : {}),
+    ...(opts.licenseFile ? { licenseFile: { sha256: opts.licenseFile.sha256, size: opts.licenseFile.size } } : {}),
     files,
     filesId: computeFilesId(files),
     createdAt: opts.now ?? Math.floor(Date.now() / 1000),
@@ -480,7 +520,7 @@ function checkUpstreamShape(up: unknown): void {
   text(up.commit, "upstream commit", 200);
 }
 
-const BODY_KEYS = ["version", "kind", "name", "format", "license", "upstream", "files", "filesId", "createdAt", "publisher"] as const;
+const BODY_KEYS = ["version", "kind", "name", "format", "license", "licenseFile", "upstream", "files", "filesId", "createdAt", "publisher"] as const;
 
 /**
  * The exact shape of a signed manifest, before anything else looks at it: every field has the
@@ -511,6 +551,13 @@ export function checkManifestShape(m: unknown): asserts m is SignedManifest {
     if (typeof b.ollamaManifest !== "string" || b.ollamaManifest.length > MAX_OLLAMA_MANIFEST_BYTES) throw new Error("bad embedded Ollama manifest");
   }
   if (b.upstream !== undefined) checkUpstreamShape(b.upstream);
+  if (b.licenseFile !== undefined) {
+    const l = b.licenseFile;
+    if (!plainObject(l)) throw new Error("bad licence file reference");
+    onlyKeys(l, ["sha256", "size"], "licence file");
+    if (typeof l.sha256 !== "string" || !SHA256_HEX.test(l.sha256)) throw new Error("bad licence file reference");
+    if (!Number.isSafeInteger(l.size) || (l.size as number) <= 0 || (l.size as number) > MAX_LICENSE_FILE_BYTES) throw new Error("bad licence file reference");
+  }
   if (!Array.isArray(b.files)) throw new Error("manifest has no files");
   if (b.files.length === 0) throw new Error("manifest has no files");
   if (b.files.length > (b.kind === "repo" ? MAX_REPO_FILES : MAX_GGUF_FILES)) throw new Error("manifest has too many files");
@@ -525,9 +572,16 @@ export function checkManifestShape(m: unknown): asserts m is SignedManifest {
     if (f.torrent !== undefined) {
       const t = f.torrent;
       if (!plainObject(t)) throw new Error(`bad torrent reference for ${path}`);
-      onlyKeys(t, ["infohash", "pieceLength"], "torrent");
+      onlyKeys(t, ["infohash", "pieceLength", "infohashV2", "piecesRoot"], "torrent");
       if (typeof t.infohash !== "string" || !/^[0-9a-f]{40}$/.test(t.infohash)) throw new Error(`bad torrent reference for ${path}`);
       if (!Number.isSafeInteger(t.pieceLength) || (t.pieceLength as number) <= 0 || (t.pieceLength as number) > MAX_PIECE_LENGTH) throw new Error(`bad torrent reference for ${path}`);
+      // A hybrid torrent names both of its SHA-256 values or neither, and its pieces are a power of two of 16 KiB blocks.
+      if (t.infohashV2 !== undefined || t.piecesRoot !== undefined) {
+        if (typeof t.infohashV2 !== "string" || !SHA256_HEX.test(t.infohashV2)) throw new Error(`bad torrent reference for ${path}`);
+        if (typeof t.piecesRoot !== "string" || !SHA256_HEX.test(t.piecesRoot)) throw new Error(`bad torrent reference for ${path}`);
+        const pl = t.pieceLength as number;
+        if (pl < 16 * 1024 || (pl & (pl - 1)) !== 0 || (f.size as number) <= 0) throw new Error(`bad torrent reference for ${path}`);
+      }
     }
   }
 }
@@ -573,6 +627,13 @@ export function verifyManifest(m: SignedManifest): string {
   } else {
     if ("ollamaManifest" in b) throw new Error("a repo manifest must not embed an Ollama manifest");
     checkRepoPolicy(b);
+  }
+
+  // A licence text named by hash travels with the model wherever the kind can carry one.
+  if (b.licenseFile) {
+    const lf = b.licenseFile;
+    const own = b.files.filter((f) => (b.kind === "repo" ? isLicensePath(f.path) : f.mediaType === MEDIA_LICENSE));
+    if (b.kind !== "files" && !own.some((f) => f.sha256 === lf.sha256 && f.size === lf.size)) throw new Error("the licence file is not one of the listing's licence files");
   }
 
   // The Ollama library as upstream (kinds "ollama" and "files") must be well formed. Older
@@ -662,7 +723,7 @@ export async function buildRepoManifest(inputs: RepoFileInput[], publisher: stri
       sha256: actual,
       mediaType: c.mediaType,
       role: c.role,
-      ...(torrent ? { torrent: { infohash: torrent.infohash, pieceLength: torrent.pieceLength } } : {}),
+      ...(torrent ? { torrent: torrentRefOf(torrent) } : {}),
     });
   }
   const body: RepoManifestBody = {
@@ -672,6 +733,7 @@ export async function buildRepoManifest(inputs: RepoFileInput[], publisher: stri
     format: files.some((f) => f.mediaType === MEDIA_SAFETENSORS) ? "safetensors" : "gguf",
     license: opts.license,
     ...(opts.upstream ? { upstream: opts.upstream } : {}),
+    ...(opts.licenseFile ? { licenseFile: { sha256: opts.licenseFile.sha256, size: opts.licenseFile.size } } : {}),
     files,
     filesId: computeFilesId(files),
     createdAt: opts.now ?? Math.floor(Date.now() / 1000),

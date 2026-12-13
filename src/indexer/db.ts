@@ -148,6 +148,9 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["manifests", "upstream_gated", "INTEGER"], // 1 = the source is gated, 0 = it isn't, NULL = unknown
   // The secret a seeder issued to this indexer with its claim (schema 4): presented in the halo_proof request.
   ["seed_claims", "proof_token", "TEXT"],
+  // Hybrid torrents: the SHA-256 values a manifest names next to the v1 infohash. NULL for v1 torrents.
+  ["torrent_refs", "infohash_v2", "TEXT"],
+  ["torrent_refs", "pieces_root", "TEXT"],
 ];
 
 export const SCHEMA_VERSION = 4;
@@ -201,6 +204,9 @@ export interface TorrentRefRow {
   sha256: string;
   size: number;
   piece_length: number;
+  /** Hybrid torrents only. */
+  infohash_v2?: string | null;
+  pieces_root?: string | null;
 }
 
 export interface SeedClaimRow {
@@ -377,11 +383,11 @@ export class IndexerDb {
       );
     if (Number(res.changes) === 0) return false;
     const ins = this.db.prepare(
-      "INSERT OR IGNORE INTO torrent_refs (infohash, files_id, manifest_hash, sha256, size, piece_length) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO torrent_refs (infohash, files_id, manifest_hash, sha256, size, piece_length, infohash_v2, pieces_root) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
     const file = this.db.prepare("INSERT OR IGNORE INTO manifest_files (sha256, manifest_hash, files_id, path) VALUES (?, ?, ?, ?)");
     for (const f of b.files) {
-      if (f.torrent) ins.run(f.torrent.infohash, b.filesId.toLowerCase(), m.manifestHash.toLowerCase(), f.sha256, f.size, f.torrent.pieceLength);
+      if (f.torrent) ins.run(f.torrent.infohash, b.filesId.toLowerCase(), m.manifestHash.toLowerCase(), f.sha256, f.size, f.torrent.pieceLength, f.torrent.infohashV2 ?? null, f.torrent.piecesRoot ?? null);
       file.run(f.sha256, m.manifestHash.toLowerCase(), b.filesId.toLowerCase(), f.path);
     }
     return true;
@@ -642,6 +648,11 @@ export class IndexerDb {
 
   torrentRefsByInfohash(infohash: string): TorrentRefRow[] {
     return this.db.prepare("SELECT * FROM torrent_refs WHERE infohash = ?").all(infohash) as unknown as TorrentRefRow[];
+  }
+
+  /** A manifest's reference to this infohash as a hybrid torrent (it names a pieces root), if any. */
+  rootRef(infohash: string): TorrentRefRow | undefined {
+    return this.db.prepare("SELECT * FROM torrent_refs WHERE infohash = ? AND pieces_root IS NOT NULL LIMIT 1").get(infohash) as unknown as TorrentRefRow | undefined;
   }
 
   isKnownInfohash(infohash: string): boolean {
