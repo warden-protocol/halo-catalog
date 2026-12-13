@@ -229,9 +229,11 @@ test("two engines exchange a hybrid torrent; a tree that doesn't match the data 
     // The downloader's count holds only its requests, not data.
     assert.ok((good.stats().find((s) => s.infohash === t.infohash)?.uploaded ?? 0) < 64 * 1024, "the downloader sent no data");
     await seeder.remove(t.infohash);
-    assert.equal(seeder.stats().find((s) => s.infohash === t.infohash)?.uploaded, sent.uploaded);
+    // (A few more protocol bytes may have gone out between the reading above and the removal.)
+    const kept = seeder.stats().find((s) => s.infohash === t.infohash)?.uploaded ?? 0;
+    assert.ok(kept >= sent.uploaded && kept < sent.uploaded + 64 * 1024, `kept ${kept} of ${sent.uploaded}`);
     await seeder.seed(t.torrent, a.dir);
-    assert.equal(seeder.stats().find((s) => s.infohash === t.infohash)?.uploaded, sent.uploaded);
+    assert.equal(seeder.stats().find((s) => s.infohash === t.infohash)?.uploaded, kept);
 
     // Stand-in for a SHA-1 collision: the leecher's tree says one piece should hash to something
     // else, so data that passes SHA-1 fails SHA-256. (readTorrent refuses such a torrent, so the
