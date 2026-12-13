@@ -557,6 +557,13 @@ export class Core {
 
   // ── Where files came from ───────────────────────────────────────────────
 
+  /** The app now signs as another wallet: forget what was worked out for the old address. */
+  walletChanged(): void {
+    this.walletAddress = null;
+    this.detailCache.clear();
+    this.catalogCache = null;
+  }
+
   private async myAddress(): Promise<string> {
     this.walletAddress ??= getAddress((await this.opts.signer()).address);
     return this.walletAddress;

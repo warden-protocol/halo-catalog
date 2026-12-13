@@ -704,6 +704,8 @@ export interface HaloModelsApi {
   wallet(): Promise<WalletInfo>;
   balance(): Promise<BalanceInfo>;
   showBackup(): Promise<BackupInfo | null>;
+  /** Use a wallet the person already has (a private key or a recovery phrase) in place of this app's. Asks first. */
+  replaceWallet(secret: string): Promise<WalletInfo>;
   listModels(): Promise<LocalModel[]>;
   setShare(req: ShareRequest): Promise<LocalModel[]>;
   catalog(query: string): Promise<CatalogResult>;
@@ -798,6 +800,7 @@ export const IPC = {
   wallet: "hm:wallet",
   balance: "hm:balance",
   showBackup: "hm:show-backup",
+  replaceWallet: "hm:replace-wallet",
   listModels: "hm:list-models",
   setShare: "hm:set-share",
   catalog: "hm:catalog",

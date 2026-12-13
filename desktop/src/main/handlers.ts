@@ -3,7 +3,7 @@ import { IPC, OLLAMA_DOWNLOAD_URL, type GetSource, type GetTarget, type HfDownlo
 import { type Core, explorerLink, hubLink } from "./core.js";
 import type { TokenStore } from "./secrets.js";
 import { type SettingsStore, syncsToICloud } from "./settings.js";
-import type { LocalWallet } from "./wallet.js";
+import { walletFromSecret, type LocalWallet } from "./wallet.js";
 
 /**
  * Every request the interface can make, with its argument checks, in one place. The Mac app
@@ -94,6 +94,23 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     );
     if (!ok) throw new Error("Cancelled.");
     return wallet.backup();
+  });
+  handle(IPC.replaceWallet, async (raw) => {
+    if (typeof raw !== "string" || raw.length > 600) throw new Error("Bad request");
+    // Read what was pasted before asking, so the person confirms the address they expect. Nothing is kept if they say no.
+    const to = walletFromSecret(raw).address;
+    const from = (await wallet.signer()).address;
+    if (to === from) throw new Error("That is the wallet this app already uses.");
+    const ok = await host.confirm(
+      "Replace this app's wallet?",
+      `Now: ${from}\nAfter: ${to}\n\nFrom then on this app shares, publishes and vouches as the new address. Listings published from the old address stay under it. The old wallet is kept in a backup file next to the new one, but if it holds funds, write down its backup first.`,
+      "Replace the wallet",
+      "replace the wallet",
+    );
+    if (!ok) throw new Error("Cancelled.");
+    const r = await wallet.replace(raw);
+    core.walletChanged();
+    return { address: r.to, keychainProtected: wallet.keychainProtected() };
   });
   handle(IPC.listModels, () => core.listModels());
   handle(IPC.setShare, async (raw) => {

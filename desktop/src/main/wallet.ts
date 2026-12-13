@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { writeFileAtomic } from "../../../src/atomic.js";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Wallet, type HDNodeWallet } from "ethers";
 
@@ -54,19 +54,40 @@ export class LocalWallet {
     return this.keychain;
   }
 
+  /** The passphrase that opens the keystore on disk. */
+  private async passphrase(): Promise<string> {
+    const sealed = await readFile(this.passFile);
+    if (sealed.subarray(0, PLAIN_PREFIX.length).equals(PLAIN_PREFIX)) {
+      this.keychain = false;
+      return sealed.subarray(PLAIN_PREFIX.length).toString("utf8");
+    }
+    this.keychain = true;
+    return this.safeStorage.decryptString(sealed);
+  }
+
+  /**
+   * Use a wallet the person already has, in place of this app's: its private key or its recovery
+   * phrase. The new wallet is sealed with the same passphrase, so only the keystore file changes,
+   * in one atomic step. The wallet it replaces is kept beside it (keystore.replaced-<time>.json,
+   * opened by the same passphrase), never deleted. Returns the old and new addresses.
+   */
+  async replace(secret: string): Promise<{ from: string; to: string; kept: string | null }> {
+    const next = walletFromSecret(secret);
+    const current = await this.signer();
+    if (current.address === next.address) return { from: current.address, to: next.address, kept: null };
+    const passphrase = await this.passphrase();
+    const json = await next.encrypt(passphrase);
+    const kept = join(this.dir, `keystore.replaced-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    await copyFile(this.keystoreFile, kept);
+    await writeAtomic(this.keystoreFile, json);
+    this.wallet = next;
+    return { from: current.address, to: next.address, kept };
+  }
+
   private async loadOrCreate(): Promise<Wallet | HDNodeWallet> {
     const keystore = await readFile(this.keystoreFile, "utf8").catch(() => null);
     if (keystore) {
-      const sealed = await readFile(this.passFile);
-      let passphrase: string;
-      if (sealed.subarray(0, PLAIN_PREFIX.length).equals(PLAIN_PREFIX)) {
-        passphrase = sealed.subarray(PLAIN_PREFIX.length).toString("utf8");
-        this.keychain = false;
-      } else {
-        passphrase = this.safeStorage.decryptString(sealed);
-        this.keychain = true;
-      }
-      this.wallet = await Wallet.fromEncryptedJson(keystore, passphrase);
+      this.wallet = await Wallet.fromEncryptedJson(keystore, await this.passphrase());
       return this.wallet;
     }
     const wallet = Wallet.createRandom();
@@ -89,6 +110,23 @@ export class LocalWallet {
     const mnemonic = "mnemonic" in w && w.mnemonic ? w.mnemonic.phrase : null;
     return { address: w.address, privateKey: w.privateKey, mnemonic };
   }
+}
+
+/**
+ * A wallet from what a person pastes: a private key (64 hex characters, with or without 0x) or a
+ * recovery phrase (12 to 24 words). Errors never repeat what was pasted.
+ */
+export function walletFromSecret(secret: string): Wallet | HDNodeWallet {
+  const s = String(secret).trim();
+  const hex = s.replace(/^0x/i, "");
+  try {
+    if (/^[0-9a-fA-F]{64}$/.test(hex)) return new Wallet(`0x${hex}`);
+    const words = s.toLowerCase().split(/\s+/).filter(Boolean);
+    if ([12, 15, 18, 21, 24].includes(words.length)) return Wallet.fromPhrase(words.join(" "));
+  } catch {
+    throw new Error("That private key or recovery phrase isn't valid. Check it for a missing or wrong word or character.");
+  }
+  throw new Error("Paste a private key (64 hex characters) or a recovery phrase (12 or 24 words).");
 }
 
 async function writeAtomic(file: string, data: string | Buffer) {

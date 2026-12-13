@@ -3,7 +3,7 @@
  * as the Mac app, and the questions asked in the page. No network, no chain.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Asks } from "../src/server/asks.js";
@@ -245,6 +245,41 @@ async function main() {
       page.close();
     });
 
+    await check("a wallet you already have replaces this one only after the password, keeps the old one, and survives a restart", async () => {
+      const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // a well-known test key
+      const ADDRESS = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+      const before = ((await b.call("hm:wallet")).body.value as { address: string }).address;
+      // What is pasted is checked before anyone is asked, and an error never repeats it.
+      const bad = await b.call("hm:replace-wallet", "0x1234");
+      assert.equal(bad.body.ok, false);
+      assert.match(String(bad.body.error), /private key \(64 hex characters\) or a recovery phrase/);
+      const typo = await b.call("hm:replace-wallet", "legal winner thank year wave sausage worth useful legal winner thank thank");
+      assert.match(String(typo.body.error), /isn't valid/);
+      assert.doesNotMatch(String(typo.body.error), /sausage/);
+      // No page open: nobody to ask, nothing changes.
+      assert.equal((await b.call("hm:replace-wallet", KEY)).body.error, "Cancelled.");
+      assert.equal(((await b.call("hm:wallet")).body.value as { address: string }).address, before);
+      const page = await b.events();
+      const asked = b.call("hm:replace-wallet", KEY);
+      await until("the question", () => page.asks.length === 1);
+      const ask = page.asks[0] as { id: string; message: string; detail: string };
+      assert.equal(ask.message, "Replace this app's wallet?");
+      assert.ok(ask.detail.includes(before) && ask.detail.includes(ADDRESS), "both addresses are shown before anything changes");
+      assert.ok(!ask.detail.includes(KEY.slice(2)), "the key itself is never shown");
+      assert.deepEqual((await b.post("/api/answer", { id: ask.id, answer: { ok: true, password: "wrong-password" } })).body, { ok: false, error: "That isn't the password." });
+      assert.equal(((await b.call("hm:wallet")).body.value as { address: string }).address, before, "a wrong password changes nothing");
+      assert.deepEqual((await b.post("/api/answer", { id: ask.id, answer: { ok: true, password: PASSWORD } })).body, { ok: true });
+      assert.equal(((await asked).body.value as { address: string }).address, ADDRESS);
+      assert.equal(((await b.call("hm:wallet")).body.value as { address: string }).address, ADDRESS);
+      page.close();
+      // The same wallet again is refused without asking.
+      assert.match(String((await b.call("hm:replace-wallet", KEY)).body.error), /already uses/);
+      // The wallet it replaced is kept beside the new one, opened by the same passphrase.
+      const kept = readdirSync(dataDir).filter((f) => /^keystore\.replaced-.*\.json$/.test(f));
+      assert.equal(kept.length, 1);
+      assert.equal(`0x${String(JSON.parse(readFileSync(join(dataDir, kept[0]!), "utf8")).address)}`.toLowerCase(), before.toLowerCase());
+    });
+
     await check("a folder is typed by the person and must be one the server may use", async () => {
       const outside = join(work, "outside");
       mkdirSync(outside);
@@ -287,7 +322,8 @@ async function main() {
       try {
         const o = new Browser(`http://127.0.0.1:${back.port}`);
         await o.post("/api/login", { password: PASSWORD });
-        assert.match(((await o.call("hm:wallet")).body.value as { address: string }).address, /^0x/);
+        // ...and it is the wallet that was put in its place earlier, not the one made on first run.
+        assert.equal(((await o.call("hm:wallet")).body.value as { address: string }).address, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
       } finally {
         await back.stop();
       }
