@@ -27,6 +27,7 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   openExplorer: (url) => invoke(IPC.openExplorer, String(url)),
   chainId: () => invoke(IPC.chainId),
   findSource: (modelId) => invoke(IPC.findSource, String(modelId)),
+  verifyModels: (modelId) => invoke(IPC.verifyModels, modelId === null ? null : String(modelId)),
   hfList: (input) => invoke(IPC.hfList, String(input)),
   hfDownload: (req) => invoke(IPC.hfDownload, { repo: String(req.repo), commit: String(req.commit), modelId: String(req.modelId), target: req.target === "folder" ? "folder" : "ollama" }),
   detectFolders: () => invoke(IPC.detectFolders),

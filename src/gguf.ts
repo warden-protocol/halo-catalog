@@ -85,6 +85,11 @@ export interface GgufInfo {
   parameterCount: number;
   blockCount: number | null;
   visionBlockCount: number | null;
+  /** general.basename and general.size_label ("smollm2", "135M"), when the converter wrote them. */
+  basename?: string | null;
+  sizeLabel?: string | null;
+  /** Models it says it was made from: general.base_model.N.repo_url / .name, and its own source. Hints only. */
+  baseModels?: string[];
 }
 
 class Reader {
@@ -265,6 +270,9 @@ export interface ParseOptions {
   metadataOnly?: boolean;
 }
 
+/** Where a file says it comes from: the models it was made from, and its own repository. */
+const ORIGIN_KEY = /^general\.(?:base_model\.\d\.(?:repo_url|name)|source\.repo_url|repo_url)$/;
+
 /** Read a GGUF header from any byte source. Throws a plain Error on anything malformed, never hangs. */
 export async function parseGguf(src: ByteSource, label = "the file", opts: ParseOptions = {}): Promise<GgufInfo> {
   {
@@ -279,7 +287,7 @@ export async function parseGguf(src: ByteSource, label = "the file", opts: Parse
     for (let i = 0; i < kvCount; i++) {
       const key = await r.string();
       const type = await r.u32();
-      const keep = KEEP.has(key) || key.endsWith(".block_count");
+      const keep = KEEP.has(key) || key.endsWith(".block_count") || ORIGIN_KEY.test(key);
       if (keep && type !== T.ARRAY) {
         const v = await r.scalar(type);
         if (key.endsWith(".block_count")) blockKeys.set(key, v);
@@ -298,6 +306,12 @@ export async function parseGguf(src: ByteSource, label = "the file", opts: Parse
       await r.skip(4 + 8); // type, offset
       parameterCount += n;
     }
+    const text = (k: string) => (typeof kv.get(k) === "string" && (kv.get(k) as string).length <= 300 ? (kv.get(k) as string) : null);
+    const baseModels: string[] = [];
+    for (const k of [...kv.keys()].filter((x) => ORIGIN_KEY.test(x)).sort()) {
+      const v = text(k);
+      if (v && !baseModels.includes(v) && baseModels.length < 8) baseModels.push(v);
+    }
     const architecture = typeof kv.get("general.architecture") === "string" ? (kv.get("general.architecture") as string) : "unknown";
     const fileType = num(kv.get("general.file_type"));
     return {
@@ -314,6 +328,9 @@ export async function parseGguf(src: ByteSource, label = "the file", opts: Parse
       parameterCount: Number(parameterCount),
       blockCount: num(blockKeys.get(`${architecture}.block_count`)),
       visionBlockCount: num(blockKeys.get("clip.vision.block_count") ?? blockKeys.get("vision.block_count")),
+      basename: text("general.basename"),
+      sizeLabel: text("general.size_label"),
+      baseModels,
     };
   }
 }
