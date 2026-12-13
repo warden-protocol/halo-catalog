@@ -1490,8 +1490,14 @@ details summary {
 .download-catalog {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  align-items: center;
+  gap: 2px 7px;
   margin-top: 3px;
+}
+.halo-inline {
+  width: 15px;
+  height: 15px;
+  flex: none;
 }
 .model-row-progress .progress {
   height: 4px;

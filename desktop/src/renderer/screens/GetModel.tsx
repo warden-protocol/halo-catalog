@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type K
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, SourceListingView } from "../../shared/api.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress } from "../ui.js";
 import { CatalogRow } from "./Discover.js";
+import { HaloMark } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -562,6 +563,7 @@ function OnHalo({ listing, option }: { listing: SourceListingView; option: GetOp
   const who = n > 0 ? `${n} ${n === 1 ? "person is" : "people are"} sharing it now` : claimed > 0 ? `${claimed} ${claimed === 1 ? "person says they are" : "people say they are"} sharing it (not checked yet)` : "nobody is sharing it right now";
   return (
     <div className="download-catalog small" data-on-halo={status.filesId}>
+      <HaloMark />
       <span className={n > 0 ? "seeders-on" : "muted"}>
         Already on Halo{status.name ? ` as ${status.name}` : ""} · {who}
       </span>
