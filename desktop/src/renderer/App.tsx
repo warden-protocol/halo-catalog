@@ -2,7 +2,6 @@ import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode
 import type { OllamaStatus, WalletInfo } from "../shared/api.js";
 import { ActivityScreen } from "./screens/Activity.js";
 import { DiscoverScreen } from "./screens/Discover.js";
-import { DownloadsScreen } from "./screens/Downloads.js";
 import { FirstRun } from "./screens/FirstRun.js";
 import { GetModelScreen } from "./screens/GetModel.js";
 import { ModelsScreen } from "./screens/Models.js";
@@ -10,14 +9,13 @@ import { SettingsScreen } from "./screens/Settings.js";
 import { formatRate, useTransferStats } from "./transfers.js";
 import { api, errorText, Icon, shortAddress } from "./ui.js";
 
-type Tab = "models" | "get" | "discover" | "downloads" | "activity" | "settings";
+type Tab = "models" | "get" | "discover" | "activity" | "settings";
 
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
   { id: "models", label: "My models", hint: "Share what you have" },
   { id: "get", label: "Get a model", hint: "Hugging Face, Ollama, ModelScope, links" },
   { id: "discover", label: "Catalog", hint: "On Halo, downloads peer to peer" },
-  { id: "downloads", label: "Downloads", hint: "Speeds and progress" },
-  { id: "activity", label: "Activity", hint: "Sharing and spot checks" },
+  { id: "activity", label: "Activity", hint: "Downloads, sharing, spot checks" },
   { id: "settings", label: "Settings", hint: "Network and wallet" },
 ];
 
@@ -53,7 +51,7 @@ export function App() {
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [tab]);
-  // ⌘1–⌘6 jump between sections, in sidebar order (no animation: it's a keyboard action).
+  // ⌘1–⌘5 jump between sections, in sidebar order (no animation: it's a keyboard action).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
@@ -126,15 +124,15 @@ export function App() {
             >
               <span className="nav-label">
                 {t.label}
-                {t.id === "downloads" && stats && stats.active > 0 && <span className="nav-count">{stats.active}</span>}
+                {t.id === "activity" && stats && stats.active > 0 && <span className="nav-count">{stats.active}</span>}
               </span>
               <span className="nav-hint">
-                {t.id === "downloads" && stats && stats.active > 0 ? `${stats.active} running · ${formatRate(stats.downloadRate)}` : t.hint}
+                {t.id === "activity" && stats && stats.active > 0 ? `${stats.active} running · ${formatRate(stats.downloadRate)}` : t.hint}
               </span>
             </button>
           ))}
         </nav>
-        <button type="button" className="net-meter" onClick={() => setTab("downloads")} title="Download and upload speed. Open Downloads for details.">
+        <button type="button" className="net-meter" onClick={() => setTab("activity")} title="Download and upload speed. Open Activity for details.">
           <span>
             <span className="net-dot net-dot-down" aria-hidden="true" /><Icon name="down" label="Download" /> {formatRate(stats?.downloadRate ?? 0)}
           </span>
@@ -164,19 +162,20 @@ export function App() {
           <DiscoverScreen
             onOpenSettings={() => setTab("settings")}
             onOpenGet={() => setTab("get")}
-            onOpenDownloads={() => setTab("downloads")}
+            onOpenDownloads={() => setTab("activity")}
             openFilesId={linkedModel}
             onOpenedLink={() => setLinkedModel(null)}
           />
         )}
-        {tab === "downloads" && <DownloadsScreen
+        {tab === "activity" && (
+          <ActivityScreen
             onOpenModels={() => setTab("models")}
             onOpenModel={(id) => {
               setTabState("discover");
               setLinkedModel(id);
             }}
-          />}
-        {tab === "activity" && <ActivityScreen />}
+          />
+        )}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}
         </ErrorBoundary>
       </main>

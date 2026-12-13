@@ -400,7 +400,9 @@ async function run(win) {
   const activity = await js("window.haloModels.activity()");
   assert.deepEqual(activity.spotChecks, { passed: 0, missed: 0 });
   assert.equal(activity.points, undefined);
-  await waitFor(() => js("[...document.querySelectorAll('#activity .tile-label')].some((e) => e.textContent === 'Spot checks passed')"), "Activity shows spot checks");
+  // One screen for everything moving: the speed graph, downloads, sharing and spot checks.
+  await waitFor(() => js("['downloading','sharing','finished','spot-checks'].every((k) => !!document.querySelector(`#activity [data-section=${k}]`)) && !!document.querySelector('#activity .net-panel')"), "Activity shows downloads, sharing and spot checks");
+  assert.equal(await js("document.querySelector('[data-tab=downloads]')"), null, "no separate Downloads section");
   assert.ok(!(await js("/\\bpoints?\\b|leaderboard|reward|\\bearn/i.test(document.body.innerText)")), "nothing about a tally on screen");
   const settings = await js("window.haloModels.getSettings()");
   // One saved value didn't validate (the port): only it was reset, and the app says which.
@@ -491,15 +493,15 @@ async function run(win) {
   await js("document.querySelector('[data-tab=settings]').click()");
 
   // Downloads: the screen, the sidebar meter and the live totals answer.
-  await js("document.querySelector('[data-tab=downloads]').click()");
-  await waitFor(() => js("!!document.querySelector('#downloads .net-panel') && !!document.querySelector('.net-meter')"), "downloads screen");
+  await js("document.querySelector('[data-tab=activity]').click()");
+  await waitFor(() => js("!!document.querySelector('#activity .net-panel') && !!document.querySelector('.net-meter')"), "activity screen with the speed graph");
   // Nothing moving: a calm graph, no coloured lines and no scale label.
   await sleep(2500);
   assert.equal(await js("document.querySelector('.net-graph').dataset.graph"), "idle");
   assert.equal(await count(js, ".net-graph .net-line-down, .net-graph .net-line-up, .net-graph .net-area"), 0, "no lines drawn for zero traffic");
   assert.equal(await text(js, ".net-idle"), "No traffic in the last 90 s");
   assert.doesNotMatch(await text(js, ".net-axis"), /top/, "no scale label while idle");
-  await shot(wc, "downloads-idle.png");
+  await shot(wc, "activity-idle.png");
   // Speed limits save, show up in the live totals, and bad values are refused.
   const limited = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 5000000, uploadLimit: 1000000 }))");
   assert.equal(limited.downloadLimit, 5000000);
@@ -518,14 +520,14 @@ async function run(win) {
   await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${localFilesId}"`), "a second link opens the other model");
   assert.equal(await js("document.querySelector('[data-model-tab][aria-selected=true]').dataset.modelTab"), "card", "a different model opens on its card tab");
   app.emit("open-url", { preventDefault() {} }, "halo-catalog://model/not-an-id");
-  await js("document.querySelector('[data-tab=downloads]').click()");
+  await js("document.querySelector('[data-tab=activity]').click()");
 
-  // Sections open at the top, not at the previous section's scroll position; ⌘1–⌘6 switch sections.
+  // Sections open at the top, not at the previous section's scroll position; ⌘1–⌘5 switch sections.
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("document.getElementById('content').scrollHeight > document.getElementById('content').clientHeight + 200"), "settings is scrollable");
   await js("document.getElementById('content').scrollTop = 600");
-  await js("document.querySelector('[data-tab=downloads]').click()");
-  await waitFor(() => js("!!document.querySelector('#downloads')"), "downloads after scroll");
+  await js("document.querySelector('[data-tab=activity]').click()");
+  await waitFor(() => js("!!document.querySelector('#activity')"), "activity after scroll");
   assert.equal(await js("document.getElementById('content').scrollTop"), 0, "a new section opens at the top");
   await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }))");
   await waitFor(() => js("document.querySelector('[data-tab=models]').classList.contains('active')"), "⌘1 opens My models");
@@ -533,7 +535,7 @@ async function run(win) {
   await waitFor(() => js(`!!document.querySelector('[data-model="${fixture.name}"] [data-proof]')`), "own publish transaction in My models");
   assert.equal(await js(`document.querySelector('[data-model="${fixture.name}"] [data-proof]').dataset.proof`), OWN_TX);
   await waitFor(async () => /You published it on Base.*0xefef…efef.*View on Base/.test(await text(js, `[data-model="${fixture.name}"] [data-proof]`)), "own proof names the chain");
-  await js("document.querySelector('[data-tab=downloads]').click()");
+  await js("document.querySelector('[data-tab=activity]').click()");
   assert.equal(typeof (await js("window.haloModels.downloadDirSyncsToICloud()")), "boolean");
   const t = await js("window.haloModels.transferStats()");
   assert.equal(typeof t.downloadRate, "number");
@@ -542,7 +544,7 @@ async function run(win) {
   assert.ok(Array.isArray(t.history) && t.history.length >= 1, "speed history kept outside the screen");
   await js("document.querySelector('[data-tab=settings]').click()");
   await sleep(2200);
-  await js("document.querySelector('[data-tab=downloads]').click()");
+  await js("document.querySelector('[data-tab=activity]').click()");
   const t2 = await js("window.haloModels.transferStats()");
   assert.ok(t2.history.length >= t.history.length + 1, "history kept growing while another screen was open");
   assert.deepEqual(await js("window.haloModels.clearDownloads().then((l) => Array.isArray(l))"), true);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { DownloadStatus } from "../../shared/api.js";
-import { formatEta, formatRate, HISTORY_SECONDS, isActive, type TransferSample, useDownloads, useTransferStats } from "../transfers.js";
+import { formatEta, formatRate, HISTORY_SECONDS, isActive, type TransferSample, useTransferStats } from "../transfers.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, Progress, timeAgo } from "../ui.js";
 
 const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
@@ -21,91 +21,55 @@ const PHASE_LABEL: Record<DownloadStatus["phase"], string> = {
   error: "Stopped",
 };
 
-export function DownloadsScreen({ onOpenModels, onOpenModel }: { onOpenModels: () => void; onOpenModel?: (filesId: string) => void }) {
-  const { list, clear } = useDownloads();
+/** Download and upload speed now, the totals, and the last 90 seconds as a graph. */
+export function NetPanel({ active, totalLeft }: { active: number; totalLeft: number }) {
   const { stats, history, peakDown, peakUp } = useTransferStats();
-  const active = list.filter(isActive);
-  const finished = list.filter((d) => !isActive(d));
-  const totalLeft = active.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
-
   return (
-    <section className="screen" id="downloads">
-      <header className="screen-head">
-        <div>
-          <h2>Downloads</h2>
-          <p className="sub">Everything downloading or shared from this Mac. Downloads keep going while you use the rest of the app.</p>
+    <div className="net-panel">
+      <div className="net-figures">
+        <div className="net-figure">
+          <span className="net-label">
+            <span className="net-dot net-dot-down" aria-hidden="true" />
+            Download
+          </span>
+          <span className="net-value">{formatRate(stats?.downloadRate ?? 0)}</span>
+          <span className="net-meta">
+            peak {formatRate(peakDown)}
+            {stats?.downloadLimit ? ` · limit ${formatRate(stats.downloadLimit)}` : ""}
+          </span>
         </div>
-      </header>
-
-      <div className="net-panel">
-        <div className="net-figures">
-          <div className="net-figure">
-            <span className="net-label">
-              <span className="net-dot net-dot-down" aria-hidden="true" />
-              Download
-            </span>
-            <span className="net-value">{formatRate(stats?.downloadRate ?? 0)}</span>
-            <span className="net-meta">
-              peak {formatRate(peakDown)}
-              {stats?.downloadLimit ? ` · limit ${formatRate(stats.downloadLimit)}` : ""}
-            </span>
-          </div>
-          <div className="net-figure">
-            <span className="net-label">
-              <span className="net-dot net-dot-up" aria-hidden="true" />
-              Upload
-            </span>
-            <span className="net-value">{formatRate(stats?.uploadRate ?? 0)}</span>
-            <span className="net-meta">
-              peak {formatRate(peakUp)}
-              {stats?.uploadLimit ? ` · limit ${formatRate(stats.uploadLimit)}` : ""}
-            </span>
-          </div>
-          <div className="net-figure">
-            <span className="net-label">Shared in total</span>
-            <span className="net-value">{formatBytes(stats?.uploadedTotal ?? 0)}</span>
-            <span className="net-meta">
-              {stats?.peers ?? 0} peer{stats?.peers === 1 ? "" : "s"} connected
-            </span>
-          </div>
-          <div className="net-figure">
-            <span className="net-label">Left to download</span>
-            <span className="net-value">{formatBytes(totalLeft)}</span>
-            <span className="net-meta">
-              {active.length} running
-            </span>
-          </div>
+        <div className="net-figure">
+          <span className="net-label">
+            <span className="net-dot net-dot-up" aria-hidden="true" />
+            Upload
+          </span>
+          <span className="net-value">{formatRate(stats?.uploadRate ?? 0)}</span>
+          <span className="net-meta">
+            peak {formatRate(peakUp)}
+            {stats?.uploadLimit ? ` · limit ${formatRate(stats.uploadLimit)}` : ""}
+          </span>
         </div>
-        <NetGraph history={history} />
+        <div className="net-figure">
+          <span className="net-label">Shared in total</span>
+          <span className="net-value">{formatBytes(stats?.uploadedTotal ?? 0)}</span>
+          <span className="net-meta">
+            {stats?.peers ?? 0} peer{stats?.peers === 1 ? "" : "s"} connected
+          </span>
+        </div>
+        <div className="net-figure">
+          <span className="net-label">Left to download</span>
+          <span className="net-value">{formatBytes(totalLeft)}</span>
+          <span className="net-meta">
+            {active} running
+          </span>
+        </div>
       </div>
-
-      <h3 className="section-title">Running</h3>
-      {active.length === 0 && <p className="muted small">Nothing downloading. Get a model from Hugging Face, the Ollama library or other people and it shows up here.</p>}
-      <ul className="list">
-        {active.map((d) => (
-          <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} />
-        ))}
-      </ul>
-
-      <div className="section-row">
-        <h3 className="section-title">Finished</h3>
-        {finished.length > 0 && (
-          <button type="button" className="btn btn-ghost btn-small" onClick={clear}>
-            Clear list
-          </button>
-        )}
-      </div>
-      {finished.length === 0 && <Empty title="No finished downloads yet">Completed and stopped downloads from this session appear here.</Empty>}
-      <ul className="list">
-        {finished.map((d) => (
-          <DownloadRow key={d.filesId} d={d} onOpenModels={onOpenModels} onOpenModel={onOpenModel} />
-        ))}
-      </ul>
-    </section>
+      <NetGraph history={history} />
+    </div>
   );
 }
 
-function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatus; onOpenModels?: () => void; onOpenModel?: (filesId: string) => void }) {
+export function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatus; onOpenModels?: () => void; onOpenModel?: (filesId: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const running = isActive(d);

@@ -211,7 +211,7 @@ type ShareSource =
 
 /** A download's "in the catalog? anyone sharing?" answer is asked again after this long. */
 const CATALOG_STATUS_MAX_AGE_MS = 60_000;
-/** Only the most recent downloads are brought up to date when the Downloads screen opens. */
+/** Only the most recent downloads are brought up to date when the Activity screen opens. */
 const CATALOG_STATUS_ROWS = 30;
 
 /** Re-send .torrent files to indexers every this many seed-claim rounds (indexers may restart empty). */
@@ -2125,7 +2125,7 @@ export class Core {
   // ── Downloads ───────────────────────────────────────────────────────────
 
   downloads(): DownloadStatus[] {
-    // Opening the Downloads screen brings "is anyone sharing it now?" up to date for what it shows.
+    // Opening the Activity screen brings "is anyone sharing it now?" up to date for what it shows.
     for (const id of [...this.downloadsById.keys()].slice(-CATALOG_STATUS_ROWS)) void this.refreshCatalogStatus(id);
     return [...this.downloadsById.values()];
   }
@@ -2232,7 +2232,7 @@ export class Core {
     this.transferPeaks = { down: Math.max(this.transferPeaks.down, now.downloadRate), up: Math.max(this.transferPeaks.up, now.uploadRate) };
   }
 
-  /** Network totals for the Downloads screen; cheap enough to poll every second. */
+  /** Network totals for the Activity screen; cheap enough to poll every second. */
   transferStats(): TransferStats {
     return { ...this.currentTransfer(), history: [...this.transferHistory], peakDownload: this.transferPeaks.down, peakUpload: this.transferPeaks.up };
   }
