@@ -1,8 +1,50 @@
-# halo-models
+# Halo Catalog
 
-Proof of concept for sharing open-weight models peer-to-peer. Operators seed the models they already run. A public registry holds signed, hash-verified manifests, and anyone can run an indexer. Every download is checked against the publisher's signed SHA-256 list before it is installed.
+Halo Catalog is an open catalog of open-weight AI models that nobody owns, with the files shared peer-to-peer. This repository (`halo-models`) holds all of it: the registry contract, the indexer, the apps and the command line.
 
-This is a proof of concept on Base mainnet (registry `0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a`, deployed in block 69409160). It is **separate from production Halo**: nothing here talks to the Halo relay, vault or production indexer. Read [Limitations](#limitations) before relying on it.
+**The problem it addresses.** Open models live on a handful of websites. A model can be taken down, a mirror can serve altered files, and a copy passed along by someone else comes with no way to tell whether it is the real thing.
+
+**What it does about it.**
+
+- **A listing is a signed statement**: "these exact files, by SHA-256, are this model, under this licence, from this source". Listings are published as events on Base through a registry contract that has no owner and no admin. Nobody, Halo included, can edit or remove one.
+- **The files are not stored by anyone in particular.** They move over BitTorrent between people who already have them, or come straight from the source the listing names (Hugging Face, the Ollama library, ModelScope, a link).
+- **Anyone can run the catalog.** An indexer reads the listings from Base and serves a searchable catalog. Every indexer arrives at the same one, and the apps compare them.
+- **Every download is checked** against the signed SHA-256 list before it is saved, whoever sent it. A listing whose files match the source it names, or whose publisher you trust, shows as verified.
+
+**What it is not.** It does not run models: use LM Studio, llama.cpp, Ollama, transformers, MLX or whatever you like with the files. It is not a hosting service, and a listing says nothing about whether a model is safe or what its licence allows. It has no token. It is separate from production Halo: nothing here talks to the Halo relay, vault or production indexer.
+
+## What is in this repository
+
+| Piece | What it is for | Where |
+|---|---|---|
+| **Halo Catalog for Mac** | Browse the catalog, download from any source, keep models in one folder, share what you have | `desktop/` |
+| **Halo Catalog server** (Docker) | The same app for a machine that stays on, opened from a browser | `Dockerfile`, [Run it on a server](#run-it-on-a-server-docker) |
+| **Indexer** (Docker, Linux package, CLI) | Reads the registry and serves the catalog page and API. Run your own | `src/indexer/`, `Dockerfile.indexer`, [Run your own indexer](#run-your-own-indexer) |
+| **`halo-share`** command line | Everything the apps do, scriptable: publish, share, download, verify | `src/cli.ts`, [Usage](#usage) |
+| **Registry contract** | The on-chain record of listings: events only, no owner, no upgrade path | `contracts/` |
+| **Protocol and checks** | The formats, and how to check a listing with standard tools only | [PROTOCOL.md](PROTOCOL.md), [VERIFY.md](VERIFY.md), [THREAT_MODEL.md](THREAT_MODEL.md) |
+
+The registry is live on Base mainnet at `0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a` (deployed in block 69409160).
+
+## How it works, in short
+
+1. **Publish.** Someone who has a model's files signs a listing with their wallet (the file hashes, a name, the licence, the source) and sends it to the registry. This costs a network fee of well under a cent. Publishing the same files again adds a voice to the same listing; it does not make a second model.
+2. **Index.** Indexers read the registry's events, check every signature, and build the catalog. They also check the named source where they can, and test at random that the people who say they are sharing a file really have it.
+3. **Find.** An app asks one or more indexers. The app checks the signatures again itself, so an indexer can hide a listing but cannot forge one.
+4. **Download.** The files come from other people over BitTorrent, from the named source, or from both. Each piece is checked on arrival and each whole file against the listing's SHA-256 before it is kept.
+5. **Share.** Whoever has the files can share them from where they already are, with no copy made. Sharing something already listed costs nothing.
+
+The sections from [How it works in detail](#how-it-works-in-detail) on go through each part.
+
+## Get started
+
+- **Use it on a Mac:** `cd desktop && npm install && npm start` runs the app from source. There are no public downloads yet.
+- **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker).
+- **Run an indexer:** [Run your own indexer](#run-your-own-indexer).
+- **Use the command line:** `npm install`, then `npm run cli -- --help`. See [Usage](#usage).
+- **Check a listing yourself**, with `cast`, `curl`, `jq` and `shasum` only: [VERIFY.md](VERIFY.md).
+
+This is early software and has had no external audit. Read [Limitations](#limitations) before relying on it.
 
 ## Status
 
@@ -22,7 +64,9 @@ Everything below is built and tested: 224 unit and integration tests (including 
 | Sources: Hugging Face (any repo, plus search), the Ollama library, ModelScope, a plain link | `src/sources/`, `src/download.ts` |
 | File safety policy for repository files (safetensors header check, pickle and code refused) | `src/safety.ts` |
 | Repository snapshots (kind `"repo"`), the Hugging Face cache layout, upstream fallback | `src/manifest.ts`, `src/hfcache.ts`, `src/repos.ts`, `src/upstream.ts` |
-| macOS app for testers (Halo Catalog) | `desktop/` |
+| macOS app (Halo Catalog) | `desktop/` |
+| The same app as a server with a web interface (Docker) | `desktop/src/server/`, `Dockerfile` |
+| Indexer as a Docker image and a Linux package | `Dockerfile.indexer`, `docker/indexer/`, `scripts/package-indexer-linux.sh` |
 | GGUF pre-download check (split parts, adapters, projectors) from a range read | `src/ggufcheck.ts` |
 
 ### What `npm run mesh` proves
@@ -35,7 +79,9 @@ It runs on a local chain with two independent indexers and four Ollama installs:
 4. A goes offline, and consumer D still pulls the model from B alone.
 5. Both indexers independently challenge the seeders. B passes and counts as a seeder; offline A fails and doesn't.
 
-## How it works
+## How it works in detail
+
+The steps below follow a model kept in Ollama. Plain GGUF files and whole repositories work the same way; the sections after this one cover them.
 
 1. **Manifest.** `halo-share manifest <model>` reads the model from Ollama (`~/.ollama/models`). Ollama stores each file under its own SHA-256, so the files are already content-addressed. The command checks the file policy and signs a manifest with the operator wallet (EIP-712). Each manifest carries two hashes:
    - `filesId` covers only the file hashes. It is the model's identity: two operators with identical bytes get the same `filesId`.
@@ -292,7 +338,7 @@ To use it, add its address in the app's Settings, or in `HALO_MODELS_INDEXERS` f
 
 ## Limitations
 
-This is a proof of concept. Know these before you rely on it.
+This is early software. Know these before you rely on it.
 
 - **A match is not a safety review.** "Matches <source>" means the files are identical to the source the publisher named. It does not mean the source is the model's author, that the model is what its name says, or that it is safe to run. Nothing here inspects what a model does.
 - **A listing is permanent; a file is not.** Listings stay on Base. The files are available only while someone seeds them or the named source is online. A model nobody seeds, whose source is gone, can't be downloaded.
