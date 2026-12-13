@@ -113,7 +113,10 @@ test("gguf check: HTTP range reads ask only for new bytes, cope with servers tha
   assert.deepEqual(r.checked, []);
   assert.match(r.skipped[0]!.reason, /503/);
   const hanging: FetchImpl = (_u, init) => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("timeout"))));
-  const r2 = await checkGgufWeights([{ name: "x.gguf", size: big.length, prefix: httpPrefix(url, { fetchImpl: hanging, timeoutMs: 50 }) }]);
+  // (A real request keeps the process alive while it waits; this stand-in holds nothing open, and
+  // on Node 22 a timeout signal alone doesn't either.)
+  const alive = setInterval(() => {}, 20);
+  const r2 = await checkGgufWeights([{ name: "x.gguf", size: big.length, prefix: httpPrefix(url, { fetchImpl: hanging, timeoutMs: 50 }) }]).finally(() => clearInterval(alive));
   assert.match(r2.skipped[0]!.reason, /timeout/);
 
   // Not a GGUF at all: refused.
