@@ -139,6 +139,8 @@ export interface LocalModel {
   shareMessage: string | null;
   /** With shareState "error": the app tries again by itself, so a fixed cause heals without a restart. */
   shareRetrying?: boolean;
+  /** With shareState "sharing": files are served, but the catalog doesn't count this app as a seeder (an outside engine). */
+  shareUncounted?: boolean;
   /**
    * The source its files were confirmed against ("Hugging Face org/repo @ abc1234",
    * "the Ollama library (qwen:0.5b)"): remembered from the download, or found from where the files
@@ -674,6 +676,8 @@ export interface Reachability {
 
 export interface Activity {
   seeding: SeedingRow[];
+  /** Why sharing from here isn't counted as a seeder in the catalog (files are still served), or null. */
+  notCounted?: string | null;
   uploadedTotal: number;
   peersTotal: number;
   endpoint: string | null;

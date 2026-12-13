@@ -233,6 +233,21 @@ async function main() {
       assert.equal(await c.seedLinkDir(), join(work, "tx-data", "seed-links"));
       s3.downloadDir = dl;
 
+      // sharing through Transmission is served but never counted: said in plain words, not left looking healthy
+      const n = c3 as unknown as { notCountedReason(): string | null; seedProofs: Map<string, string> };
+      assert.equal(n.notCountedReason(), null, "nothing shared, nothing to say");
+      c.shares.set("s", { state: "sharing", message: null, filesId: null, infohashes: [] });
+      assert.match(n.notCountedReason() ?? "", /Transmission.*doesn't count you as a seeder.*Built-in/);
+      s3.engine = { kind: "builtin" };
+      assert.equal(n.notCountedReason(), null, "the built-in engine with no answer yet");
+      n.seedProofs.set("https://a.example", "failed");
+      assert.match(n.notCountedReason() ?? "", /couldn't confirm/);
+      n.seedProofs.set("https://b.example", "proven");
+      assert.equal(n.notCountedReason(), null, "one indexer that confirmed it is enough");
+      n.seedProofs.clear();
+      c.shares.delete("s");
+      s3.engine = { kind: "transmission", rpcUrl: "http://127.0.0.1:9/transmission/rpc" };
+
       let tries = 0;
       c.startSharing = async (_id, retry) => {
         tries++;

@@ -265,6 +265,9 @@ interface ShareEntry {
 
 /** Inside the download folder: the links an outside engine seeds through. Dot-named, so no model scan reads it. */
 const SEED_LINKS_FOLDER = ".halo-seed-links";
+/** Shown wherever sharing through Transmission is reported as working. */
+const NOT_COUNTED_WITH_TRANSMISSION =
+  "You are sharing through Transmission. People can download from you, but indexers can only confirm an address with the built-in engine, so the catalog doesn't count you as a seeder: a model only you share shows 0 seeders there. Switch to Built-in in Settings to be counted.";
 const SHARE_RETRY_MS = 30_000;
 const SHARE_RETRY_MAX_MS = 5 * 60_000;
 
@@ -346,6 +349,8 @@ export class Core {
   private hashCacheLoaded: Promise<unknown>;
   /** Where seeding links go with the built-in engine: this app's own data folder. */
   private readonly ownLinkDir: string;
+  /** Each indexer's latest answer to "is the announced address really this wallet's?". */
+  private seedProofs = new Map<string, "proven" | "pending" | "failed">();
   private shareRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>();
   private readonly recordsFile: string;
   private records = new Map<string, GgufRecord>();
@@ -766,6 +771,7 @@ export class Core {
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
         shareRetrying: share?.state === "error" && share.retrying === true,
+        shareUncounted: share?.state === "sharing" && this.opts.settings().engine.kind === "transmission",
       });
     }
     const { models } = await this.folderModels();
@@ -788,6 +794,7 @@ export class Core {
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
         shareRetrying: share?.state === "error" && share.retrying === true,
+        shareUncounted: share?.state === "sharing" && this.opts.settings().engine.kind === "transmission",
       });
     }
     for (const rm of (await this.folderModels()).repos) {
@@ -810,6 +817,7 @@ export class Core {
         shareState: share?.state ?? "off",
         shareMessage: share?.message ?? null,
         shareRetrying: share?.state === "error" && share.retrying === true,
+        shareUncounted: share?.state === "sharing" && this.opts.settings().engine.kind === "transmission",
       });
     }
     // Where each model came from (confirmed only), and whether its listing could gain its official source.
@@ -1558,6 +1566,7 @@ export class Core {
     await mapping?.close();
     this.reach = { ...this.reach, state: "unknown", routerOpened: false, checkedAt: null };
     for (const s of this.shares.values()) s.infohashes = [];
+    this.seedProofs.clear();
     if (e) await e.stop().catch(() => {});
   }
 
@@ -2195,7 +2204,11 @@ export class Core {
     if (!indexer || !endpoint || infohashes.length === 0) return;
     const signer = (await this.opts.signer()) as unknown as Signer;
     for (const claim of await buildSeedClaims(signer, endpoint, infohashes)) {
-      for (const r of await indexer.postSeeds(claim, (url) => this.engine?.proofToken?.(url))) if (!r.ok) this.log(`seed claim to ${r.url} failed: ${r.error}`);
+      for (const r of await indexer.postSeeds(claim, (url) => this.engine?.proofToken?.(url))) {
+        if (!r.ok) this.log(`seed claim to ${r.url} failed: ${r.error}`);
+        // Whether that indexer could confirm the announced address belongs to this wallet: only then is this app counted as a seeder.
+        else if (r.value?.accepted.length && r.value.proof) this.seedProofs.set(r.url, r.value.proof);
+      }
     }
     // Hand indexers the .torrent metadata of what we seed (only metadata, never the files), so
     // magnet and .torrent downloads from the catalog page can start without waiting on peers.
@@ -2207,6 +2220,20 @@ export class Core {
         for (const r of await indexer.postTorrent(buf).catch(() => [])) if (!r.ok) this.log(`torrent upload to ${r.url} failed: ${r.error}`);
       }
     }
+  }
+
+  /**
+   * Why sharing from here isn't counted as a seeder in the catalog, in plain words, or null when
+   * it is (or nothing is shared). Files are served either way; this is about being listed.
+   */
+  private notCountedReason(): string | null {
+    if (![...this.shares.values()].some((s) => s.state === "sharing")) return null;
+    if (this.opts.settings().engine.kind === "transmission") return NOT_COUNTED_WITH_TRANSMISSION;
+    const answers = [...this.seedProofs.values()];
+    if (answers.length > 0 && answers.every((a) => a === "failed")) {
+      return "Indexers couldn't confirm that the address you announce is yours, so the catalog doesn't count you as a seeder yet. People who find you another way can still download from you. Check the connection status above.";
+    }
+    return null;
   }
 
   sharingSummary(): { models: number; peers: number } {
@@ -2951,6 +2978,7 @@ export class Core {
     }
     return {
       seeding,
+      notCounted: this.notCountedReason(),
       uploadedTotal: stats.uploaded,
       peersTotal: stats.peers,
       endpoint: this.announcedEndpoint(),

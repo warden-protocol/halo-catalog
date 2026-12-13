@@ -33,6 +33,11 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
         </Notice>
       ))}
       {data && sharing > 0 && <ReachPanel reach={data.reach} />}
+      {data?.notCounted && (
+        <Notice tone="warn">
+          <span data-not-counted>{data.notCounted}</span>
+        </Notice>
+      )}
 
       <NetPanel active={active.length} totalLeft={totalLeft} />
 
