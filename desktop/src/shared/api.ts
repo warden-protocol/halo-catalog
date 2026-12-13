@@ -436,6 +436,26 @@ export interface DownloadStatus {
   etaSeconds?: number | null;
   /** True when the download can be stopped from the Downloads screen. */
   cancellable?: boolean;
+  /** Whether these files are in the catalog, and whether anyone is sharing them now. Absent until asked. */
+  catalog?: DownloadCatalogStatus;
+}
+
+/**
+ * What the indexers say about a download's files:
+ *   "listed"    a listing has these files (`seeders` people are sharing them now);
+ *   "unlisted"  no listing has them;
+ *   "unknown"   couldn't tell: no indexer answered.
+ */
+export interface DownloadCatalogStatus {
+  state: "listed" | "unlisted" | "unknown";
+  seeders?: number;
+  /** People who say they are sharing it but haven't been checked yet. */
+  claimedSeeders?: number;
+  /** The listing, when listed. */
+  filesId?: string;
+  name?: string;
+  /** Epoch ms. */
+  checkedAt: number;
 }
 
 /** Live network totals for the Downloads screen and the sidebar meter. */

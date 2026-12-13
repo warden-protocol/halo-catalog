@@ -169,7 +169,13 @@ export function App() {
             onOpenedLink={() => setLinkedModel(null)}
           />
         )}
-        {tab === "downloads" && <DownloadsScreen onOpenModels={() => setTab("models")} />}
+        {tab === "downloads" && <DownloadsScreen
+            onOpenModels={() => setTab("models")}
+            onOpenModel={(id) => {
+              setTabState("discover");
+              setLinkedModel(id);
+            }}
+          />}
         {tab === "activity" && <ActivityScreen />}
         {tab === "settings" && <SettingsScreen wallet={wallet} />}
         </ErrorBoundary>

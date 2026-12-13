@@ -21,7 +21,7 @@ const PHASE_LABEL: Record<DownloadStatus["phase"], string> = {
   error: "Stopped",
 };
 
-export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) {
+export function DownloadsScreen({ onOpenModels, onOpenModel }: { onOpenModels: () => void; onOpenModel?: (filesId: string) => void }) {
   const { list, clear } = useDownloads();
   const { stats, history, peakDown, peakUp } = useTransferStats();
   const active = list.filter(isActive);
@@ -83,7 +83,7 @@ export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) 
       {active.length === 0 && <p className="muted small">Nothing downloading. Get a model from Hugging Face, the Ollama library or other people and it shows up here.</p>}
       <ul className="list">
         {active.map((d) => (
-          <DownloadRow key={d.filesId} d={d} />
+          <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} />
         ))}
       </ul>
 
@@ -98,14 +98,14 @@ export function DownloadsScreen({ onOpenModels }: { onOpenModels: () => void }) 
       {finished.length === 0 && <Empty title="No finished downloads yet">Completed and stopped downloads from this session appear here.</Empty>}
       <ul className="list">
         {finished.map((d) => (
-          <DownloadRow key={d.filesId} d={d} onOpenModels={onOpenModels} />
+          <DownloadRow key={d.filesId} d={d} onOpenModels={onOpenModels} onOpenModel={onOpenModel} />
         ))}
       </ul>
     </section>
   );
 }
 
-function DownloadRow({ d, onOpenModels }: { d: DownloadStatus; onOpenModels?: () => void }) {
+function DownloadRow({ d, onOpenModels, onOpenModel }: { d: DownloadStatus; onOpenModels?: () => void; onOpenModel?: (filesId: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const running = isActive(d);
@@ -143,6 +143,7 @@ function DownloadRow({ d, onOpenModels }: { d: DownloadStatus; onOpenModels?: ()
           {details.join(" · ")}
           {d.destination ? ` · to ${d.destination}` : ""}
         </div>
+        <CatalogLine d={d} onOpenModel={onOpenModel} />
         {d.phase === "error" && d.message && d.message !== "Cancelled" && <div className="small err">{d.message}</div>}
         {d.phase === "done" && d.message && <div className="small muted">{d.message}</div>}
         {d.warning && <Notice tone="warn">{d.warning}</Notice>}
@@ -176,6 +177,44 @@ function DownloadRow({ d, onOpenModels }: { d: DownloadStatus; onOpenModels?: ()
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * Is this download in the catalog, and is anyone sharing it now? In words: a download from a
+ * source may be new to the catalog, or listed with nobody sharing it any more.
+ */
+export function catalogText(d: Pick<DownloadStatus, "catalog" | "source" | "phase" | "name">): { text: string; on: boolean } | null {
+  const c = d.catalog;
+  if (!c || c.state === "unknown") return null;
+  const done = d.phase === "done";
+  if (c.state === "unlisted") {
+    if (d.source === "peers") return null;
+    if (d.phase === "error") return { text: "Not in the catalog yet.", on: false };
+    return { text: done ? "Not in the catalog yet. Share it to be the first." : "Not in the catalog yet. You can be the first to share it when it finishes.", on: false };
+  }
+  const as = c.name && c.name !== d.name ? ` as ${c.name}` : "";
+  if (c.seeders === undefined) return { text: `In the catalog${as}`, on: false };
+  if (c.seeders > 0) return { text: `In the catalog${as} · ${c.seeders} ${c.seeders === 1 ? "person is" : "people are"} sharing it now`, on: true };
+  const claimed = c.claimedSeeders ?? 0;
+  if (claimed > 0) return { text: `In the catalog${as} · ${claimed} ${claimed === 1 ? "person says they are" : "people say they are"} sharing it (not checked yet)`, on: false };
+  const ask = d.source === "peers" || d.phase === "error" ? "" : done ? " Share it to make it available again." : " Share it when it finishes to make it available again.";
+  return { text: `In the catalog${as}, but nobody is sharing it right now.${ask}`, on: false };
+}
+
+function CatalogLine({ d, onOpenModel }: { d: DownloadStatus; onOpenModel?: (filesId: string) => void }) {
+  const t = catalogText(d);
+  if (!t) return null;
+  const id = d.catalog?.state === "listed" ? d.catalog.filesId : undefined;
+  return (
+    <div className="download-catalog small" data-catalog={d.catalog?.state}>
+      <span className={t.on ? "seeders-on" : "muted"}>{t.text}</span>
+      {id && onOpenModel && d.source !== "peers" && (
+        <button type="button" className="link" onClick={() => onOpenModel(id)}>
+          See it in the catalog
+        </button>
+      )}
+    </div>
   );
 }
 

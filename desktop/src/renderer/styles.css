@@ -1487,6 +1487,12 @@ details summary {
 .seeders-on {
   color: var(--action);
 }
+.download-catalog {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 3px;
+}
 .model-row-progress .progress {
   height: 4px;
 }
