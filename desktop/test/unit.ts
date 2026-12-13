@@ -231,6 +231,50 @@ async function main() {
     settings.indexers = [];
   });
 
+  await check("downloads: a download's files are looked up in the catalog (listed with or without people sharing, not listed, can't tell)", async () => {
+    const { createServer } = await import("node:http");
+    const sha = (c: string) => c.repeat(32);
+    const id = (c: string) => `0x${c.repeat(32)}`;
+    const match = (file: string, filesId: string, revoked = false) => ({ sha256: file, filesId, manifestHash: filesId.replace("0x", "0x9").slice(0, 66), name: `m-${filesId.slice(2, 4)}`, kind: "files", publisher: B, path: "m.gguf", revoked });
+    const files: Record<string, unknown[]> = {
+      [sha("1a")]: [match(sha("1a"), id("a1")), match(sha("1a"), id("a2"))],
+      [sha("2b")]: [match(sha("2b"), id("b1"))],
+      [sha("3c")]: [match(sha("3c"), id("c1"), true)],
+      [sha("4d")]: [],
+    };
+    const seeders: Record<string, number> = { [id("a1")]: 0, [id("a2")]: 3, [id("b1")]: 0 };
+    const server = createServer((req, res) => {
+      const json = (code: number, body: unknown) => void res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+      const f = /^\/files\/([0-9a-f]{64})$/.exec(req.url ?? "");
+      if (f) return json(200, files[f[1]!] ?? []);
+      const m = /^\/models\/(0x[0-9a-f]{64})$/.exec(req.url ?? "");
+      if (m && m[1]! in seeders) {
+        const entry = { filesId: m[1], name: `m-${m[1]!.slice(2, 4)}`, license: "mit", licenseRedistributable: true, totalSize: 1, manifestHash: id("9"), publishers: [B], attesters: [B], upstreamVerified: null, seeders: seeders[m[1]!], claimedSeeders: m[1] === id("b1") ? 2 : 0 };
+        return json(200, { entry, manifests: [], seeders: [], torrents: [] });
+      }
+      json(404, { error: "unknown model" });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    settings.indexers = [`http://127.0.0.1:${(server.address() as { port: number }).port}`];
+    const ask = (key: { filesId: string } | { sha256: string }) => (core as unknown as { catalogStatus(k: unknown): Promise<{ state: string; seeders?: number; claimedSeeders?: number; filesId?: string; name?: string }> }).catalogStatus(key);
+    try {
+      // The same file in two listings: the one people are sharing is shown.
+      const shared = await ask({ sha256: sha("1a") });
+      assert.deepEqual([shared.state, shared.seeders, shared.filesId], ["listed", 3, id("a2")]);
+      const quiet = await ask({ sha256: sha("2b") });
+      assert.deepEqual([quiet.state, quiet.seeders, quiet.claimedSeeders], ["listed", 0, 2]);
+      assert.equal((await ask({ sha256: sha("3c") })).state, "unlisted", "a revoked listing doesn't count");
+      assert.equal((await ask({ sha256: sha("4d") })).state, "unlisted");
+      assert.deepEqual([(await ask({ filesId: id("b1") })).state, (await ask({ filesId: id("ee") })).state], ["listed", "unlisted"]);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    // No indexer answers: that is "can't tell", never "not in the catalog".
+    await assert.rejects(ask({ sha256: sha("5e") }));
+    settings.indexers = [];
+    assert.equal((await ask({ sha256: sha("5e") })).state, "unknown");
+  });
+
   await check("add-source: an unknown model id is an error, not a quiet success", async () => {
     for (const id of ["no-such-model:latest", "gguf:/nowhere/x.gguf", "repo:/nowhere"]) {
       const r = await core.addSource(id).then(() => "resolved", (e: Error) => e.message);

@@ -131,6 +131,7 @@ import type {
   SourceListingView,
   SourceLookupRequest,
   TransferStats,
+  DownloadCatalogStatus,
   TransferSample,
   VouchStatus,
   VouchView,
@@ -207,6 +208,11 @@ type ShareSource =
   | { kind: "ollama"; id: string; name: string; size: number }
   | { kind: "files"; id: string; name: string; installName: string; size: number; upstream?: GgufUpstream; folder?: LocalGgufModel; record?: GgufRecord }
   | { kind: "repo"; id: string; name: string; size: number; upstream?: RepoUpstream; repo: LocalRepoModel };
+
+/** A download's "in the catalog? anyone sharing?" answer is asked again after this long. */
+const CATALOG_STATUS_MAX_AGE_MS = 60_000;
+/** Only the most recent downloads are brought up to date when the Downloads screen opens. */
+const CATALOG_STATUS_ROWS = 30;
 
 /** Re-send .torrent files to indexers every this many seed-claim rounds (indexers may restart empty). */
 const TORRENT_RESEND_ROUNDS = 6;
@@ -285,6 +291,10 @@ export class Core {
   private abortById = new Map<string, AbortController>();
   private uploadSample: { at: number; bytes: number; rate: number } | null = null;
   private announceTimer: NodeJS.Timeout | null = null;
+  /** What to ask the indexers about each download (a listing id, or the hash of its largest file), and the last answer. */
+  private catalogKeyById = new Map<string, { filesId: string } | { sha256: string }>();
+  private catalogById = new Map<string, DownloadCatalogStatus>();
+  private catalogAsking = new Set<string>();
   /** One speed sample a second for the Downloads graph, kept here so it outlives the screen. */
   private transferHistory: TransferSample[] = [];
   private transferPeaks = { down: 0, up: 0 };
@@ -2115,7 +2125,65 @@ export class Core {
   // ── Downloads ───────────────────────────────────────────────────────────
 
   downloads(): DownloadStatus[] {
+    // Opening the Downloads screen brings "is anyone sharing it now?" up to date for what it shows.
+    for (const id of [...this.downloadsById.keys()].slice(-CATALOG_STATUS_ROWS)) void this.refreshCatalogStatus(id);
     return [...this.downloadsById.values()];
+  }
+
+  /**
+   * Start telling a download's row whether its files are in the catalog. `key` is the listing it
+   * comes from, or the files the source says it has (the largest one with a hash is looked up).
+   */
+  private watchCatalogStatus(id: string, key: { filesId: string } | { files: Array<{ sha256: string | null; size: number | null }> }): void {
+    if ("filesId" in key) this.catalogKeyById.set(id, { filesId: key.filesId });
+    else {
+      const hashed = key.files.filter((f): f is { sha256: string; size: number | null } => typeof f.sha256 === "string" && /^[0-9a-f]{64}$/i.test(f.sha256));
+      const largest = hashed.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0];
+      if (!largest) return;
+      this.catalogKeyById.set(id, { sha256: largest.sha256.toLowerCase() });
+    }
+    void this.refreshCatalogStatus(id, true);
+  }
+
+  /** Ask the indexers again when the last answer is older than a minute (or `force`), and tell the row. */
+  private async refreshCatalogStatus(id: string, force = false): Promise<void> {
+    const key = this.catalogKeyById.get(id);
+    if (!key || this.catalogAsking.has(id) || this.stopped) return;
+    const prev = this.catalogById.get(id);
+    if (!force && prev && Date.now() - prev.checkedAt < CATALOG_STATUS_MAX_AGE_MS) return;
+    this.catalogAsking.add(id);
+    try {
+      const status = await this.catalogStatus(key).catch((): DownloadCatalogStatus => ({ state: "unknown", checkedAt: Date.now() }));
+      // An indexer that can't be reached right now doesn't erase what was known a minute ago.
+      const next = status.state === "unknown" && prev && prev.state !== "unknown" ? { ...prev, checkedAt: Date.now() } : status;
+      this.catalogById.set(id, next);
+      const d = this.downloadsById.get(id);
+      if (d && !this.stopped) {
+        const out = { ...d, catalog: next };
+        this.downloadsById.set(id, out);
+        this.opts.onDownload(out);
+      }
+    } finally {
+      this.catalogAsking.delete(id);
+    }
+  }
+
+  private async catalogStatus(key: { filesId: string } | { sha256: string }): Promise<DownloadCatalogStatus> {
+    const indexer = this.indexer();
+    const checkedAt = Date.now();
+    if (!indexer) return { state: "unknown", checkedAt };
+    if ("filesId" in key) {
+      const detail = await this.detail(key.filesId, CATALOG_STATUS_MAX_AGE_MS / 2);
+      if (!detail) return { state: "unlisted", checkedAt };
+      return { state: "listed", seeders: detail.entry.seeders, claimedSeeders: detail.entry.claimedSeeders ?? 0, filesId: detail.entry.filesId, name: detail.entry.name, checkedAt };
+    }
+    const ids = [...new Set((await indexer.files(key.sha256)).filter((m) => !m.revoked).map((m) => m.filesId))].slice(0, 4);
+    if (ids.length === 0) return { state: "unlisted", checkedAt };
+    // The same file can be in several listings: show the one with the most people sharing.
+    const details = (await Promise.all(ids.map((f) => this.detail(f, CATALOG_STATUS_MAX_AGE_MS / 2).catch(() => null)))).filter((d) => d !== null);
+    const best = details.sort((a, b) => b.entry.seeders - a.entry.seeders || (b.entry.claimedSeeders ?? 0) - (a.entry.claimedSeeders ?? 0))[0];
+    if (!best) return { state: "listed", filesId: ids[0]!, checkedAt };
+    return { state: "listed", seeders: best.entry.seeders, claimedSeeders: best.entry.claimedSeeders ?? 0, filesId: best.entry.filesId, name: best.entry.name, checkedAt };
   }
 
   private emitDownload(s: DownloadStatus) {
@@ -2141,6 +2209,7 @@ export class Core {
       speed,
       etaSeconds: speed > 1024 && left > 0 ? Math.round(left / speed) : null,
       cancellable: !finished && this.abortById.has(s.filesId),
+      ...(this.catalogById.has(s.filesId) ? { catalog: this.catalogById.get(s.filesId)! } : {}),
       ...(finished ? { finishedAt: s.finishedAt ?? prev?.finishedAt ?? now } : { finishedAt: undefined }),
     };
     if (finished) {
@@ -2149,6 +2218,8 @@ export class Core {
     }
     this.downloadsById.set(s.filesId, out);
     this.opts.onDownload(out);
+    // While it runs the answer is kept at most a minute old; when it ends it is asked once more.
+    void this.refreshCatalogStatus(s.filesId, finished && prev?.phase !== s.phase);
   }
 
   /** Add this second's speeds to the graph's history (also called by tests). */
@@ -2243,6 +2314,7 @@ export class Core {
       emit({ phase: "error", message: "Add an indexer in Settings first." });
       return;
     }
+    this.watchCatalogStatus(filesId, { filesId });
     void (async () => {
       try {
         const fetched = await this.detail(filesId, 10_000);
@@ -2368,6 +2440,7 @@ export class Core {
       this.emitDownload(last);
     };
     emit({});
+    this.watchCatalogStatus(key, { files: model.files });
     void (async () => {
       try {
         const target: InstallTarget = toFolder ? { kind: "folder", dir: toFolder } : { kind: "ollama", root: this.root };
@@ -2478,6 +2551,7 @@ export class Core {
       this.emitDownload(last);
     };
     emit({});
+    this.watchCatalogStatus(id, { files: option.files });
     void (async () => {
       try {
         const target: InstallTarget =
@@ -2493,6 +2567,8 @@ export class Core {
         // whatever folder it ends up in, so sharing it later names that release.
         const source = option.kind === "ollama" ? listing.ollamaUpstream : option.kind === "snapshot" ? listing.repoUpstream : option.kind === "gguf" ? listing.ggufUpstream : undefined;
         await this.rememberSource(r.files, source);
+        // A source that gave no hashes up front (a plain link): the files have them now.
+        if (!this.catalogKeyById.has(id)) this.watchCatalogStatus(id, { files: r.files });
         let shareId: string | undefined;
         const s = r.share;
         if (s.kind === "ollama") {
