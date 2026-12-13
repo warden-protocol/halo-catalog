@@ -1,6 +1,6 @@
 # Threat model
 
-What Halo Catalog protects, from whom, by which check, and what it does not protect. This is a proof of concept on Base mainnet; it has had one hostile review and one security audit, both by the project itself, and no external audit.
+What Halo Catalog protects, from whom, by which check, and what it does not protect. This is early software on Base mainnet; it has had one hostile review and one security audit, both by the project itself, and no external audit.
 
 ## What is worth protecting
 

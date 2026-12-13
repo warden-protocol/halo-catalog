@@ -100,4 +100,4 @@ In `desktop/`:
 
 Test runs use temp folders they remove afterwards, never the real profile, the real keychain items or `~/Halo/Catalog`, and never register themselves for `halo-catalog://` links.
 
-Auto-update (electron-updater) is out of scope for this proof of concept.
+Auto-update (electron-updater) is not built yet.
