@@ -222,12 +222,12 @@ docker run -d --name halo-catalog --restart unless-stopped \
   -e HALO_MODELS_INDEXERS='https://<an indexer>' \
   -e HALO_MODELS_REGISTRY='0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a' \
   -e PUID=$(id -u) -e PGID=$(id -g) \
-  -p 8080:8080 -p 6881:6881/tcp -p 6881:6881/udp \
+  -p 8780:8780 -p 16881:16881/tcp -p 16881:16881/udp \
   -v halo-data:/data -v /srv/models:/models \
   halo-catalog
 ```
 
-Then open `http://<the machine>:8080` and sign in. `docker-compose.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`.
+Then open `http://<the machine>:8780` and sign in. `docker-compose.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`.
 
 | Setting | What it is |
 |---|---|
@@ -237,15 +237,17 @@ Then open `http://<the machine>:8080` and sign in. `docker-compose.example.yml` 
 | `/data` | The wallet, settings and state. Small. Back it up, or note the wallet's backup from Settings |
 | `/models` | Where models are downloaded and shared from. Hugging Face cache downloads go to `/models/.cache/huggingface` and Ollama-format models to `/models/ollama` (`HF_HOME`, `OLLAMA_MODELS`) |
 | `HALO_CATALOG_FOLDERS` | More folders the interface may use, separated by `:` (mount them too): an existing Ollama models folder, a Hugging Face cache |
-| `8080` | The web interface (`HALO_CATALOG_PORT`) |
-| `6881` TCP and UDP | Sharing. Forward it on your router to this machine so people outside your network can download from you |
+| `8780` | The web interface (`HALO_CATALOG_PORT`) |
+| `16881` TCP and UDP | Sharing (`HALO_CATALOG_SHARE_PORT`). Forward it on your router to this machine so people outside your network can download from you. The port inside the container, the published port and the forwarded port must be the same number, because it is the one announced to peers: to change it, change all three |
 
 What is different from the Mac app:
 
 - **Folders are typed, not picked**, and only folders inside `/models` or `HALO_CATALOG_FOLDERS` are accepted.
 - **Anything the wallet signs is confirmed with the password** (a first publish, adding a source, a vouch, showing the wallet's backup), in the page. With no page open, nothing is signed.
-- **The interface is served over plain HTTP.** On your own network that is usually fine. To reach it from outside, put it behind a reverse proxy with HTTPS; never expose port 8080 to the internet as it is. The wallet's backup is shown in the browser, so only ask for it over HTTPS or on a network you trust.
+- **The interface is served over plain HTTP.** On your own network that is usually fine. To reach it from outside, put it behind a reverse proxy with HTTPS; never expose port 8780 to the internet as it is. The wallet's backup is shown in the browser, so only ask for it over HTTPS or on a network you trust.
 - **One password, one user.** Whoever knows it can use the wallet. Sessions end when the server restarts.
+
+**Ports.** The defaults (8780 for the interface, 16881 for sharing, 8790 for an indexer) were chosen to stay clear of what a home server usually runs: 8080 is qBittorrent's and many other interfaces', and 6881 is the usual BitTorrent port. The Mac app keeps 6881.
 
 `cd desktop && npm run server` runs the same thing without Docker (Node 22; set the same variables, and `HALO_CATALOG_DATA` / `HALO_CATALOG_MODELS` to folders of yours).
 

@@ -1,10 +1,10 @@
-# Halo Catalog as a server: the web interface on port 8080, sharing on port 6881.
+# Halo Catalog as a server: the web interface on port 8780, sharing on port 16881.
 #
 #   docker build -t halo-catalog .
 #   docker run -d --name halo-catalog \
 #     -e HALO_CATALOG_PASSWORD='choose-a-long-password' \
 #     -e HALO_MODELS_INDEXERS='https://<an indexer>' \
-#     -p 8080:8080 -p 6881:6881/tcp -p 6881:6881/udp \
+#     -p 8780:8780 -p 16881:16881/tcp -p 16881:16881/udp \
 #     -e PUID=$(id -u) -e PGID=$(id -g) \
 #     -v halo-data:/data -v /path/to/models:/models \
 #     halo-catalog
@@ -43,7 +43,8 @@ ENV NODE_ENV=production \
     HOME=/data \
     HALO_CATALOG_DATA=/data \
     HALO_CATALOG_MODELS=/models \
-    HALO_CATALOG_PORT=8080 \
+    HALO_CATALOG_PORT=8780 \
+    HALO_CATALOG_SHARE_PORT=16881 \
     HF_HOME=/models/.cache/huggingface \
     OLLAMA_MODELS=/models/ollama
 WORKDIR /app
@@ -55,8 +56,8 @@ RUN mkdir -p /data /models && chown node:node /data /models
 # The entrypoint drops root at once: the server runs as PUID:PGID (default 1000:1000), so the
 # files it writes in a mounted models folder belong to you. `--user` works too.
 VOLUME ["/data", "/models"]
-EXPOSE 8080 6881/tcp 6881/udp
+EXPOSE 8780 16881/tcp 16881/udp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.HALO_CATALOG_PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.HALO_CATALOG_PORT||8780)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 ENTRYPOINT ["halo-entrypoint"]
 CMD ["node", "dist-server/server/index.mjs"]

@@ -39,6 +39,14 @@ export function defaultDownloadDir(): string {
   return env && isAbsolute(env) ? normalize(env) : join(homedir(), "Halo", "Catalog");
 }
 
+/** The server build's default sharing port (HALO_CATALOG_SHARE_PORT); what is saved in Settings wins. */
+export function sharePort(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1024 || n > 65535) throw new Error("HALO_CATALOG_SHARE_PORT must be a port number from 1024 to 65535.");
+  return n;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   indexers: pick(process.env.HALO_MODELS_INDEXERS, built.indexers, "")
     .split(",")
@@ -47,7 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rpcUrl: pick(process.env.HALO_MODELS_RPC, built.rpc, FALLBACK_RPC),
   registry: pick(process.env.HALO_MODELS_REGISTRY, built.registry, ""),
   engine: { kind: "builtin" },
-  listenPort: 6881,
+  listenPort: sharePort(process.env.HALO_CATALOG_SHARE_PORT) ?? 6881,
   advertiseHost: "",
   startAtLogin: false,
   shared: [],

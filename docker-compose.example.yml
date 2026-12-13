@@ -1,5 +1,5 @@
 # Halo Catalog on a home server. Copy to docker-compose.yml, set the three values marked below, then:
-#   docker compose up -d        and open http://<this machine>:8080
+#   docker compose up -d        and open http://<this machine>:8780
 services:
   halo-catalog:
     build: .
@@ -20,9 +20,9 @@ services:
       # Publishers whose models count as verified, "0xaddress:label", separated by commas.
       # HALO_MODELS_TRUSTED: ""
     ports:
-      - "8080:8080" # the web interface
-      - "6881:6881/tcp" # sharing: forward this port on your router to this machine
-      - "6881:6881/udp"
+      - "8780:8780" # the web interface
+      - "16881:16881/tcp" # sharing: forward this port on your router to this machine
+      - "16881:16881/udp"
     volumes:
       - halo-data:/data # wallet, settings
       # 3. Where models are kept and shared from. Must be writable by the PUID above.

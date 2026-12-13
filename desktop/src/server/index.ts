@@ -27,7 +27,9 @@ import { PasswordVault } from "./vault.js";
  *   HALO_CATALOG_DATA            where the wallet, settings and state live           (default /data)
  *   HALO_CATALOG_MODELS          where models are downloaded and shared from         (default /models)
  *   HALO_CATALOG_FOLDERS         more folders the interface may use, separated by ":" (optional)
- *   HALO_CATALOG_PORT / _HOST    where the web interface listens                     (default 8080, 0.0.0.0)
+ *   HALO_CATALOG_PORT / _HOST    where the web interface listens                     (default 8780, 0.0.0.0)
+ *   HALO_CATALOG_SHARE_PORT      the port models are shared on, until Settings says otherwise (default 6881;
+ *                                16881 in the Docker image)
  *   HALO_MODELS_INDEXERS, HALO_MODELS_REGISTRY, HALO_MODELS_RPC, HALO_MODELS_TRUSTED
  *                                the catalog to use, as in the Mac app
  *
@@ -71,7 +73,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
   const password = (file ? readFileSync(file, "utf8").replace(/\r?\n$/, "") : env.HALO_CATALOG_PASSWORD) ?? "";
   if (password.length < 8) throw new Error("Set HALO_CATALOG_PASSWORD (at least 8 characters): it protects the web interface and seals this server's wallet.");
   const abs = (v: string | undefined, fallback: string) => (v && isAbsolute(v.trim()) ? normalize(v.trim()) : fallback);
-  const port = Number(env.HALO_CATALOG_PORT ?? 8080);
+  const port = Number(env.HALO_CATALOG_PORT ?? 8780);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("HALO_CATALOG_PORT must be a port number.");
   return {
     password,
