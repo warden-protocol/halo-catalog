@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the indexer with the Node that came in this folder. Options: ./halo-indexer --help
+# Runs the indexer with the Node that came in this folder. Options: ./halo-catalog-indexer --help
 self="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 here="$(cd "$(dirname "$self")" && pwd)"
 exec "$here/bin/node" "$here/app/dist/cli.js" indexer "$@"

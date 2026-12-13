@@ -4,11 +4,11 @@
 # It reads the registry's events from Base and rebuilds the same catalog every other indexer
 # has. Nothing is copied from other indexers unless you ask for a snapshot below.
 services:
-  halo-indexer:
+  halo-catalog-indexer:
     build:
       context: .
       dockerfile: Dockerfile.indexer
-    # image: <your registry>/halo-indexer:latest
+    # image: <your registry>/halo-catalog-indexer:latest
     restart: unless-stopped
     environment:
       # 1. A Base JSON-RPC endpoint. Reading from the registry's first block needs one that
@@ -27,10 +27,10 @@ services:
     ports:
       - "8790:8790"
     volumes:
-      - halo-indexer-data:/data # the catalog database; safe to delete, it is rebuilt from Base
+      - halo-catalog-indexer-data:/data # the catalog database; safe to delete, it is rebuilt from Base
 
   # The app next to it, using your indexer first and a public one to compare against:
   #   in docker-compose.example.yml set
-  #   HALO_MODELS_INDEXERS: "http://halo-indexer:8790,https://<another indexer>"
+  #   HALO_MODELS_INDEXERS: "http://halo-catalog-indexer:8790,https://<another indexer>"
 volumes:
-  halo-indexer-data:
+  halo-catalog-indexer-data:

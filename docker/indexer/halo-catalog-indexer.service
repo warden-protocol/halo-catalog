@@ -5,13 +5,13 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-EnvironmentFile=/etc/halo-indexer.env
-ExecStart=/opt/halo-indexer/halo-indexer
+EnvironmentFile=/etc/halo-catalog-indexer.env
+ExecStart=/opt/halo-catalog-indexer/halo-catalog-indexer
 Restart=on-failure
 RestartSec=5
 DynamicUser=yes
-StateDirectory=halo-indexer
-WorkingDirectory=/var/lib/halo-indexer
+StateDirectory=halo-catalog-indexer
+WorkingDirectory=/var/lib/halo-catalog-indexer
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
