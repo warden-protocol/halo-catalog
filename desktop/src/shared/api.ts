@@ -639,6 +639,36 @@ export interface SeedingRow {
   uploaded: number;
   peers: number;
   state: ShareState;
+  /** Of the connected peers: how many already have the whole file, and how many are downloading it. */
+  seeds?: number;
+  downloaders?: number;
+  /** Peers heard of on the BitTorrent network for these files since the app started, connected or not (built-in engine). */
+  known?: number;
+}
+
+/**
+ * Someone this app is connected to for a model it shares: any BitTorrent client, not only Halo
+ * Catalog. The address is shortened before it leaves the main process.
+ */
+export interface PeerRow {
+  /** Stable for the list: never an address. */
+  id: string;
+  model: string;
+  /** "203.0.113.x": enough to tell peers apart, not enough to find one. */
+  address: string;
+  /** "Transmission 4.1.4", or "" when the client doesn't say. */
+  client: string;
+  /** Runs this project's app or command line. */
+  halo: boolean;
+  /** How much of the file it has, 0 to 1, or null. */
+  progress: number | null;
+  /** Bytes sent to it this session. */
+  uploaded: number;
+  /** Bytes per second now (0 when no longer connected). */
+  uploadSpeed: number;
+  connected: boolean;
+  /** When it was last seen connected (ms). */
+  lastSeen: number;
 }
 
 /** This wallet's results among the spot checks the indexer lists (its most recent ones). */
@@ -674,6 +704,8 @@ export interface Reachability {
 
 export interface Activity {
   seeding: SeedingRow[];
+  /** Connected peers first, then the ones seen earlier this session that were sent something. */
+  peers?: PeerRow[];
   uploadedTotal: number;
   peersTotal: number;
   endpoint: string | null;

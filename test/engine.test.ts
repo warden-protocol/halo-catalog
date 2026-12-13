@@ -311,3 +311,17 @@ test("an indexer asking an older seeder (which sent no token) still gets its pro
     await old.stop();
   }
 });
+
+test("peer ids: the client is named when the id follows the usual form, and never guessed", async () => {
+  const { clientFromPeerId } = await import("../src/engine/peerid.js");
+  const id = (prefix: string) => Buffer.concat([Buffer.from(prefix, "latin1"), randomBytes(20 - prefix.length)]);
+  assert.equal(clientFromPeerId(id("-TR4140-")), "Transmission 4.1.4");
+  assert.equal(clientFromPeerId(id("-TR3000-")), "Transmission 3.00");
+  assert.equal(clientFromPeerId(id("-qB4650-")), "qBittorrent 4.6.5");
+  assert.equal(clientFromPeerId(id("-WW0208-").toString("hex")), "WebTorrent 2.8");
+  assert.equal(clientFromPeerId(id("-DE13F0-")), "Deluge");
+  assert.equal(clientFromPeerId(id("-ZZ1234-")), "", "an unknown client stays unnamed");
+  assert.equal(clientFromPeerId(id("M7-10-5--")), "");
+  assert.equal(clientFromPeerId(randomBytes(3)), "");
+  assert.equal(clientFromPeerId(null), "");
+});

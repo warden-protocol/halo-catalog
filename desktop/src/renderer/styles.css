@@ -2537,3 +2537,9 @@ details summary {
     min-height: 36px;
   }
 }
+
+/* Peers connected for the models shared from here. */
+.peer-row .row-title { gap: 10px; align-items: baseline; }
+.peer-client { font-weight: 600; }
+.peer-row .row-sub { font-variant-numeric: tabular-nums; }
+.peer-gone { opacity: 0.6; }

@@ -27,7 +27,7 @@ import {
   torrentForFile,
   type SeedableModel,
 } from "../../../src/commands/seed.js";
-import { createEngine, type DownloadOptions, type TorrentEngine } from "../../../src/engine/index.js";
+import { createEngine, type DownloadOptions, type PeerInfo, type TorrentEngine } from "../../../src/engine/index.js";
 import { httpDownloadLimiter } from "../../../src/throttle.js";
 import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFolder, type LocalGgufModel } from "../../../src/folders.js";
 import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
@@ -123,6 +123,7 @@ import type {
   HfSearchView,
   HfListingView,
   LocalModel,
+  PeerRow,
   OllamaStatus,
   Reachability,
   Settings,
@@ -266,6 +267,20 @@ interface ShareEntry {
 /** Inside the download folder: the links an outside engine seeds through. Dot-named, so no model scan reads it. */
 const SEED_LINKS_FOLDER = ".halo-seed-links";
 const SHARE_RETRY_MS = 30_000;
+const PEER_SAMPLE_MS = 5000;
+/** A peer that left is still listed this long, when something was sent to it. */
+const PEER_LOG_KEEP_MS = 6 * 3600 * 1000;
+const PEER_LOG_MAX = 500;
+const PEER_ROWS_MAX = 100;
+
+/** "203.0.113.x" or "2001:db8:1:…": tells peers apart on the screen without publishing where one is. */
+function shortAddress(address: string): string {
+  const host = address.replace(/:\d+$/, "").replace(/^\[|\]$/g, "").replace(/^::ffff:/i, "");
+  const v4 = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(host);
+  if (v4) return `${v4[1]}.x`;
+  const groups = host.split(":").filter(Boolean);
+  return groups.length ? `${groups.slice(0, 3).join(":")}:…` : "unknown";
+}
 const SHARE_RETRY_MAX_MS = 5 * 60_000;
 
 /** Gas a publish needs, generously: the manifest JSON goes on-chain as calldata. */
@@ -346,6 +361,11 @@ export class Core {
   private hashCacheLoaded: Promise<unknown>;
   /** Where seeding links go with the built-in engine: this app's own data folder. */
   private readonly ownLinkDir: string;
+  private peerLog = new Map<string, PeerInfo & { id: string; uploaded: number; connected: boolean; lastSeen: number }>();
+  private peerSeq = 0;
+  private peersSampledAt = 0;
+  private samplingPeers = false;
+  private peerTimer: ReturnType<typeof setInterval> | null = null;
   private shareRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>();
   private readonly recordsFile: string;
   private records = new Map<string, GgufRecord>();
@@ -389,6 +409,8 @@ export class Core {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
     this.transferTimer = setInterval(() => this.sampleTransfer(), 1000);
     this.transferTimer.unref?.();
+    this.peerTimer = setInterval(() => void this.samplePeers(), PEER_SAMPLE_MS);
+    this.peerTimer.unref?.();
     this.unfinishedFile = join(opts.dataDir, "unfinished-downloads.json");
     this.unfinishedLoaded = this.loadUnfinished();
     this.hashCache = new HashCache(join(opts.dataDir, "gguf-hashes.json"));
@@ -1558,6 +1580,7 @@ export class Core {
     await mapping?.close();
     this.reach = { ...this.reach, state: "unknown", routerOpened: false, checkedAt: null };
     for (const s of this.shares.values()) s.infohashes = [];
+    for (const [key, p] of this.peerLog) this.peerLog.set(key, { ...p, connected: false, uploadSpeed: 0 });
     if (e) await e.stop().catch(() => {});
   }
 
@@ -2215,14 +2238,14 @@ export class Core {
   }
 
   /** Upload/peer counters, when the engine exposes them (duck-typed: not part of TorrentEngine yet). */
-  private engineStats(): { uploaded: number; peers: number; byInfohash: Map<string, { uploaded: number; peers: number }> } {
-    const e = this.engine as unknown as { stats?: () => Array<{ infohash: string; uploaded: number; peers: number }> } | null;
-    const byInfohash = new Map<string, { uploaded: number; peers: number }>();
+  private engineStats(): { uploaded: number; peers: number; byInfohash: Map<string, { uploaded: number; peers: number; known?: number }> } {
+    const e = this.engine as unknown as { stats?: () => Array<{ infohash: string; uploaded: number; peers: number; known?: number }> } | null;
+    const byInfohash = new Map<string, { uploaded: number; peers: number; known?: number }>();
     let uploaded = 0;
     let peers = 0;
     try {
       for (const t of e?.stats?.() ?? []) {
-        byInfohash.set(t.infohash, { uploaded: t.uploaded, peers: t.peers });
+        byInfohash.set(t.infohash, { uploaded: t.uploaded, peers: t.peers, known: t.known });
         uploaded += t.uploaded;
         peers += t.peers;
       }
@@ -2527,6 +2550,54 @@ export class Core {
     // Peaks belong to the traffic on the graph: once a whole graph has gone by with nothing moving, they start again.
     if (this.transferHistory.every((s) => s.down < 1 && s.up < 1)) this.transferPeaks = { down: 0, up: 0 };
     this.transferPeaks = { down: Math.max(this.transferPeaks.down, now.downloadRate), up: Math.max(this.transferPeaks.up, now.uploadRate) };
+  }
+
+  /**
+   * Who is connected for the models shared from here, remembered for the session so that someone
+   * who downloaded and left still shows. Never throws; an engine that can't say leaves the list as it was.
+   */
+  private async samplePeers(): Promise<void> {
+    if (this.samplingPeers || !this.engine?.connectedPeers) return;
+    this.samplingPeers = true;
+    try {
+      const now = Date.now();
+      const dt = this.peersSampledAt ? Math.min(30, (now - this.peersSampledAt) / 1000) : 0;
+      this.peersSampledAt = now;
+      const live = await this.engine.connectedPeers();
+      const seen = new Set<string>();
+      for (const p of live) {
+        const key = `${p.infohash}|${p.address}`;
+        seen.add(key);
+        const prev = this.peerLog.get(key);
+        // An engine without a per-peer count (Transmission) is estimated from the speed it reports.
+        const uploaded = p.uploaded ?? (prev?.uploaded ?? 0) + p.uploadSpeed * dt;
+        this.peerLog.set(key, { ...p, id: prev?.id ?? `p${++this.peerSeq}`, uploaded, connected: true, lastSeen: now });
+      }
+      for (const [key, p] of this.peerLog) {
+        if (seen.has(key)) continue;
+        // Gone: kept while there is something to show for it, dropped otherwise.
+        if (p.uploaded <= 0 || now - p.lastSeen > PEER_LOG_KEEP_MS) this.peerLog.delete(key);
+        else if (p.connected) this.peerLog.set(key, { ...p, connected: false, uploadSpeed: 0 });
+      }
+      if (this.peerLog.size > PEER_LOG_MAX) {
+        const gone = [...this.peerLog.entries()].filter(([, p]) => !p.connected).sort((a, b) => a[1].lastSeen - b[1].lastSeen);
+        for (const [key] of gone.slice(0, this.peerLog.size - PEER_LOG_MAX)) this.peerLog.delete(key);
+      }
+    } catch (err) {
+      this.log(`peers: ${(err as Error).message}`);
+    } finally {
+      this.samplingPeers = false;
+    }
+  }
+
+  private peerRows(): PeerRow[] {
+    const modelOf = new Map<string, string>();
+    for (const [name, s] of this.shares) for (const h of s.infohashes) if (!modelOf.has(h)) modelOf.set(h, name);
+    return [...this.peerLog.values()]
+      .filter((p) => modelOf.has(p.infohash))
+      .sort((a, b) => Number(b.connected) - Number(a.connected) || b.uploadSpeed - a.uploadSpeed || b.uploaded - a.uploaded)
+      .slice(0, PEER_ROWS_MAX)
+      .map((p) => ({ id: p.id, model: modelOf.get(p.infohash)!, address: shortAddress(p.address), client: p.client, halo: p.halo, progress: p.progress, uploaded: Math.round(p.uploaded), uploadSpeed: Math.round(p.uploadSpeed), connected: p.connected, lastSeen: p.lastSeen }));
   }
 
   /** Network totals for the Activity screen; cheap enough to poll every second. */
@@ -2918,13 +2989,18 @@ export class Core {
 
   async activity(address: string): Promise<Activity> {
     const stats = this.engineStats();
+    await this.samplePeers();
+    const live = [...this.peerLog.values()].filter((p) => p.connected);
     const seeding = [...this.shares.entries()].map(([name, s]) => ({
       name,
       filesId: s.filesId,
       blobs: s.infohashes.length,
       uploaded: s.infohashes.reduce((n, h) => n + (stats.byInfohash.get(h)?.uploaded ?? 0), 0),
-      peers: s.infohashes.reduce((n, h) => n + (stats.byInfohash.get(h)?.peers ?? 0), 0),
+      peers: Math.max(s.infohashes.reduce((n, h) => n + (stats.byInfohash.get(h)?.peers ?? 0), 0), live.filter((p) => s.infohashes.includes(p.infohash)).length),
       state: s.state,
+      seeds: live.filter((p) => s.infohashes.includes(p.infohash) && p.progress === 1).length,
+      downloaders: live.filter((p) => s.infohashes.includes(p.infohash) && p.progress !== 1).length,
+      ...(s.infohashes.some((h) => stats.byInfohash.get(h)?.known !== undefined) ? { known: Math.max(...s.infohashes.map((h) => stats.byInfohash.get(h)?.known ?? 0)) } : {}),
     }));
     const indexer = this.indexer();
     const indexerErrors: string[] = [];
@@ -2951,6 +3027,7 @@ export class Core {
     }
     return {
       seeding,
+      peers: this.peerRows(),
       uploadedTotal: stats.uploaded,
       peersTotal: stats.peers,
       endpoint: this.announcedEndpoint(),
@@ -2973,6 +3050,8 @@ export class Core {
     this.reachTimer = null;
     if (this.transferTimer) clearInterval(this.transferTimer);
     this.transferTimer = null;
+    if (this.peerTimer) clearInterval(this.peerTimer);
+    this.peerTimer = null;
     await this.stopEngine();
   }
 }

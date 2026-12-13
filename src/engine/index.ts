@@ -3,7 +3,8 @@ import { TransmissionEngine } from "./transmission.js";
 import type { TorrentEngine } from "./types.js";
 import { WebTorrentEngine } from "./webtorrent.js";
 
-export type { DownloadOptions, DownloadProgress, TorrentEngine } from "./types.js";
+export type { DownloadOptions, DownloadProgress, PeerInfo, TorrentEngine } from "./types.js";
+export { clientFromPeerId } from "./peerid.js";
 export { EngineCannotReadError, TransmissionEngine, type TransmissionEngineOptions } from "./transmission.js";
 export { WebTorrentEngine, type WebTorrentEngineOptions } from "./webtorrent.js";
 
