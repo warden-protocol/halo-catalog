@@ -1,6 +1,6 @@
 # Halo Catalog — tester guide
 
-Halo Catalog downloads, catalogues and shares open-weight models: get new ones straight from Hugging Face, the Ollama library, ModelScope, a link or other testers, keep them in one folder, and share what you have. Running models is up to the app you like: LM Studio, llama.cpp, Ollama, transformers or MLX. This is a proof of concept. Listings are published on Base mainnet (a real network: what you publish is public and permanent, and fees are real, though tiny). It is separate from production Halo.
+Halo Catalog downloads, catalogues and shares open-weight models: get new ones straight from Hugging Face, the Ollama library, ModelScope, a link or other testers, keep them in one folder, and share what you have. Running models is up to the app you like: LM Studio, llama.cpp, Ollama, transformers or MLX. This is early software. Listings are published on Base mainnet (a real network: what you publish is public and permanent, and fees are real, though tiny). It is separate from production Halo.
 
 ## Before you start
 
