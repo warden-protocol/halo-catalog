@@ -40,7 +40,7 @@ The sections from [How it works in detail](#how-it-works-in-detail) on go throug
 
 ## Get started
 
-- **Download it:** the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) has the Mac app (`.dmg`, Apple silicon), the server and indexer as Docker images for x86-64 and ARM (load one with `docker load < file.tar.gz`), and the indexer as a plain Linux package.
+- **Download it:** the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) has the Mac app (`.dmg`, Apple silicon), and the indexer as a plain Linux package. The server and the indexer are Docker images: `docker pull ghcr.io/warden-protocol/halo-catalog` and `docker pull ghcr.io/warden-protocol/halo-catalog-indexer` (x86-64 and ARM).
 - **Run the Mac app from source:** `cd desktop && npm install && npm start`.
 - **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker).
 - **Run an indexer:** [Run your own indexer](#run-your-own-indexer).
@@ -265,18 +265,15 @@ Use `--keystore <path>` with `HALO_SHARE_PASSPHRASE` to sign with an encrypted k
 For a machine that stays on (a home server, a NAS, a Linux box): the same engine and the same screens as the Mac app, opened from a browser. It downloads models into a folder you mount and keeps sharing them.
 
 ```sh
-docker build -t halo-catalog .
 docker run -d --name halo-catalog --restart unless-stopped \
   -e HALO_CATALOG_PASSWORD='a long password' \
-  -e HALO_MODELS_INDEXERS='https://<an indexer>' \
-  -e HALO_MODELS_REGISTRY='0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a' \
   -e PUID=$(id -u) -e PGID=$(id -g) \
   -p 8780:8780 -p 16881:16881/tcp -p 16881:16881/udp \
   -v halo-data:/data -v /srv/models:/models \
-  halo-catalog
+  ghcr.io/warden-protocol/halo-catalog:latest
 ```
 
-Then open `http://<the machine>:8780` and sign in. `docker-compose.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`.
+Then open `http://<the machine>:8780` and sign in. `docker-compose.example.yml` has the same as a compose file. The image is published for `linux/amd64` and `linux/arm64`, with a catalog to use already set; `HALO_MODELS_INDEXERS` and `HALO_MODELS_REGISTRY` point it at another. To build it yourself: `docker build -t halo-catalog .` (then set those two).
 
 | Setting | What it is |
 |---|---|
@@ -306,14 +303,13 @@ What is different from the Mac app:
 An indexer reads the registry's events from Base, checks every signature, and serves the catalog: the page at `/` and the API the apps use. Anyone can run one. There is a Docker image and a plain Linux build.
 
 ```sh
-docker build -f Dockerfile.indexer -t halo-catalog-indexer .
 docker run -d --name halo-catalog-indexer --restart unless-stopped \
   -e HALO_MODELS_RPC='https://base-rpc.publicnode.com' \
   -p 8790:8790 -v halo-catalog-indexer-data:/data \
-  halo-catalog-indexer
+  ghcr.io/warden-protocol/halo-catalog-indexer:latest
 ```
 
-Then open `http://<the machine>:8790`, and `/health` shows how far it has read. `docker-compose.indexer.example.yml` has the same as a compose file. The image builds for `linux/amd64` and `linux/arm64`, runs as `PUID:PGID` (default 1000:1000), and defaults to the registry on Base mainnet with source checks against Hugging Face switched on.
+Then open `http://<the machine>:8790`, and `/health` shows how far it has read. `docker-compose.indexer.example.yml` has the same as a compose file. To build it yourself: `docker build -f Dockerfile.indexer -t halo-catalog-indexer .`. The image is published for `linux/amd64` and `linux/arm64`, runs as `PUID:PGID` (default 1000:1000), and defaults to the registry on Base mainnet with source checks against Hugging Face switched on.
 
 Without Docker: `scripts/package-indexer-linux.sh` writes `release/halo-catalog-indexer-<version>-linux-<arch>.tar.gz`, a folder with the indexer, the Node that runs it, a systemd unit and a settings file (`INSTALL.txt` inside has the steps). It needs a 64-bit Linux with glibc 2.28 or newer and nothing else.
 

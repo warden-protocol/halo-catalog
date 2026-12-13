@@ -2,8 +2,8 @@
 #   docker compose up -d        and open http://<this machine>:8780
 services:
   halo-catalog:
-    build: .
-    # image: <your registry>/halo-catalog:latest
+    image: ghcr.io/warden-protocol/halo-catalog:latest
+    # build: .   # to build it from this repository instead
     restart: unless-stopped
     environment:
       # 1. The password for the web interface (at least 8 characters). It also seals the wallet

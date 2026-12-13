@@ -5,10 +5,11 @@
 # has. Nothing is copied from other indexers unless you ask for a snapshot below.
 services:
   halo-catalog-indexer:
-    build:
-      context: .
-      dockerfile: Dockerfile.indexer
-    # image: <your registry>/halo-catalog-indexer:latest
+    image: ghcr.io/warden-protocol/halo-catalog-indexer:latest
+    # To build it from this repository instead:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile.indexer
     restart: unless-stopped
     environment:
       # 1. A Base JSON-RPC endpoint. Reading from the registry's first block needs one that
