@@ -82,7 +82,7 @@ cat > typed.json <<EOF
  "message":$(jq -c '{manifestHash, filesId: .body.filesId, kind: .body.kind, name: .body.name, license: .body.license}' manifest.json)}
 EOF
 cast wallet verify --data --from-file --address "$(jq -r .body.publisher manifest.json)" typed.json "$(jq -r .signature manifest.json)"
-# Validation succeeded. Address 0x27187C343691df9c8ad1B4c88fe4c1738318d3A2 signed this message.
+# Validation succeeded. Address 0x<the publisher> signed this message.
 ```
 
 Because `manifestHash` covers the whole body, the signature covers every file hash, the source and the publisher address too.
@@ -143,7 +143,7 @@ The torrents this project makes are byte for byte the ones libtorrent 2.1 builds
 An indexer is a mirror, and mirrors can be wrong or incomplete.
 
 ```sh
-I=https://indexer-catalog.runhalo.xyz
+I=https://<an indexer>
 curl -fsS "$I/health" | jq '{registry, chainId, syncedBlock, fingerprint}'
 curl -fsS "$I/fingerprint?block=69631925"
 ```
