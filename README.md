@@ -36,6 +36,52 @@ The registry is live on Base mainnet at `0xdbe000832AEAB2c6Bb61ee40dfdB08262E641
 4. **Download.** The files come from other people over BitTorrent, from the named source, or from both. Each piece is checked on arrival and each whole file against the listing's SHA-256 before it is kept.
 5. **Share.** Whoever has the files can share them from where they already are, with no copy made. Sharing something already listed costs nothing.
 
+### The same thing as a picture
+
+```mermaid
+flowchart TB
+    P["<b>Publisher</b><br/>has the model files"]
+    L["<b>Signed listing</b><br/>SHA-256 of every file<br/>name, licence, source<br/>signed by the publisher's wallet"]
+    R[("<b>Registry on Base</b><br/>events only<br/>no owner, no admin, no upgrade")]
+    I1["<b>Indexer</b><br/>run by anyone"]
+    I2["<b>Indexer</b><br/>run by anyone else"]
+    A["<b>Your app</b><br/>checks the signature again<br/>knows the SHA-256 it must get"]
+    S["<b>People sharing</b><br/>BitTorrent"]
+    U["<b>Named source</b><br/>e.g. Hugging Face"]
+    V{"Does every file match<br/>the SHA-256 in the listing?"}
+    K["<b>Kept</b><br/>and can be shared on"]
+    X["<b>Thrown away</b>"]
+
+    P -- "1 signs" --> L
+    L -- "2 one transaction" --> R
+    R -- "3 same events, same rules" --> I1
+    R -- "3 same events, same rules" --> I2
+    I1 -- "4 catalog + signed listing" --> A
+    I2 -. "second opinion" .-> A
+    S -- "5 pieces of the files" --> A
+    U -. "5 or the files directly" .-> A
+    A --> V
+    V -- yes --> K
+    V -- no --> X
+    K -. "6 shares from where the files are" .-> S
+```
+
+**Why the catalog can't be rewritten**
+
+- **The registry only writes events.** It has no owner, no admin key and no way to be upgraded, so there is no function that edits or deletes a listing. A listing, once in a block on Base, is there for as long as the chain is.
+- **Every listing carries its publisher's signature.** Changing one character of a listing breaks the signature, and anyone can check it without asking anyone.
+- **The catalog is not stored anywhere special.** Every indexer rebuilds it from the same events with the same rules and publishes a fingerprint of the result. Two indexers that disagree at the same block are visibly different, and anyone can start a third and see for themselves.
+- **An indexer can hide a listing from its own page, but not forge one.** The app checks signatures itself and can ask several indexers.
+
+**Why a torrent from a stranger can be trusted to be the right files**
+
+- **The listing names the files by their SHA-256**, and that listing is what was signed and put on the chain. The torrent is only a way to move bytes.
+- **Each piece is checked as it arrives** against the torrent's hashes, so a bad sender is dropped early.
+- **Each whole file is hashed when it is complete** and compared with the SHA-256 in the listing. A file that differs by one byte is thrown away and never reaches your models folder.
+- **So it doesn't matter who sends the bytes.** The people sharing are never trusted; the hash is.
+
+**What that does and doesn't prove.** It proves you received exactly the files the listing describes. It does not prove the listing describes what its name says: anyone can publish a listing. That is what the two marks are for: "Matches <source>" means your machine confirmed the files are byte-identical to the source the listing names, and "Verified" means an address you trust published or vouched for it. Neither is a safety review. See [Trust, verification and abuse resistance](#trust-verification-and-abuse-resistance).
+
 The sections from [How it works in detail](#how-it-works-in-detail) on go through each part.
 
 ## Get started
