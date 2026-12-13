@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # A local chain for the tests that publish to a registry (they are skipped without it).
+      - name: Install Foundry (anvil)
+        uses: foundry-rs/foundry-toolchain@v1
+      - name: Put anvil where the tests look for it
+        run: echo "ANVIL_BIN=$(command -v anvil)" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  desktop:
+    name: Mac app typecheck and build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      # The app builds from the sources in the repository root as well as its own.
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run typecheck
+        working-directory: desktop
+      - run: npm run build
+        working-directory: desktop
+      # The app's own checks that need no window: its logic, and the server build over HTTP.
+      - run: npm run test:unit
+        working-directory: desktop
+      - run: npm run test:server
+        working-directory: desktop
