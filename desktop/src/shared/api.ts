@@ -434,7 +434,7 @@ export interface DownloadStatus {
   speed?: number;
   /** Estimated seconds left, when the speed and total are known. */
   etaSeconds?: number | null;
-  /** True when the download can be stopped from the Downloads screen. */
+  /** True when the download can be stopped from the Activity screen. */
   cancellable?: boolean;
   /** Whether these files are in the catalog, and whether anyone is sharing them now. Absent until asked. */
   catalog?: DownloadCatalogStatus;
@@ -458,7 +458,7 @@ export interface DownloadCatalogStatus {
   checkedAt: number;
 }
 
-/** Live network totals for the Downloads screen and the sidebar meter. */
+/** Live network totals for the Activity screen and the sidebar meter. */
 export interface TransferStats {
   /** Bytes per second, all running downloads. */
   downloadRate: number;
@@ -473,7 +473,7 @@ export interface TransferStats {
   /**
    * Download and upload speed, one sample a second, oldest first, for the last
    * TRANSFER_HISTORY_SECONDS. Kept by the engine, not by the screen, so the graph is still there
-   * after leaving the Downloads screen or reloading the page.
+   * after leaving the Activity screen or reloading the page.
    */
   history: TransferSample[];
   /** The highest speeds seen since the last time nothing was downloading or uploading for a whole graph. */

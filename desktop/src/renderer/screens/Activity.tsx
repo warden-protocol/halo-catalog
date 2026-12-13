@@ -1,16 +1,27 @@
 import { ReachPanel } from "../reach.js";
-import { api, Empty, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
+import { isActive, useDownloads } from "../transfers.js";
+import { api, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
+import { DownloadRow, NetPanel } from "./Downloads.js";
 
-export function ActivityScreen() {
+/**
+ * Everything moving on this machine in one place: the speed graph, what is downloading, what is
+ * being shared, what finished, and how the spot checks went.
+ */
+export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: () => void; onOpenModel?: (filesId: string) => void }) {
   const { data, error } = usePoll(() => api().activity(), 5000);
+  const { list, clear } = useDownloads();
+  const active = list.filter(isActive);
+  const finished = list.filter((d) => !isActive(d));
+  const totalLeft = active.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
   const sharing = data?.seeding.filter((s) => s.state === "sharing").length ?? 0;
   const checks = data?.spotChecks;
+  const checked = checks ? checks.passed + checks.missed : 0;
   return (
     <section className="screen" id="activity">
       <header className="screen-head">
         <div>
           <h2>Activity</h2>
-          <p className="sub">What you're sharing right now, and how your spot checks went. Now and then the network asks you for a random piece of a model you share; answering shows you really have it, so you count as a seeder.</p>
+          <p className="sub">What this Mac is downloading and sharing right now. Downloads keep going while you use the rest of the app.</p>
         </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
@@ -20,15 +31,23 @@ export function ActivityScreen() {
         </Notice>
       ))}
       {data && sharing > 0 && <ReachPanel reach={data.reach} />}
-      <div className="tiles">
-        <Tile label="Sharing" value={`${sharing} model${sharing === 1 ? "" : "s"}`} />
-        <Tile label="Uploaded" value={formatBytes(data?.uploadedTotal ?? 0)} />
-        <Tile label="Connected peers" value={String(data?.peersTotal ?? 0)} />
-        <Tile label="Spot checks passed" value={checks && checks.passed + checks.missed > 0 ? `${checks.passed} of ${checks.passed + checks.missed}` : "—"} accent />
-      </div>
 
-      <h3 className="section-title">Sharing</h3>
-      {data && data.seeding.length === 0 && <Empty title="Not sharing anything yet">Switch on a model in My models.</Empty>}
+      <NetPanel active={active.length} totalLeft={totalLeft} />
+
+      <h3 className="section-title" data-section="downloading">
+        Downloading{active.length > 0 ? ` · ${active.length}` : ""}
+      </h3>
+      {active.length === 0 && <p className="muted small">Nothing downloading. Get a model from Hugging Face, the Ollama library or other people and it shows up here.</p>}
+      <ul className="list">
+        {active.map((d) => (
+          <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} />
+        ))}
+      </ul>
+
+      <h3 className="section-title" data-section="sharing">
+        Sharing{sharing > 0 ? ` · ${sharing} model${sharing === 1 ? "" : "s"}` : ""}
+      </h3>
+      {data && data.seeding.length === 0 && <p className="muted small">Not sharing anything yet. Switch on a model in My models.</p>}
       <ul className="list">
         {data?.seeding.map((s) => (
           <li key={s.name} className="row">
@@ -45,7 +64,27 @@ export function ActivityScreen() {
         ))}
       </ul>
 
-      <h3 className="section-title">Recent spot checks</h3>
+      <div className="section-row">
+        <h3 className="section-title" data-section="finished">
+          Finished downloads
+        </h3>
+        {finished.length > 0 && (
+          <button type="button" className="btn btn-ghost btn-small" onClick={clear}>
+            Clear list
+          </button>
+        )}
+      </div>
+      {finished.length === 0 && <p className="muted small">Completed and stopped downloads from this session appear here.</p>}
+      <ul className="list">
+        {finished.map((d) => (
+          <DownloadRow key={d.filesId} d={d} onOpenModels={onOpenModels} onOpenModel={onOpenModel} />
+        ))}
+      </ul>
+
+      <h3 className="section-title" data-section="spot-checks">
+        Spot checks{checked > 0 ? ` · ${checks!.passed} of ${checked} passed` : ""}
+      </h3>
+      <p className="muted small">Now and then the network asks you for a random piece of a model you share. Answering shows you really have it, so you count as a seeder.</p>
       {data && data.challenges.length === 0 && <p className="muted small">None yet. They start a few minutes after you begin sharing.</p>}
       <ul className="list compact">
         {data?.challenges.map((c, i) => (
@@ -58,14 +97,5 @@ export function ActivityScreen() {
         ))}
       </ul>
     </section>
-  );
-}
-
-function Tile({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
-  return (
-    <div className={`tile${accent ? " tile-accent" : ""}`}>
-      <div className="tile-value">{value}</div>
-      <div className="tile-label">{label}</div>
-    </div>
   );
 }
