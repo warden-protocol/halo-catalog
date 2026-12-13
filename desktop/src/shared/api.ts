@@ -137,6 +137,8 @@ export interface LocalModel {
   inCatalog: boolean;
   shareState: ShareState;
   shareMessage: string | null;
+  /** With shareState "error": the app tries again by itself, so a fixed cause heals without a restart. */
+  shareRetrying?: boolean;
   /**
    * The source its files were confirmed against ("Hugging Face org/repo @ abc1234",
    * "the Ollama library (qwen:0.5b)"): remembered from the download, or found from where the files

@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { readTorrent } from "../torrent.js";
 import type { DownloadOptions, TorrentEngine } from "./types.js";
 
@@ -36,6 +38,21 @@ interface TorrentStatus {
   peersConnected?: number;
   downloadedEver?: number;
   recheckProgress?: number;
+}
+
+/**
+ * The engine could not seed because it cannot read the data where this program put it. Transmission
+ * often runs with its own view of the disk (another container, another machine), so a folder that
+ * exists here may not exist there. Nothing is wrong with the files; the caller may try again later.
+ */
+export class EngineCannotReadError extends Error {
+  constructor(
+    message: string,
+    readonly dir: string,
+  ) {
+    super(message);
+    this.name = "EngineCannotReadError";
+  }
 }
 
 const STATUS_CHECK_WAIT = 1;
@@ -89,7 +106,7 @@ export class TransmissionEngine implements TorrentEngine {
     return this.peerPort ? `${this.opts.host ?? "127.0.0.1"}:${this.peerPort}` : null;
   }
 
-  private async add(buf: Buffer, dir: string, paused: boolean): Promise<string> {
+  private async add(buf: Buffer, dir: string, paused: boolean): Promise<{ hash: string; duplicate: boolean }> {
     const info = await readTorrent(buf);
     const r = await this.rpc<{ "torrent-added"?: { hashString: string }; "torrent-duplicate"?: { hashString: string } }>("torrent-add", {
       metainfo: Buffer.from(buf).toString("base64"), // createBlobTorrent may hand back a plain Uint8Array
@@ -101,7 +118,46 @@ export class TransmissionEngine implements TorrentEngine {
     if (this.opts.trackers?.length) {
       await this.rpc("torrent-set", { ids: [hash], trackerAdd: this.opts.trackers }).catch(() => undefined);
     }
-    return hash;
+    return { hash, duplicate: !r["torrent-added"] && !!r["torrent-duplicate"] };
+  }
+
+  /**
+   * Whether Transmission itself can see a folder: true, false, or null when it won't say. Asked
+   * through `free-space`, which fails for a path that does not exist on Transmission's side.
+   */
+  private async canSee(dir: string): Promise<boolean | null> {
+    try {
+      const r = await this.rpc<{ "size-bytes"?: number }>("free-space", { path: dir });
+      return typeof r["size-bytes"] === "number" ? r["size-bytes"] >= 0 : null;
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (/^transmission free-space:/.test(msg)) return /no such file|not a directory|not found|permission denied/i.test(msg) ? false : null;
+      return null;
+    }
+  }
+
+  /** Why a seed that verified below 100% failed, told apart: the engine can't read the data, or the data is wrong. */
+  private async seedFailure(hash: string, buf: Buffer, dir: string, s: TorrentStatus): Promise<Error> {
+    const pct = Math.floor(s.percentDone * 100);
+    const info = await readTorrent(buf);
+    if (s.percentDone === 0) {
+      const sees = await this.canSee(dir);
+      if (sees === false) {
+        return new EngineCannotReadError(
+          `Transmission can't see the folder ${dir}. It has its own view of the disk (another container or machine): make that folder available to it at the same path. The files themselves are fine.`,
+          dir,
+        );
+      }
+      // The file is here and has the right size, yet Transmission read none of it: a link it can't follow.
+      const here = await stat(join(dir, info.name)).catch(() => null);
+      if (here && here.size === info.length) {
+        return new EngineCannotReadError(
+          `Transmission can't read ${info.name} in ${dir}. That entry is a link to the model file, so Transmission also needs the model's own folder at the same path as here. The files themselves are fine.`,
+          dir,
+        );
+      }
+    }
+    return new Error(`cannot seed ${hash}: data in ${dir} is missing or does not verify (${pct}%)`);
   }
 
   async status(infohash: string): Promise<TorrentStatus | null> {
@@ -114,9 +170,11 @@ export class TransmissionEngine implements TorrentEngine {
   }
 
   async seed(buf: Buffer, dir: string): Promise<void> {
-    const hash = await this.add(buf, dir, true);
+    const { hash, duplicate } = await this.add(buf, dir, true);
     let s = await this.status(hash);
     if (s && s.percentDone >= 1 && s.status >= 5) return; // already seeding
+    // Already known to Transmission but not complete: it may still point at a folder from an earlier try.
+    if (duplicate) await this.rpc("torrent-set-location", { ids: [hash], location: dir, move: false }).catch(() => undefined);
     await this.rpc("torrent-verify", { ids: [hash] });
     for (;;) {
       await this.sleep();
@@ -127,15 +185,16 @@ export class TransmissionEngine implements TorrentEngine {
       break;
     }
     if (s.percentDone < 1) {
+      const failure = await this.seedFailure(hash, buf, dir, s);
       await this.remove(hash);
-      throw new Error(`cannot seed ${hash}: data in ${dir} is missing or does not verify (${Math.floor(s.percentDone * 100)}%)`);
+      throw failure;
     }
     await this.rpc("torrent-start", { ids: [hash] });
   }
 
   async download(buf: Buffer, dir: string, opts: DownloadOptions = {}): Promise<void> {
     const info = await readTorrent(buf);
-    const hash = await this.add(buf, dir, false);
+    const { hash } = await this.add(buf, dir, false);
     await this.rpc("torrent-start", { ids: [hash] });
     const deadline = opts.timeoutMs ? Date.now() + opts.timeoutMs : Infinity;
     for (;;) {

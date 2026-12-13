@@ -4,7 +4,7 @@ import type { TorrentEngine } from "./types.js";
 import { WebTorrentEngine } from "./webtorrent.js";
 
 export type { DownloadOptions, DownloadProgress, TorrentEngine } from "./types.js";
-export { TransmissionEngine, type TransmissionEngineOptions } from "./transmission.js";
+export { EngineCannotReadError, TransmissionEngine, type TransmissionEngineOptions } from "./transmission.js";
 export { WebTorrentEngine, type WebTorrentEngineOptions } from "./webtorrent.js";
 
 export interface EngineConfig {

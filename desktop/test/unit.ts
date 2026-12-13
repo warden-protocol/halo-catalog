@@ -209,6 +209,52 @@ async function main() {
     assert.equal(core.transferStats().history.length, 90);
   });
 
+  await check("sharing with Transmission: links go inside the download folder it must already see, and a failed share is tried again", async () => {
+    type Internals = {
+      seedLinkDir(): Promise<string>;
+      shares: Map<string, { state: string; message: string | null; filesId: string | null; infohashes: string[]; retrying?: boolean }>;
+      shareRetries: Map<string, unknown>;
+      scheduleShareRetry(id: string): void;
+      startSharing(id: string, retry?: boolean): Promise<void>;
+    };
+    assert.equal(await (core as unknown as Internals).seedLinkDir(), join(work, "data", "seed-links"), "the built-in engine reads this app's own data folder");
+    const dl = join(work, "tx-downloads");
+    const s3: Settings = { ...settings, downloadDir: dl, engine: { kind: "transmission", rpcUrl: "http://127.0.0.1:9/transmission/rpc" } };
+    const c3 = new Core({ dataDir: join(work, "tx-data"), settings: () => s3, signer: async () => wallet, onModelsChanged: () => {}, onDownload: () => {}, log: () => {}, shareRetryMs: 10 });
+    try {
+      const c = c3 as unknown as Internals;
+      const links = await c.seedLinkDir();
+      assert.equal(links, join(dl, ".halo-seed-links"));
+      assert.ok(existsSync(links));
+      // a download folder that can't be written to: the old place, rather than no sharing at all
+      const blocked = join(work, "tx-file");
+      writeFileSync(blocked, "");
+      s3.downloadDir = blocked;
+      assert.equal(await c.seedLinkDir(), join(work, "tx-data", "seed-links"));
+      s3.downloadDir = dl;
+
+      let tries = 0;
+      c.startSharing = async (_id, retry) => {
+        tries++;
+        assert.equal(retry, true);
+        c.shares.set("m", { state: "sharing", message: null, filesId: null, infohashes: [] });
+      };
+      c.shares.set("m", { state: "error", message: "Transmission can't see the folder", filesId: null, infohashes: [], retrying: true });
+      c.scheduleShareRetry("m");
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(tries, 1, "tried again by itself");
+      // switched off in the meantime: nothing is tried
+      c.shares.set("n", { state: "error", message: "x", filesId: null, infohashes: [], retrying: true });
+      c.scheduleShareRetry("n");
+      await c3.unshare("n");
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(tries, 1);
+      assert.equal(c.shareRetries.has("n"), false);
+    } finally {
+      await c3.stop();
+    }
+  });
+
   await check("vouch and add-source: an unknown model is 'not listed', an unreachable indexer is 'can't be reached'", async () => {
     const { createServer } = await import("node:http");
     const server = createServer((req, res) => {

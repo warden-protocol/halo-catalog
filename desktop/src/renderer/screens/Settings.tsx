@@ -125,6 +125,11 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
                   <input type="password" value={form.engine.password ?? ""} onChange={(e) => set({ engine: { ...form.engine, kind: "transmission", rpcUrl: (form.engine as { rpcUrl: string }).rpcUrl, password: e.target.value } })} />
                 </label>
               </div>
+              <small className="hint" data-transmission-folders>
+                Transmission reads the files itself, so it must see your model folders at the same paths as {ON_SERVER ? "this server" : "this app"} does. If
+                it runs in its own container, mount them there unchanged. Sharing goes through links kept in <code>.halo-seed-links</code> inside the
+                download folder (<code>{form.downloadDir}</code>).
+              </small>
             </>
           )}
           <div className="field-row">
