@@ -408,6 +408,11 @@ async function main() {
       return act.spotChecks && act.spotChecks.passed > 0 ? act : null;
     }, "a passed challenge", 60_000);
     console.log(`Core A activity: spot checks passed ${pts.spotChecks!.passed}, missed ${pts.spotChecks!.missed}, listed ${pts.challenges.length}`);
+    // Core B downloaded from Core A earlier: A's Activity shows what it sent, in total and on the model's row.
+    if (!(pts.uploadedTotal > 0)) throw new Error(`Core A sent data but Activity shows ${pts.uploadedTotal} uploaded`);
+    if (!pts.seeding.some((s) => s.uploaded > 0)) throw new Error("no shared model shows what it uploaded");
+    if (!(a.transferStats().uploadedTotal > 0)) throw new Error("the speed panel's shared total stayed at 0");
+    console.log(`Core A activity: uploaded ${pts.uploadedTotal} bytes`);
     await a.stop();
     console.log("E2E OK");
   } finally {

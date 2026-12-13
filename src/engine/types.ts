@@ -17,6 +17,12 @@ export interface DownloadOptions {
   timeoutMs?: number;
 }
 
+export interface TorrentStats {
+  infohash: string;
+  uploaded: number;
+  peers: number;
+}
+
 export interface TorrentEngine {
   readonly kind: "webtorrent" | "transmission";
   /**
@@ -38,6 +44,11 @@ export interface TorrentEngine {
   proofToken?(indexerUrl: string): string | undefined;
   /** Stop everything. Never deletes data. */
   stop(): Promise<void>;
+  /**
+   * Per torrent since this engine started: bytes sent to peers and peers connected now. Bytes are
+   * kept when a torrent is removed and added again, so totals never go backwards.
+   */
+  stats?(): TorrentStats[];
   /** Speed limits in bytes per second; 0 means no limit. */
   setSpeedLimits?(downloadBytesPerSecond: number, uploadBytesPerSecond: number): Promise<void>;
 }

@@ -6,7 +6,7 @@ import { haloHashesExtension } from "../hashproof.js";
 import { haloProofExtension, ProofTokens } from "../proof.js";
 import { readTorrent } from "../torrent.js";
 import { Sha256Store } from "./sha256store.js";
-import type { DownloadOptions, TorrentEngine } from "./types.js";
+import type { DownloadOptions, TorrentEngine, TorrentStats } from "./types.js";
 
 /** For a hybrid torrent: the store that also checks every downloaded piece against the SHA-256 hash tree. */
 function sha256Check(info: { v2?: { pieceLayer: string[] } }): Record<string, unknown> {
@@ -67,6 +67,8 @@ export class WebTorrentEngine implements TorrentEngine {
   private listening: Promise<void>;
   /** Adds still waiting for their metadata, by infohash: remove() rejects them, so nothing waits on a dropped torrent. */
   private pendingAdds = new Map<string, (err: Error) => void>();
+  /** Bytes sent for torrents that were removed (and maybe added again), by infohash. */
+  private uploadedBefore = new Map<string, number>();
   /** Whether peers are looked for on the mainline DHT (off with --no-dht). */
   readonly dhtEnabled: boolean;
   /** Whether peers on the same network are looked for (Local Service Discovery; off with --no-lsd). */
@@ -224,8 +226,19 @@ export class WebTorrentEngine implements TorrentEngine {
     this.torrents.delete(infohash);
     // Whoever is still waiting for this torrent's metadata stops waiting now.
     this.pendingAdds.get(infohash)?.(new Error(`torrent ${infohash} was removed before its metadata arrived`));
+    this.uploadedBefore.set(infohash, (this.uploadedBefore.get(infohash) ?? 0) + (Number(entry.torrent.uploaded) || 0));
     if (entry.torrent.destroyed) return;
     await new Promise<void>((resolve) => entry.torrent.destroy({ destroyStore: false }, () => resolve()));
+  }
+
+  stats(): TorrentStats[] {
+    const out = new Map<string, TorrentStats>();
+    for (const [infohash, uploaded] of this.uploadedBefore) out.set(infohash, { infohash, uploaded, peers: 0 });
+    for (const [infohash, entry] of this.torrents) {
+      const before = out.get(infohash)?.uploaded ?? 0;
+      out.set(infohash, { infohash, uploaded: before + (Number(entry.torrent.uploaded) || 0), peers: Number(entry.torrent.numPeers) || 0 });
+    }
+    return [...out.values()];
   }
 
   async stop(): Promise<void> {
