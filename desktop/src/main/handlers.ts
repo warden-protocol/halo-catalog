@@ -177,6 +177,10 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
     return core.findSource(id);
   });
+  handle(IPC.verifyModels, (id) => {
+    if (id !== null && (typeof id !== "string" || id.length > 4096)) throw new Error("Bad request");
+    return core.verifyModels(id);
+  });
   handle(IPC.hfList, (input) => {
     if (typeof input !== "string" || input.length > 500) throw new Error("Bad request");
     return core.hfList(input);

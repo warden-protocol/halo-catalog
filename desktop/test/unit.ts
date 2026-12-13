@@ -5,12 +5,14 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Wallet } from "ethers";
 import type { CatalogEntry } from "../../src/api.js";
+import { ggufBytes } from "../../test/gguf-fixture.js";
 import { cameFromText, Core } from "../src/main/core.js";
 import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
@@ -306,6 +308,62 @@ async function main() {
       assert.equal(act.seeding[0]!.peers, 0);
     } finally {
       await cp.stop();
+    }
+  });
+
+  await check("verify: a file from anywhere is identified by its contents, whatever it is called, and an unknown one says so", async () => {
+    const folder = join(work, "torrents");
+    mkdirSync(folder, { recursive: true });
+    const real = ggufBytes({ arch: "qwen2" });
+    const unknown = ggufBytes({ arch: "llama", vocab: 7 });
+    writeFileSync(join(folder, "totally-legit-llama-Q4_K_M.gguf"), real);
+    writeFileSync(join(folder, "mystery-Q4_K_M.gguf"), unknown);
+    const sha = createHash("sha256").update(real).digest("hex");
+    const commit = "ab".repeat(20);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const asked: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      asked.push(url.pathname + url.search);
+      // The fixture's own name ("Test Model") is what the file says about itself.
+      if (url.pathname === "/api/models") return json(/test-model/i.test(url.searchParams.get("search") ?? "") ? [{ id: "someone/Test-Model-GGUF", author: "someone", downloads: 5, tags: ["gguf"] }] : []);
+      if (url.pathname === "/api/models/someone/Test-Model-GGUF/revision/main") return json({ sha: commit, siblings: [{ rfilename: "Test-Model-Q4_K_M.gguf", lfs: { sha256: sha, size: real.length } }] });
+      return json({ error: "not found" }, 404);
+    }) as typeof fetch;
+    const sv: Settings = { ...settings, modelFolders: [folder] };
+    let changes = 0;
+    const cv = new Core({ dataDir: join(work, "verify-data"), settings: () => sv, signer: async () => wallet, onModelsChanged: () => void changes++, onDownload: () => {}, log: () => {} });
+    try {
+      const before = await cv.listModels();
+      assert.equal(before.length, 2);
+      assert.ok(before.every((m) => m.filesId === null && !m.verify), "nothing is known about a file before it is read");
+      const queued = await cv.verifyModels(null);
+      assert.ok(queued.every((m) => m.verifying), "every model is waiting or running at once");
+      let after = queued;
+      for (let i = 0; i < 200 && after.some((m) => m.verifying); i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        after = await cv.listModels();
+      }
+      const named = after.find((m) => m.name.startsWith("totally-legit"))!;
+      assert.equal(named.verify?.result, "source");
+      assert.match(named.verify!.headline, /^Identical to huggingface\.co\/someone\/Test-Model-GGUF @ abababa$/);
+      assert.equal(named.verify!.realName, "Test-Model-Q4_K_M.gguf", "it is told what the file is really called");
+      assert.equal(named.verify!.officialOrg, false);
+      assert.ok(named.verify!.details.some((d) => /isn't on the list of well-known/.test(d)));
+      assert.match(named.officialSource ?? "", /someone\/Test-Model-GGUF/, "the confirmed source is remembered for the model");
+      assert.ok(named.filesId, "and its fingerprint is now known");
+      const lost = after.find((m) => m.name.startsWith("mystery"))!;
+      assert.equal(lost.verify?.result, "unknown");
+      assert.equal(lost.verify!.headline, "No match");
+      assert.ok(lost.verify!.details.some((d) => /No indexer is set/.test(d)));
+      assert.ok(lost.verify!.details.some((d) => /Hugging Face/.test(d)));
+      assert.equal(lost.officialSource ?? null, null);
+      assert.ok(changes >= 4, "progress is announced as it goes");
+      assert.ok(asked.some((a) => a.startsWith("/api/models?")));
+    } finally {
+      globalThis.fetch = realFetch;
+      await cv.stop?.().catch(() => undefined);
     }
   });
 

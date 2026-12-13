@@ -55,7 +55,9 @@ import {
 } from "../../../src/manifest.js";
 import { confirmHfFiles, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
 import { assertRegistryContract, estimateRegistryFee, publishArgs, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
-import { lookalikeWarning } from "../../../src/lookalike.js";
+import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
+import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
+import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
 import { cardLicense, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
@@ -111,6 +113,7 @@ import type {
   UpstreamRefView,
   SourceLicenseView,
   SourceView,
+  VerifyView,
   UpstreamCheckState,
   DetectedFolder,
   DownloadStatus,
@@ -389,6 +392,10 @@ export class Core {
   private readonly provenance: ProvenanceStore;
   /** Local models whose source was looked for this session (inferred in the background, once). */
   private inferTried = new Set<string>();
+  /** "Verify" results per local model (this session), what a running one is doing, and the queue they run in. */
+  private verdicts = new Map<string, VerifyView>();
+  private verifyingNow = new Map<string, string>();
+  private verifyChain: Promise<void> = Promise.resolve();
   /** Which manifest's upstream a catalog entry was checked against (filesId → manifestHash). */
   private upstreamHashByFiles = new Map<string, string>();
   /** "Add its official source" progress per local model. */
@@ -864,6 +871,8 @@ export class Core {
       lm.addSource = null;
       lm.sourceState = st?.state ?? null;
       lm.sourceMessage = st?.message ?? null;
+      lm.verify = this.verdicts.get(lm.id) ?? null;
+      lm.verifying = this.verifyingNow.get(lm.id) ?? null;
       const entry = lm.inCatalog && lm.filesId ? entries.get(lm.filesId.toLowerCase()) : undefined;
       // Published from this wallet and listed: its first publish transaction is the proof.
       const own = entry && me ? (entry.manifests ?? []).find((m) => sameAddress(m.publisher, me) && m.txHash) : undefined;
@@ -1439,6 +1448,139 @@ export class Core {
       }
     }
     return { matched: false, officialOrg: false, verdict: "No known source", details };
+  }
+
+  // ── Verify my models ────────────────────────────────────────────────────
+
+  /**
+   * Verify one local model, or all of them: read each one's files, then look for those exact
+   * fingerprints in the Halo Catalog and at the sources they could come from. Runs one model at a
+   * time in the background; progress and results arrive with the models list.
+   */
+  async verifyModels(id: string | null): Promise<LocalModel[]> {
+    const ids = id ? [id] : (await this.listModels()).map((m) => m.id);
+    for (const x of ids) {
+      if (this.verifyingNow.has(x)) continue;
+      this.verifyingNow.set(x, "Waiting for its turn…");
+      this.verifyChain = this.verifyChain.then(async () => {
+        try {
+          this.verdicts.set(x, await this.verifyOne(x));
+        } catch (err) {
+          this.verdicts.set(x, { result: "error", headline: `Couldn't verify: ${(err as Error).message}`, officialOrg: false, listedAs: [], realName: null, details: [], checkedAt: Date.now() });
+        }
+        this.verifyingNow.delete(x);
+        this.opts.onModelsChanged();
+      });
+    }
+    return this.listModels();
+  }
+
+  private setVerifying(id: string, message: string): void {
+    if (this.verifyingNow.get(id) === message) return;
+    this.verifyingNow.set(id, message);
+    this.opts.onModelsChanged();
+  }
+
+  /**
+   * What these exact files are. The name is never evidence: it only suggests where to look, and
+   * every answer rests on SHA-256 fingerprints compared on this machine.
+   */
+  private async verifyOne(id: string): Promise<VerifyView> {
+    await this.recordsLoaded;
+    await this.hashCacheLoaded;
+    const src = await this.shareSource(id);
+    const reading = (done: number, total: number) => this.setVerifying(id, `Reading the files… ${total ? Math.floor((done / total) * 20) * 5 : 100}%`);
+    this.setVerifying(id, "Reading the files…");
+    let files: ModelFile[];
+    if (src.kind === "files" && !src.record) files = (await hashModelFiles(src.folder!, this.hashCache, reading)).map((f) => ({ path: f.fileName, sha256: f.sha256!, size: f.size, mediaType: f.mediaType }));
+    else if (src.kind === "repo") files = (await hashRepoFiles(src.repo, this.hashCache, reading)).map((f) => ({ path: f.path, sha256: f.sha256!, size: f.size, mediaType: f.path.endsWith(".safetensors") ? "application/vnd.safetensors" : "" }));
+    else files = (await this.modelFiles(src, true)) ?? [];
+    if (!files.length) throw new Error("It has no files to check.");
+    const token = this.opts.hfToken?.();
+    const details: string[] = [];
+    let realName: string | null = null;
+
+    // A source remembered for these files, one suggested by where they sit, or the Ollama library by name.
+    this.setVerifying(id, "Comparing with the sources it could come from…");
+    let source = await this.resolveSource(src, files, true);
+    let headline = source ? `Identical to ${sourceRef(source)}` : "";
+    let officialOrg = source ? isOfficialSource(source) : false;
+
+    // GGUF files with no hint of where they come from: search Hugging Face by name, settle by fingerprint.
+    let searched: string | null = null;
+    if (!source && src.kind === "files") {
+      const first = src.folder?.files[0];
+      const inside = first ? await readGgufInfo(first.realPath).catch(() => null) : null;
+      this.setVerifying(id, "Looking for these files on Hugging Face…");
+      const r = await identifyOnHf(files, searchWords(first?.fileName ?? src.name, inside), { hfToken: token });
+      if (r.found) {
+        await this.rememberSource(files, r.found.upstream);
+        source = upstreamOf({ upstream: r.found.upstream });
+        headline = source ? `Identical to ${sourceRef(source)}` : "";
+        officialOrg = r.found.official;
+        const there = files.length === 1 ? (r.found.paths[files[0]!.sha256] ?? []) : [];
+        if (there.length && there.every((t) => namesDiffer(files[0]!.path, t))) realName = there.slice(0, 2).map((t) => t.replace(/^.*\//, "")).join(" and ");
+      } else {
+        searched = r.limited
+          ? "Hugging Face asked us to slow down, so the search there wasn't finished. Try again in a few minutes."
+          : !r.reached
+            ? "Hugging Face couldn't be reached, so nothing was compared there."
+            : r.compared
+              ? `Compared with ${r.compared} Hugging Face ${r.compared === 1 ? "repository" : "repositories"} with a similar name: none holds these files.`
+              : "No Hugging Face repository with a similar name was found.";
+      }
+    }
+
+    // The Halo Catalog: which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
+    this.setVerifying(id, "Looking for these files in the Halo Catalog…");
+    const indexer = this.indexer();
+    const trusted = this.trusted();
+    const probe = files.find((f) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors") ?? files[0]!;
+    const found = indexer ? await findSourceByHash(indexer, probe.sha256, { trusted, hfToken: token }).catch(() => null) : null;
+    const live = (found?.matches ?? []).filter((m) => !m.revoked);
+    const listedAs = [...new Set(live.map((m) => m.name))].slice(0, 3);
+    if (!source && found?.matched) {
+      // A listing names a source and its files match it. That speaks for this model only when the listing is these same files.
+      const own = computeFilesId(files.map((f) => ({ sha256: f.sha256, size: f.size })));
+      const m = found.matches.find((x) => x.upstream?.match === true && (files.length === 1 || x.filesId.toLowerCase() === own.toLowerCase()));
+      if (m) {
+        headline = `Identical to ${found.matched.ref}`;
+        officialOrg = found.matched.officialOrg;
+      }
+    }
+    if (!realName && files.length === 1) {
+      const other = live.find((m) => m.path && namesDiffer(files[0]!.path, m.path));
+      if (other && !live.some((m) => m.path && !namesDiffer(files[0]!.path, m.path))) realName = other.path.replace(/^.*\//, "");
+    }
+    const org = source && source.source !== "ollama" ? source.repo.split("/")[0]! : null;
+    const imitates = org ? lookalikeOrg(org) : null;
+
+    let result: VerifyView["result"];
+    if (headline) {
+      result = "source";
+      details.push(MATCH_NOTE);
+      if (imitates) details.push(`Careful: the account "${org}" has a name close to "${imitates}", but it is a different account.`);
+      else if (!officialOrg) details.push("The account behind this source isn't on the list of well-known labs and publishers. The files are exactly what that account published; whether to trust that account is your call.");
+    } else if (live.some((m) => m.trustedLabel !== null)) {
+      const by = live.find((m) => m.trustedLabel !== null)!;
+      result = "trusted";
+      headline = `Published by ${by.trustedLabel || by.publisher}, whom you trust`;
+    } else if (live.length) {
+      result = "listed";
+      headline = "In the Halo Catalog, with no confirmed source";
+      details.push("Other people share these exact files, but no listing names a source that they match. Nothing confirms where they come from.");
+    } else if (found?.matches.length) {
+      result = "revoked";
+      headline = "Withdrawn from the Halo Catalog by its publisher";
+      details.push("These exact files were listed, and every listing was later withdrawn by the address that published it.");
+    } else {
+      result = "unknown";
+      headline = "No match";
+      details.push(!indexer ? "No indexer is set, so the Halo Catalog wasn't checked." : found ? "These files aren't in the Halo Catalog." : "The Halo Catalog couldn't be reached.");
+    }
+    if (searched && result !== "source") details.push(searched);
+    if (result === "unknown") details.push("Nothing confirms what this file is. A model someone converted or changed themselves also ends up here, so this isn't proof of anything wrong.");
+    return { result, headline, officialOrg: result === "source" && officialOrg, listedAs, realName, details, checkedAt: Date.now() };
   }
 
   // ── Torrent engine ──────────────────────────────────────────────────────

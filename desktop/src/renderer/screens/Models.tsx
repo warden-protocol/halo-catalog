@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LICENSE_STATEMENT_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type SourceView, type WalletInfo } from "../../shared/api.js";
+import { LICENSE_STATEMENT_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Notice, ON_SERVER, Toggle } from "../ui.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, TxLink } from "./catalogParts.js";
@@ -70,6 +70,13 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
     }
   };
 
+  const verify = (id: string | null) => {
+    setError(null);
+    api()
+      .verifyModels(id)
+      .then(setModels, (e) => setError(errorText(e)));
+  };
+
   return (
     <section className="screen" id="models">
       <header className="screen-head">
@@ -80,7 +87,16 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
             {ollama?.modelsDirExists ? ` and in Ollama (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other people.
             Files are shared where they are; nothing is copied. {ON_SERVER ? "Sharing keeps running on the server when you close this page." : "Sharing keeps running from the menu bar when you close this window."}
           </p>
+          <p className="sub">
+            Got a model from somewhere you can't vouch for? Verify reads its files and looks for those exact files in the Halo Catalog and at Hugging Face,
+            ModelScope and the Ollama library. It goes by the contents, never the name.
+          </p>
         </div>
+        {!!models?.length && (
+          <button type="button" className="btn btn-ghost" data-action="verify-all" disabled={models.every((m) => m.verifying)} onClick={() => verify(null)}>
+            {models.some((m) => m.verifying) ? "Verifying…" : "Verify all my models"}
+          </button>
+        )}
       </header>
       {error && <Notice tone="error">{error}</Notice>}
       <ReachPanel reach={reach} compact onOpenActivity={onOpenActivity} />
@@ -112,7 +128,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                 <div className="row-sub">
                   <StatusLine m={m} onRetry={() => void retryShare(m)} />
                 </div>
-                {m.officialSource && (
+                {m.officialSource && m.verify?.result !== "source" && (
                   <div className="row-sub small" data-official-source>
                     <span className="ok">
                       <span className="dot dot-ok" /> Identical to {m.officialSource}
@@ -121,7 +137,7 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
                 )}
                 <ChainLine m={m} />
                 <AddSourceLine m={m} onAdd={() => setAdding(m.id)} />
-                <SourceCheck id={m.id} />
+                <VerifyLine m={m} onVerify={() => verify(m.id)} />
               </div>
               <Toggle
                 label={`Share ${m.name}`}
@@ -206,45 +222,42 @@ function AddSourcePanel({ model, wallet, onCancel, onConfirm }: { model: LocalMo
   );
 }
 
-/** "Matches <source>" / "No known source", on demand (it may hash files and ask the source). */
-function SourceCheck({ id }: { id: string }) {
-  const [state, setState] = useState<"idle" | "busy" | SourceView>("idle");
-  const [error, setError] = useState<string | null>(null);
-  if (state === "idle")
+/** What "Verify" found: these exact files at a named source, in the catalog, or nowhere. */
+function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
+  if (m.verifying) return <div className="row-sub small busy-text" data-verifying>{m.verifying}</div>;
+  const v: VerifyView | null = m.verify ?? null;
+  if (!v)
     return (
-      <button
-        type="button"
-        className="link small"
-        data-action="check-source"
-        onClick={() => {
-          setState("busy");
-          setError(null);
-          api()
-            .findSource(id)
-            .then(setState, (e) => {
-              setError(errorText(e));
-              setState("idle");
-            });
-        }}
-      >
-        {error ? `Couldn't check (${error}). Try again` : "Check where it comes from"}
+      <button type="button" className="link small" data-action="verify" onClick={onVerify}>
+        Verify what it is
       </button>
     );
-  if (state === "busy") return <div className="small busy-text">Comparing its fingerprints with the sources it could come from…</div>;
+  const good = v.result === "source" || v.result === "trusted";
   return (
-    <div className="small" data-source-verdict>
-      <span className={state.matched ? "ok" : "muted"}>
-        {state.matched && <span className="dot dot-ok" />} {state.verdict}
-      </span>
-      {state.matched && state.officialOrg && (
-        <>
-          {" "}
-          <span className="badge badge-official" title={OFFICIAL_ORG_NOTE}>
-            Official org
-          </span>
-        </>
+    <div className="row-sub small verify" data-verify={v.result}>
+      <div>
+        <span className={good ? "ok" : v.result === "listed" ? "muted" : "warn"}>
+          {good && <span className="dot dot-ok" />} {v.headline}
+        </span>
+        {v.officialOrg && (
+          <>
+            {" "}
+            <span className="badge badge-official" title={OFFICIAL_ORG_NOTE}>
+              Official org
+            </span>
+          </>
+        )}{" "}
+        <button type="button" className="link small" data-action="verify" onClick={onVerify}>
+          Verify again
+        </button>
+      </div>
+      {v.realName && (
+        <div className="warn" data-real-name>
+          The name here is different: this exact file is published as {v.realName}.
+        </div>
       )}
-      {state.details.map((d, i) => (
+      {v.listedAs.length > 0 && <div className="muted">In the Halo Catalog as {v.listedAs.join(", ")}.</div>}
+      {v.details.map((d, i) => (
         <div key={i} className="muted">
           {d}
         </div>

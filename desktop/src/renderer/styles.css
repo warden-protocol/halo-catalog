@@ -245,6 +245,12 @@ p {
   margin-bottom: 6px;
   border-bottom: 1px solid var(--line);
 }
+.screen-head > .btn {
+  align-self: flex-start;
+}
+.verify > div + div {
+  margin-top: 2px;
+}
 .screen-head h2 {
   font-size: 28px;
   line-height: 1.08;

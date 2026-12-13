@@ -128,14 +128,22 @@ export interface ConfirmOptions {
   timeoutMs?: number;
 }
 
+/** What comparing a set of files with a Hugging Face repo found. */
+export type HfFileMatch =
+  | { state: "match"; upstream: Upstream; /** sha256 → what that file is called in the repo (one file can be there under several names). */ paths: Record<string, string[]> }
+  | { state: "different" }
+  /** Hugging Face asked us to slow down: nothing was compared. */
+  | { state: "limited" }
+  | { state: "unreachable" };
+
 /**
- * Do these files (GGUF weights and projectors, by SHA-256 and size) all exist in this Hugging Face
- * repo at `revision` (a branch, tag or commit)? Resolves the revision to its commit and compares
- * every file with the repo's LFS fingerprints. Returns the upstream pinned to that commit only
- * when every file matches; null otherwise (including when Hugging Face can't be reached).
+ * Compare files (by SHA-256 and size) with a Hugging Face repo at `revision` (a branch, tag or
+ * commit): the revision is resolved to its commit and every file looked up among the repo's LFS
+ * fingerprints. "match" only when every file is there; it then also says what each file is called
+ * in the repo.
  */
-export async function confirmHfFiles(repo: string, revision: string, files: Array<{ sha256: string; size: number }>, opts: ConfirmOptions = {}): Promise<Upstream | null> {
-  if (!HF_REPO.test(repo) || !files.length || !/^[\w.\-/]{1,200}$/.test(revision) || revision.includes("..")) return null;
+export async function matchHfFiles(repo: string, revision: string, files: Array<{ sha256: string; size: number }>, opts: ConfirmOptions = {}): Promise<HfFileMatch> {
+  if (!HF_REPO.test(repo) || !files.length || !/^[\w.\-/]{1,200}$/.test(revision) || revision.includes("..")) return { state: "different" };
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
     const res = await fetchImpl(`${HF_ORIGIN}/api/models/${repo}/revision/${encodeURIComponent(revision)}?blobs=true`, {
@@ -144,21 +152,35 @@ export async function confirmHfFiles(repo: string, revision: string, files: Arra
     });
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      return null;
+      return { state: res.status === 429 ? "limited" : "unreachable" };
     }
-    const json = (await res.json()) as { sha?: string; siblings?: Array<{ lfs?: { sha256?: string; size?: number } }> };
+    const json = (await res.json()) as { sha?: string; siblings?: Array<{ rfilename?: string; lfs?: { sha256?: string; size?: number } }> };
     const commit = json.sha?.toLowerCase();
-    if (!commit || !/^[0-9a-f]{40}$/.test(commit) || !Array.isArray(json.siblings)) return null;
-    const lfs = new Map<string, number | undefined>();
+    if (!commit || !/^[0-9a-f]{40}$/.test(commit) || !Array.isArray(json.siblings)) return { state: "unreachable" };
+    const lfs = new Map<string, { size: number | undefined; paths: string[] }>();
     for (const s of json.siblings) {
       const sha = s?.lfs?.sha256?.toLowerCase();
-      if (sha && SHA.test(sha)) lfs.set(sha, s.lfs?.size);
+      if (!sha || !SHA.test(sha)) continue;
+      const row = lfs.get(sha) ?? { size: s.lfs?.size, paths: [] };
+      if (typeof s.rfilename === "string" && row.paths.length < 8) row.paths.push(s.rfilename.slice(0, 500));
+      lfs.set(sha, row);
     }
-    const all = files.every((f) => lfs.has(f.sha256) && (lfs.get(f.sha256) === undefined || lfs.get(f.sha256) === f.size));
-    return all ? { hub: "huggingface", repo, commit } : null;
+    const all = files.every((f) => lfs.has(f.sha256) && (lfs.get(f.sha256)!.size === undefined || lfs.get(f.sha256)!.size === f.size));
+    if (!all) return { state: "different" };
+    return { state: "match", upstream: { hub: "huggingface", repo, commit }, paths: Object.fromEntries(files.map((f) => [f.sha256, lfs.get(f.sha256)!.paths])) };
   } catch {
-    return null;
+    return { state: "unreachable" };
   }
+}
+
+/**
+ * Do these files (GGUF weights and projectors, by SHA-256 and size) all exist in this Hugging Face
+ * repo at `revision`? Returns the upstream pinned to that commit only when every file matches;
+ * null otherwise (including when Hugging Face can't be reached).
+ */
+export async function confirmHfFiles(repo: string, revision: string, files: Array<{ sha256: string; size: number }>, opts: ConfirmOptions = {}): Promise<Upstream | null> {
+  const r = await matchHfFiles(repo, revision, files, opts);
+  return r.state === "match" ? r.upstream : null;
 }
 
 /**

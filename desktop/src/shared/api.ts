@@ -156,6 +156,34 @@ export interface LocalModel {
   proof?: ProofView | null;
   /** The transaction this app just sent for it (sharing it for the first time, or adding its source), until the indexer lists it. */
   sentTx?: (ChainTxView & { kind: "publish" | "source" }) | null;
+  /** The last "Verify" of this model in this session. */
+  verify?: VerifyView | null;
+  /** A "Verify" is waiting or running: what it is doing ("Reading the files… 40%"). */
+  verifying?: string | null;
+}
+
+/**
+ * What "Verify" found for a local model, from its files' SHA-256 fingerprints alone (never its name):
+ * "source": every file is identical to a named source (Hugging Face, ModelScope, the Ollama library).
+ * "trusted": no source confirmed, but an address you trust published these exact files.
+ * "listed": these exact files are in the Halo Catalog, and nothing confirms where they come from.
+ * "revoked": every listing of these files was withdrawn by its publisher.
+ * "unknown": not in the catalog and not found at any source that was tried.
+ * "error": the check couldn't run (the headline says why).
+ */
+export interface VerifyView {
+  result: "source" | "trusted" | "listed" | "revoked" | "unknown" | "error";
+  /** One line: "Identical to huggingface.co/org/repo @ abc1234". */
+  headline: string;
+  /** With "source": that source's account is a well-known org. */
+  officialOrg: boolean;
+  /** Names these exact files are published under in the Halo Catalog (newest first, a few). */
+  listedAs: string[];
+  /** The name here differs from the name at the source or in the catalog: what it is called there. */
+  realName: string | null;
+  /** Warnings and what was (and wasn't) checked. */
+  details: string[];
+  checkedAt: number;
 }
 
 /**
@@ -765,6 +793,11 @@ export interface HaloModelsApi {
   chainId(): Promise<number | null>;
   /** Check where a local model's files come from. */
   findSource(modelId: string): Promise<SourceView>;
+  /**
+   * Verify local models against the Halo Catalog and the sources they could come from: one model,
+   * or every model (null). Returns at once; progress and results arrive with the models list.
+   */
+  verifyModels(modelId: string | null): Promise<LocalModel[]>;
   hfList(input: string): Promise<HfListingView>;
   hfDownload(req: HfDownloadRequest): Promise<void>;
   detectFolders(): Promise<DetectedFolder[]>;
@@ -849,6 +882,7 @@ export const IPC = {
   openExplorer: "hm:open-explorer",
   chainId: "hm:chain-id",
   findSource: "hm:find-source",
+  verifyModels: "hm:verify-models",
   hfList: "hm:hf-list",
   hfDownload: "hm:hf-download",
   detectFolders: "hm:detect-folders",
