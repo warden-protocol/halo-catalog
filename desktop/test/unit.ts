@@ -21,6 +21,8 @@ import { shouldClaimLinks } from "../src/main/identity.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
+import { modelBrand, sourceBrand } from "../src/shared/brands.js";
+import { cardLicenseOf, licenseFromText, licenseTerms } from "../../src/license.js";
 
 const desktop = process.cwd();
 const work = mkdtempSync(join(tmpdir(), "hm-unit-"));
@@ -506,6 +508,41 @@ async function main() {
       await new Promise((r) => server.close(r));
       settings.indexers = [];
     }
+  });
+
+  await check("logos: a model's family is read from its name, then its account; a source from where it is", () => {
+    const id = (...n: Array<string | null>) => modelBrand(...n)?.id ?? null;
+    assert.equal(id("unsloth/Qwen4-35B-A3B-GGUF"), "qwen", "the family wins over the account");
+    assert.equal(id("llama3.1:8b"), "meta");
+    assert.equal(id("hf.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF:Q4_K_M"), "qwen", "the first family in the list that the name contains");
+    assert.equal(id("gemma-4-31b-persona-voice-iq4_xs:latest"), "gemma");
+    assert.equal(id("zai-org/GLM-5"), "zai");
+    assert.equal(id("mistralai/Devstral-Small"), "mistral");
+    assert.equal(id("microsoft/phi-4"), "microsoft");
+    assert.equal(id("my-model", "huggingface:unsloth/some-repo@" + "a".repeat(40)), "unsloth", "the account of the source, when the name says nothing");
+    assert.equal(id("ollama-helper-7b"), null, "'ollama' is not a Llama model");
+    assert.equal(id("tinyllama:latest"), null);
+    assert.equal(id("some-finetune-7b"), null);
+    assert.equal(id(null, ""), null);
+    for (const b of [modelBrand("qwen3"), sourceBrand("ollama"), sourceBrand("huggingface"), sourceBrand("modelscope"), sourceBrand("~/.lmstudio/models"), modelBrand("x/glm-4"), modelBrand("openai/whisper-large")]) {
+      assert.ok(b && existsSync(join(desktop, "src/renderer/assets/brands", `${b.id}.svg`)), `logo file for ${b?.id}`);
+    }
+    assert.equal(sourceBrand("Identical to huggingface.co/org/repo @ abc1234")?.id, "huggingface");
+    assert.equal(sourceBrand("ollama.com/library/llama3.1:8b")?.id, "ollama");
+    assert.equal(sourceBrand("~/.cache/huggingface/hub")?.id, "huggingface");
+    assert.equal(sourceBrand("~/Halo/Catalog"), null);
+  });
+
+  await check("licence: a model card's 'other' gives its licence name, and more licence texts are recognised", () => {
+    assert.equal(cardLicenseOf({ license: "apache-2.0" }), "apache-2.0");
+    assert.equal(cardLicenseOf({ license: "other", license_name: "qwen" }), "qwen");
+    assert.equal(cardLicenseOf({ license: "other" }), "other");
+    assert.equal(cardLicenseOf({ license: ["mit"], license_name: "x" }), "mit");
+    assert.equal(cardLicenseOf(undefined), undefined);
+    assert.equal(licenseFromText("LLAMA 4 COMMUNITY LICENSE AGREEMENT\n…"), "llama4");
+    assert.equal(licenseFromText("# NVIDIA Open Model License Agreement"), "nvidia-open-model-license");
+    assert.equal(licenseTerms("nvidia-open-model-license"), "conditions");
+    assert.equal(licenseFromText("some text nobody knows"), null);
   });
 
   await check("downloads: a catalog download says where its files really came from", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { HaloModelsApi } from "../shared/api.js";
+import { modelBrand, sourceBrand, type Brand } from "../shared/brands.js";
 
 declare global {
   interface Window {
@@ -151,4 +152,45 @@ export function usePoll<T>(load: () => Promise<T>, ms: number, deps: unknown[] =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick, ...deps]);
   return { data, error, reload: () => setTick((n) => n + 1) };
+}
+
+/** A logo from assets (brand-<id>.svg). Decorative: the text next to it already names the thing. */
+export function BrandIcon({ brand, title }: { brand: Brand; title?: string }) {
+  return <img className="brand-icon" src={`./assets/brand-${brand.id}.svg`} alt="" title={title ?? brand.label} data-brand={brand.id} />;
+}
+
+/**
+ * The logo of a model's family, read from its name (then from the account it sits under). When
+ * nothing is recognised, a plain initial keeps the names in a list lined up.
+ */
+export function ModelLogo({ names }: { names: Array<string | null | undefined> }) {
+  const brand = modelBrand(...names);
+  if (brand) return <BrandIcon brand={brand} title={`${brand.label} (read from the name)`} />;
+  const first = names.find((n) => !!n) ?? "";
+  const letter = /[a-z0-9]/i.exec(first.replace(/^.*\//, ""))?.[0]?.toUpperCase() ?? "?";
+  return (
+    <span className="brand-icon brand-initial" aria-hidden="true">
+      {letter}
+    </span>
+  );
+}
+
+/** The logo of a source (Hugging Face, Ollama, ModelScope, LM Studio), or nothing. */
+export function SourceLogo({ where }: { where: string | null | undefined }) {
+  const brand = sourceBrand(where);
+  return brand ? <BrandIcon brand={brand} /> : null;
+}
+
+/** A long hash, shortened, with its name and a copy button ("Files ID 0x12ab…cdef Copy"). */
+export function HashChip({ label, value, title }: { label: string; value: string; title?: string }) {
+  const short = value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
+  return (
+    <span className="hash-chip" data-hash={value}>
+      <span className="muted" title={title}>
+        {label}{" "}
+      </span>
+      <code title={value}>{short}</code>
+      <CopyButton text={value} label="Copy" />
+    </span>
+  );
 }

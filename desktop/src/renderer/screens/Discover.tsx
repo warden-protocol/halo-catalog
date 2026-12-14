@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
-import { api, Empty, errorText, Notice, Progress } from "../ui.js";
-import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, OnChain, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText, TrustNote } from "./catalogParts.js";
+import { api, Empty, errorText, HashChip, ModelLogo, Notice, Progress } from "../ui.js";
+import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
 type Sort = "seeded" | "recent" | "name" | "size";
@@ -159,13 +159,12 @@ export function DiscoverScreen({
         <div>
           <h2>Halo Catalog</h2>
           <p className="sub">
-            Models shared by people on Halo. Each one is signed by its publisher, downloads peer to peer from the people sharing it, and every
-            file is checked before it lands on this Mac. Use it with any app that runs GGUF or safetensors models. Looking for something that
-            isn't here?{" "}
+            Models people share, signed by their publisher and downloaded peer to peer. Every file is checked before it lands on this Mac. Not
+            here?{" "}
             <button type="button" className="link" onClick={onOpenGet}>
               Get a model
             </button>{" "}
-            from Hugging Face, ModelScope, the Ollama library or a link.
+            from its source.
           </p>
         </div>
       </header>
@@ -236,7 +235,7 @@ export function DiscoverScreen({
           <div className="section-row">
             <h3 className="section-title" data-section="verified">
               Verified{" "}
-              <span className="muted small section-note">· published by someone you trust, or found identical to the source its listing names, checked on this Mac. Not a safety review.</span>
+              <span className="muted small section-note">· by a publisher you trust, or identical to its named source. Not a safety review.</span>
             </h3>
             <span className="small muted" data-count="models">
               {shown.length} model{shown.length === 1 ? "" : "s"}
@@ -261,7 +260,7 @@ export function DiscoverScreen({
           {others.length > 0 && !verifiedOnly && (
             <details className="unverified-section" data-section="unverified" open={unverifiedOpen} onToggle={(e) => setUnverifiedOpen((e.target as HTMLDetailsElement).open)}>
               <summary>
-                Unverified ({others.length}) <span className="muted small">· nobody you trust vouches for these, and they couldn't be matched to the source their listing names</span>
+                Unverified ({others.length}) <span className="muted small">· no trusted publisher, and no source they could be matched to</span>
               </summary>
               <ul className="model-list" data-list="unverified">
                 {others.map((item) => (
@@ -285,21 +284,23 @@ export function CatalogRow({ item, download, onOpen }: { item: CatalogItem; down
     <li className="card model-row" data-files-id={item.filesId}>
       <button type="button" className="model-row-btn" data-action="open" onClick={onOpen} aria-label={`Open ${item.name}`}>
         <span className="model-row-top">
-          <ModelName name={item.name} format={item.format} className="model-name model-row-name" />
+          <span className="model-row-id">
+            <ModelLogo names={[item.name, item.upstream]} />
+            <ModelName name={item.name} format={item.format} className="model-name model-row-name" />
+          </span>
           <SizeChip size={item.size} fit={item.fit} />
         </span>
         <span className="model-row-badges">
           <ItemBadges item={item} />
           {(item.installed || download?.phase === "done") && <span className="pill pill-teal">On this Mac</span>}
         </span>
-        <TrustNote item={item} />
         <span className="model-row-meta">
           <span className="pill">{FORMAT_LABEL[item.format]}</span>
           {params && <span title="Parameters, read from the name">{params}</span>}
           <span className={item.seeders > 0 ? "seeders seeders-on" : "seeders"} title={item.claimedSeeders ? `${item.claimedSeeders} more not checked yet` : undefined}>
             {seedersText(item)}
           </span>
-          <LicenceText item={item} />
+          <LicenceText item={item} short />
           {by && <span title={item.publisher ?? undefined}>by {by}</span>}
           {when && <span title={exactTime(item.proof?.blockTime) ?? undefined}>{when}</span>}
         </span>
@@ -311,7 +312,10 @@ export function CatalogRow({ item, download, onOpen }: { item: CatalogItem; down
       </button>
       {item.proof && (
         <div className="model-row-proof small muted" data-row-proof>
-          Published <OnChain />{exactTime(item.proof.blockTime) ? ` · ${exactTime(item.proof.blockTime)}` : ""} · <TxLink tx={item.proof} label="tx" />
+          <HashChip label="Files ID" value={item.filesId} title="One fingerprint for the whole set of files: the model's identity in the Halo Catalog. Each file's SHA-256 is on its page." />
+          <span className="tx-link" title={`Published ${exactTime(item.proof.blockTime) ?? ""}`.trim()}>
+            <TxLink tx={item.proof} label="tx" />
+          </span>
         </div>
       )}
     </li>

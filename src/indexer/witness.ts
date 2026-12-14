@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { fetchFollow } from "../download.js";
-import { cardLicense, licensePathsFirst } from "../license.js";
+import { cardLicenseOf, licensePathsFirst } from "../license.js";
 import { MAX_LICENSE_FILE_BYTES, upstreamOf, type LicenseFileRef, type ModelManifestBody, type UpstreamInfo } from "../manifest.js";
 import { MEDIA_MANIFEST_V2, parseOllamaManifest } from "../ollama.js";
 import { listModelScopeFiles, modelScopeLicense, ModelScopeGone } from "../sources/modelscope.js";
@@ -157,7 +157,7 @@ async function hfRevision(repo: string, commit: string, fetchImpl: FetchImpl, ti
     return { siblings: null, gone: res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410 };
   }
   const json = (await res.json()) as { siblings?: Sibling[]; gated?: unknown; cardData?: { license?: unknown } };
-  const license = cardLicense(json.cardData?.license);
+  const license = cardLicenseOf(json.cardData);
   return {
     siblings: Array.isArray(json.siblings) ? json.siblings : null,
     ...(json.gated !== undefined ? { gated: json.gated === true || json.gated === "auto" || json.gated === "manual" } : {}),

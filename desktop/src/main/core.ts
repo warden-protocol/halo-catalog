@@ -59,7 +59,7 @@ import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
-import { cardLicense, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
+import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
   assess,
@@ -328,6 +328,17 @@ const OLLAMA_API = process.env.OLLAMA_HOST
   : "http://127.0.0.1:11434";
 
 /** Below this a file is a config or template, not weights. */
+/** The SHA-256 of a model's weight files, largest first (three at most), for display: what to compare with a source's page. */
+function weightFingerprints(files: ModelFile[]): { files: Array<{ name: string; sha256: string }>; more: number } | null {
+  const isWeight = (f: ModelFile) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors" || /\.(gguf|safetensors)$/i.test(f.path);
+  const weights = files.filter(isWeight);
+  const pick = (weights.length ? weights : files).filter((f) => /^[0-9a-f]{64}$/i.test(f.sha256)).sort((a, b) => b.size - a.size);
+  if (!pick.length) return null;
+  // An Ollama layer has no file name of its own (it is stored under its hash).
+  const name = (f: ModelFile) => (/^blobs\/sha256-/.test(f.path) ? "weights" : f.path.replace(/^.*\//, ""));
+  return { files: pick.slice(0, 3).map((f) => ({ name: name(f), sha256: f.sha256.toLowerCase() })), more: Math.max(0, pick.length - 3) };
+}
+
 const WEIGHT_MIN_BYTES = 16 * 1024 * 1024;
 
 /** "Q4_K_M" from "model-Q4_K_M.gguf" (a split part keeps its quant); else the file's name. */
@@ -881,6 +892,7 @@ export class Core {
         if (!source && k.record?.upstream) source = upstreamOf({ upstream: k.record.upstream });
       }
       const st = this.sourceStates.get(lm.id);
+      lm.fingerprints = k ? weightFingerprints(k.files) : null;
       lm.officialSource = source ? upstreamLabel(source) : null;
       lm.addSource = null;
       lm.sourceState = st?.state ?? null;
@@ -1512,6 +1524,7 @@ export class Core {
     if (!files.length) throw new Error("It has no files to check.");
     const token = this.opts.hfToken?.();
     const details: string[] = [];
+    const warnings: string[] = [];
     let realName: string | null = null;
 
     // A source remembered for these files, one suggested by where they sit, or the Ollama library by name.
@@ -1574,7 +1587,7 @@ export class Core {
     if (headline) {
       result = "source";
       details.push(MATCH_NOTE);
-      if (imitates) details.push(`Careful: the account "${org}" has a name close to "${imitates}", but it is a different account.`);
+      if (imitates) warnings.push(`Careful: the account "${org}" has a name close to "${imitates}", but it is a different account.`);
       else if (!officialOrg) details.push("The account behind this source isn't on the list of well-known labs and publishers. The files are exactly what that account published; whether to trust that account is your call.");
     } else if (live.some((m) => m.trustedLabel !== null)) {
       const by = live.find((m) => m.trustedLabel !== null)!;
@@ -1595,7 +1608,7 @@ export class Core {
     }
     if (searched && result !== "source") details.push(searched);
     if (result === "unknown") details.push("Nothing confirms what this file is. A model someone converted or changed themselves also ends up here, so this isn't proof of anything wrong.");
-    return { result, headline, officialOrg: result === "source" && officialOrg, listedAs, realName, details, checkedAt: Date.now() };
+    return { result, headline, officialOrg: result === "source" && officialOrg, listedAs, realName, details, warnings, checkedAt: Date.now() };
   }
 
   // ── Torrent engine ──────────────────────────────────────────────────────
@@ -1883,10 +1896,20 @@ export class Core {
       const files = (await this.modelFiles(src, false).catch(() => null)) ?? [];
       let up = files.length ? await this.resolveSource(src, files, false).catch(() => null) : null;
       if (!up && src.kind !== "ollama") up = upstreamOf({ upstream: src.upstream ?? (src.kind === "files" ? src.record?.upstream : undefined) });
+      // Model files from anywhere: look for these exact files on Hugging Face (found by name, settled by fingerprint), as Verify does.
+      if (!up && src.kind === "files" && files.length) {
+        const first = src.folder?.files[0];
+        const inside = first ? await readGgufInfo(first.realPath).catch(() => null) : null;
+        const r = await identifyOnHf(files, searchWords(first?.fileName ?? src.name, inside), { hfToken: this.opts.hfToken?.() }).catch(() => null);
+        if (r?.found) {
+          await this.rememberSource(files, r.found.upstream);
+          up = upstreamOf({ upstream: r.found.upstream });
+        }
+      }
       if (up?.source === "huggingface" && /^[\w.-]+\/[\w.-]+$/.test(up.repo)) {
         const rev = /^[0-9a-f]{40}$/.test(up.revision) ? `/revision/${up.revision}` : "";
         const res = await fetch(`${HF_ORIGIN}/api/models/${up.repo}${rev}`, { headers: { accept: "application/json", ...hfAuthHeaders(this.opts.hfToken?.()) }, signal: AbortSignal.timeout(10_000) });
-        const license = res.ok ? cardLicense(((await res.json()) as { cardData?: { license?: unknown } }).cardData?.license) : undefined;
+        const license = res.ok ? cardLicenseOf(((await res.json()) as { cardData?: { license?: unknown; license_name?: unknown } }).cardData) : undefined;
         return license ? { license, from: `huggingface.co/${up.repo}` } : none;
       }
       if (up?.source === "modelscope") {

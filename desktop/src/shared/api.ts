@@ -156,6 +156,8 @@ export interface LocalModel {
   proof?: ProofView | null;
   /** The transaction this app just sent for it (sharing it for the first time, or adding its source), until the indexer lists it. */
   sentTx?: (ChainTxView & { kind: "publish" | "source" }) | null;
+  /** SHA-256 of its weight files (the largest three; `more` counts the rest), when known without reading them again. */
+  fingerprints?: { files: Array<{ name: string; sha256: string }>; more: number } | null;
   /** The last "Verify" of this model in this session. */
   verify?: VerifyView | null;
   /** A "Verify" is waiting or running: what it is doing ("Reading the files… 40%"). */
@@ -181,8 +183,10 @@ export interface VerifyView {
   listedAs: string[];
   /** The name here differs from the name at the source or in the catalog: what it is called there. */
   realName: string | null;
-  /** Warnings and what was (and wasn't) checked. */
+  /** What was (and wasn't) checked, and what a result does and doesn't mean. */
   details: string[];
+  /** Things to look at before trusting the result (an account whose name imitates a well-known one). */
+  warnings?: string[];
   checkedAt: number;
 }
 

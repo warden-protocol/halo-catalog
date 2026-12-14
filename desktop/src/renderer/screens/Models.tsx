@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { LICENSE_STATEMENT_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, Empty, errorText, formatBytes, Notice, ON_SERVER, Toggle } from "../ui.js";
+import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
+import { api, CopyButton, Empty, errorText, formatBytes, HashChip, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
+import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, TxLink } from "./catalogParts.js";
 
@@ -21,7 +22,7 @@ export const LICENSES = [
 
 const BUSY = new Set(["checking", "publishing", "starting"]);
 
-export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: WalletInfo | null; ollama: OllamaStatus | null; onOpenActivity: () => void }) {
+export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | null; ollama: OllamaStatus | null; onOpenActivity: () => void }) {
   const reach = useReach();
   const [models, setModels] = useState<LocalModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,13 +84,12 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
         <div>
           <h2>My models</h2>
           <p className="sub">
-            Models on this Mac: in your Halo Catalog folder, in the folders you add in Settings (LM Studio, the Hugging Face cache, any folder)
-            {ollama?.modelsDirExists ? ` and in Ollama (${ollama.modelsDir.replace(/^\/Users\/[^/]+/, "~")})` : ""}. Switch one on to share it with other people.
-            Files are shared where they are; nothing is copied. {ON_SERVER ? "Sharing keeps running on the server when you close this page." : "Sharing keeps running from the menu bar when you close this window."}
+            Models on this Mac. Switch one on to share it with other people: the files stay where they are, and sharing keeps running{" "}
+            {ON_SERVER ? "on the server when you close this page" : "from the menu bar when you close this window"}.
           </p>
           <p className="sub">
-            Got a model from somewhere you can't vouch for? Verify reads its files and looks for those exact files in the Halo Catalog and at Hugging Face,
-            ModelScope and the Ollama library. It goes by the contents, never the name.
+            Verify checks a model's files, by their contents, against the Halo Catalog, Hugging Face, ModelScope and the Ollama library. A match is
+            not a safety review.
           </p>
         </div>
         {!!models?.length && (
@@ -115,37 +115,50 @@ export function ModelsScreen({ wallet, ollama, onOpenActivity }: { wallet: Walle
             <li key={m.id} className="row model-row" data-model={m.id}>
               <div className="row-main">
                 <div className="row-title">
+                  <ModelLogo names={[m.name, m.upstream]} />
                   <span className="model-name">{m.name}</span>
                   <span className="pill">{formatBytes(m.size)}</span>
-                  {m.inCatalog && <span className="pill pill-teal">On the network</span>}
+                  {m.inCatalog && (
+                    <span className="on-halo" data-in-catalog title="These exact files are listed in the Halo Catalog.">
+                      <HaloMark />
+                      On Catalog
+                    </span>
+                  )}
                 </div>
-                <div className="row-sub small muted" data-location>
-                  {sourceLabel(m.source)}
-                  {m.format === "safetensors" ? " · full model (safetensors)" : m.format === "gguf" && m.source === "ollama" ? " · GGUF" : ""}
-                  {m.source !== "ollama" || m.upstream ? ` · ${m.upstream ?? m.location}` : ""}
-                  {m.fileCount > 1 ? ` · ${m.fileCount} files` : ""}
+                <div className="row-sub small muted with-logo" data-location>
+                  <SourceLogo where={m.source === "folder" ? m.location : m.source} />
+                  <span>
+                    {sourceLabel(m.source)}
+                    {m.format === "safetensors" ? " · full model (safetensors)" : m.format === "gguf" && m.source === "ollama" ? " · GGUF" : ""}
+                    {m.source !== "ollama" || m.upstream ? ` · ${m.upstream ?? m.location}` : ""}
+                    {m.fileCount > 1 ? ` · ${m.fileCount} files` : ""}
+                  </span>
                 </div>
                 <div className="row-sub">
                   <StatusLine m={m} onRetry={() => void retryShare(m)} />
                 </div>
                 {m.officialSource && m.verify?.result !== "source" && (
                   <div className="row-sub small" data-official-source>
-                    <span className="ok">
+                    <span className="ok" title={MATCH_NOTE}>
                       <span className="dot dot-ok" /> Identical to {m.officialSource}
                     </span>
                   </div>
                 )}
-                <ChainLine m={m} />
+                <SentLine m={m} />
                 <AddSourceLine m={m} onAdd={() => setAdding(m.id)} />
                 <VerifyLine m={m} onVerify={() => verify(m.id)} />
+                <RowDetails m={m} />
               </div>
-              <Toggle
-                label={`Share ${m.name}`}
-                on={on || publishing === m.id}
-                busy={BUSY.has(m.shareState)}
-                disabled={!!m.notShareable || BUSY.has(m.shareState)}
-                onChange={(v) => void toggle(m, v)}
-              />
+              <label className="share-switch" title={shareHint(m)}>
+                <span className="small muted">Share</span>
+                <Toggle
+                  label={`Share ${m.name}`}
+                  on={on || publishing === m.id}
+                  busy={BUSY.has(m.shareState)}
+                  disabled={!!m.notShareable || BUSY.has(m.shareState)}
+                  onChange={(v) => void toggle(m, v)}
+                />
+              </label>
               {publishing === m.id && <PublishPanel model={m} wallet={wallet} onCancel={() => setPublishing(null)} onPublish={(lic) => void toggle(m, true, lic)} />}
               {m.shareState === "needs-gas" && wallet && <FundPanel wallet={wallet} onRetry={() => void toggle(m, true, chosenLicence[m.id])} />}
               {adding === m.id && m.addSource && (
@@ -180,7 +193,7 @@ function AddSourceLine({ m, onAdd }: { m: LocalModel; onAdd: () => void }) {
       {m.sourceState === "error" && <span className="err">{m.sourceMessage} </span>}
       {m.addSource && (
         <>
-          <span className="muted">On the network but unverified, though its files match {m.addSource.label}. </span>
+          <span className="muted">In the Catalog but unverified, though its files match {m.addSource.label}. </span>
           <button type="button" className="link small" data-action="add-source" onClick={onAdd}>
             Add its source
           </button>
@@ -200,13 +213,12 @@ function AddSourcePanel({ model, wallet, onCancel, onConfirm }: { model: LocalMo
     <div className="panel" data-panel="add-source">
       <h4>Add its source</h4>
       <p>
-        This model is on the network, but its listing doesn't say where it comes from, so other people see it as unverified. This Mac checked that
-        every file is exactly {model.addSource?.label}.
+        Its listing doesn't say where the files come from, so other people see it as unverified. This Mac checked that every file is exactly{" "}
+        {model.addSource?.label}.
       </p>
       <p>
-        Adding the source publishes one more signed listing for these same files, with the same name and licence, now naming that source. Every
-        app and indexer can then check the files against it, and the model shows as matching it. It's one small transaction on Base, paid from this
-        app's wallet (well under one US cent at current fees), and it is public and permanent.
+        Adding the source publishes one more signed listing for the same files, naming that source, so everyone can check them against it. One small
+        transaction on Base from this app's wallet (well under one US cent). Public and permanent.
       </p>
       {balance?.error && <Notice tone="warn">{balance.error}</Notice>}
       {broke && wallet && <FundPanel wallet={wallet} inline />}
@@ -222,7 +234,7 @@ function AddSourcePanel({ model, wallet, onCancel, onConfirm }: { model: LocalMo
   );
 }
 
-/** What "Verify" found: these exact files at a named source, in the catalog, or nowhere. */
+/** What "Verify" found: these exact files at a named source, in the catalog, or nowhere. The longer notes are in the row's details. */
 function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
   if (m.verifying) return <div className="row-sub small busy-text" data-verifying>{m.verifying}</div>;
   const v: VerifyView | null = m.verify ?? null;
@@ -235,18 +247,16 @@ function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
   const good = v.result === "source" || v.result === "trusted";
   return (
     <div className="row-sub small verify" data-verify={v.result}>
-      <div>
-        <span className={good ? "ok" : v.result === "listed" ? "muted" : "warn"}>
-          {good && <span className="dot dot-ok" />} {v.headline}
+      <div className="with-logo">
+        {v.result === "source" && <SourceLogo where={v.headline} />}
+        <span className={good ? "ok" : v.result === "listed" ? "muted" : "warn"} title={v.result === "source" ? MATCH_NOTE : undefined}>
+          {v.headline}
         </span>
         {v.officialOrg && (
-          <>
-            {" "}
-            <span className="badge badge-official" title={OFFICIAL_ORG_NOTE}>
-              Official org
-            </span>
-          </>
-        )}{" "}
+          <span className="badge badge-official" title={OFFICIAL_ORG_NOTE}>
+            Official org
+          </span>
+        )}
         <button type="button" className="link small" data-action="verify" onClick={onVerify}>
           Verify again
         </button>
@@ -256,13 +266,55 @@ function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
           The name here is different: this exact file is published as {v.realName}.
         </div>
       )}
-      {v.listedAs.length > 0 && <div className="muted">In the Halo Catalog as {v.listedAs.join(", ")}.</div>}
-      {v.details.map((d, i) => (
-        <div key={i} className="muted">
-          {d}
+      {(v.warnings ?? []).map((w, i) => (
+        <div key={i} className="warn" data-verify-warning>
+          {w}
         </div>
       ))}
+      {!good && v.details[0] && <div className="muted">{v.details[0]}</div>}
     </div>
+  );
+}
+
+/** What switching the toggle on does for this model, in one sentence. */
+function shareHint(m: LocalModel): string {
+  if (m.notShareable) return `Can't be shared: ${m.notShareable}`;
+  if (m.inCatalog) return "Shares your copy with other people. These files are already in the Halo Catalog, so nothing is published and there is no fee.";
+  return "Shares this model with other people. It isn't in the Halo Catalog yet, so the first time it also publishes its listing on Base: one small fee, and it asks before sending.";
+}
+
+/** Folded away by default: the fingerprints, the publish transaction and the notes of the last Verify. */
+function RowDetails({ m }: { m: LocalModel }) {
+  const v = m.verify ?? null;
+  const good = v?.result === "source" || v?.result === "trusted";
+  // A result that isn't a match shows its first note in the row; the rest are here.
+  const notes = v ? (good ? v.details : v.details.slice(1)) : [];
+  const prints = m.fingerprints ?? null;
+  if (!m.filesId && !prints && !m.proof && !notes.length && !v?.listedAs.length) return null;
+  return (
+    <details className="row-details small" data-row-details>
+      <summary>{m.proof ? "Fingerprint and on-chain proof" : notes.length ? "Fingerprint and details" : "Fingerprint"}</summary>
+      <div className="row-details-body">
+        {prints?.files.map((f) => (
+          <div key={f.sha256} data-fingerprint={f.sha256}>
+            <HashChip label={`SHA-256${prints.files.length > 1 ? ` · ${f.name}` : ""}`} value={f.sha256} title="The fingerprint of the file's contents. It is what a source such as Hugging Face shows for the same file." />
+          </div>
+        ))}
+        {prints && prints.more > 0 && <div className="muted">and {prints.more} more {prints.more === 1 ? "file" : "files"}</div>}
+        {m.filesId && (
+          <div data-files-id={m.filesId}>
+            <HashChip label="Files ID" value={m.filesId} title="One fingerprint for the whole set of files: the model's identity in the Halo Catalog." />
+          </div>
+        )}
+        <ChainLine m={m} />
+        {v && v.listedAs.length > 0 && <div className="muted">In the Halo Catalog as {v.listedAs.join(", ")}.</div>}
+        {notes.map((d, i) => (
+          <div key={i} className="muted">
+            {d}
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -272,22 +324,25 @@ function sourceLabel(source: ModelSource): string {
   return "Ollama";
 }
 
-/** The transaction that proves it was published from here: just sent, or listed by the indexer. */
+/** A transaction just sent from here, until the indexer lists it. */
+function SentLine({ m }: { m: LocalModel }) {
+  if (!m.sentTx) return null;
+  return (
+    <div className="row-sub small" data-sent-tx={m.sentTx.txHash}>
+      <span className="ok">
+        {m.sentTx.kind === "source" ? "Source published" : "Published"} <OnChain />.
+      </span>
+      <TxLink tx={m.sentTx} />
+      <span className="muted"> Listed in a few minutes, once the chain has finalised it.</span>
+    </div>
+  );
+}
+
+/** The transaction that proves it was published from here, as listed by the indexer. */
 function ChainLine({ m }: { m: LocalModel }) {
-  if (m.sentTx) {
-    return (
-      <div className="row-sub small" data-sent-tx={m.sentTx.txHash}>
-        <span className="ok">
-          {m.sentTx.kind === "source" ? "Source published" : "Published"} <OnChain />.
-        </span>
-        <TxLink tx={m.sentTx} />
-        <span className="muted"> The indexer lists it once the chain has finalised it (a few minutes).</span>
-      </div>
-    );
-  }
   if (!m.proof) return null;
   return (
-    <div className="row-sub small muted" data-proof={m.proof.txHash}>
+    <div className="muted" data-proof={m.proof.txHash}>
       You published it <OnChain />{exactTime(m.proof.blockTime) ? ` · ${exactTime(m.proof.blockTime)}` : ""}
       <TxLink tx={m.proof} />
     </div>
@@ -298,8 +353,8 @@ function StatusLine({ m, onRetry }: { m: LocalModel; onRetry: () => void }) {
   if (m.notShareable) return <span className="muted">Can't be shared: {m.notShareable}</span>;
   switch (m.shareState) {
     case "off":
-      if (m.inCatalog) return <span className="muted">Others already share this model. Switch on to help — no fee needed.</span>;
-      return <span className="muted">{m.filesId ? "New to the network." : "Not checked yet. Switching it on checks the files first."}</span>;
+      if (m.inCatalog) return <span className="muted">Not shared. Already in the Catalog, so sharing it is free.</span>;
+      return <span className="muted">{m.filesId ? "Not shared, and not in the Catalog yet. Sharing it publishes its listing first." : "Not shared. Switching it on checks the files first."}</span>;
     case "sharing":
       return (
         <span className="ok">
@@ -391,7 +446,18 @@ export function LicencePicker({ modelId, value, onChange, compact }: { modelId: 
         </select>
       )}
       <small data-licence-origin>
-        {fromSource ? `From the source's model card (${source!.from}). Change it if that is wrong.` : source === null ? "" : "The source doesn't state a licence this app can read, so you need to choose it."}
+        {fromSource ? (
+          <span className="with-logo">
+            <SourceLogo where={source!.from} />
+            <span>Read from {source!.from}. Change it if that is wrong.</span>
+          </span>
+        ) : source === null ? (
+          ""
+        ) : source.license ? (
+          `The source (${source.from}) says ${source.license}.`
+        ) : (
+          "No source this app can read states the licence, so choose it yourself."
+        )}
       </small>
       <small data-licence-statement>{LICENSE_STATEMENT_NOTE}</small>
     </label>
@@ -407,15 +473,15 @@ function PublishPanel({ model, wallet, onCancel, onPublish }: { model: LocalMode
   const broke = balance !== null && !balance.error && !balance.enoughForPublish;
   return (
     <div className="panel" data-panel="publish">
-      <h4>Put {model.name} on the network</h4>
+      <h4>Add {model.name} to the Catalog</h4>
       <p>
-        {model.filesId ? "Nobody has shared this exact model yet. Sharing it" : "If nobody has shared these exact files yet, sharing them"} first publishes
-        a signed list of its files, so downloaders can check every byte. That's one small transaction on Base, paid from your wallet (well under one
-        US cent at current fees). The listing is public and permanent.
+        {model.filesId ? "Nobody has listed these exact files yet." : "If nobody has listed these exact files yet,"} Sharing first publishes a signed list
+        of the files on Base, so downloaders can check every byte. One small transaction from your wallet (well under one US cent). Public and
+        permanent.
         {model.officialSource
-          ? ` It records that the files are ${model.officialSource}, so everyone can check they are identical to that source.`
+          ? ` It names ${model.officialSource} as the source, so everyone can check the files against it.`
           : model.upstream
-            ? ` If the files match ${model.upstream} exactly, that source is recorded too, so everyone can check them against it.`
+            ? ` If the files match ${model.upstream} exactly, that source is named too.`
             : ""}
       </p>
       <LicencePicker modelId={model.id} value={license} onChange={setLicense} />
