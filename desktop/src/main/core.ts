@@ -148,7 +148,7 @@ import type {
   VouchStatus,
   VouchView,
 } from "../shared/api.js";
-import { chainName, TRANSFER_HISTORY_SECONDS } from "../shared/api.js";
+import { chainName, TRANSFER_HISTORY_SECONDS, type ConfirmFact } from "../shared/api.js";
 import { modelFoldersOf } from "./settings.js";
 
 type AppWallet = Wallet | HDNodeWallet;
@@ -156,8 +156,8 @@ type AppWallet = Wallet | HDNodeWallet;
 /** Where a catalog download goes. "halo" is a per-model folder inside the download folder. */
 export type CatalogTarget = { kind: "halo" } | { kind: "ollama" } | { kind: "hf-cache" } | { kind: "folder"; dir: string };
 
-/** How messages name the machine this runs on: "this Mac" in the app, "this server" in a container. */
-let THIS_DEVICE = "this Mac";
+/** How messages name the machine this runs on: "this Mac" or "this PC" in the app, "this server" in a container. */
+let THIS_DEVICE = process.platform === "win32" ? "this PC" : "this Mac";
 export function setDeviceName(name: string): void {
   THIS_DEVICE = name;
 }
@@ -188,13 +188,28 @@ export interface CoreOptions {
   log?: (msg: string) => void;
 }
 
+/** "5.9 GB": the same sizes the interface shows (formatBytes in the renderer). */
+function sizeText(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  const v = n / 1024 ** i;
+  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
+}
+
 /** What a confirmation dialog shows before the wallet signs a transaction. */
 export interface SpendRequest {
   kind: "publish" | "source" | "vouch";
   /** One line: what is about to happen. */
   title: string;
-  /** What will be signed, line by line (name, licence, source, files, hashes). */
-  lines: string[];
+  /** The model it is about. */
+  subject: string;
+  /** What a person needs to decide (size, licence, source). */
+  facts: ConfirmFact[];
+  /** What exactly is signed (ids, hashes), folded away on screen. */
+  details: ConfirmFact[];
+  /** One sentence on what it means (public, permanent). */
+  note: string;
   /** About what it costs in wei (a floor; Base adds a small data fee). Null when unknown. */
   feeWei: bigint | null;
   /** The wallet that signs and pays. */
@@ -1981,20 +1996,25 @@ export class Core {
     if (!ok) throw new SpendDeclined();
   }
 
-  /** The lines a confirmation shows for a listing about to be published. */
-  private listingLines(signed: SignedManifest): string[] {
+  /** What a confirmation shows for a listing about to be published. */
+  private listingConfirm(signed: SignedManifest): Pick<SpendRequest, "subject" | "facts" | "details" | "note"> {
     const b = signed.body;
     const up = upstreamOf(b);
-    return [
-      `Name: ${b.name}`,
-      `Licence (your statement): ${b.license}`,
-      ...(b.licenseFile ? [`Licence text (SHA-256): ${b.licenseFile.sha256}`] : []),
-      `Source: ${up ? upstreamLabel(up) : "none named"}`,
-      `Files: ${b.files.length} (${b.files.reduce((n, f) => n + f.size, 0).toLocaleString("en-US")} bytes)`,
-      `Files ID: ${b.filesId}`,
-      `Listing hash: ${signed.manifestHash}`,
-      "This listing is public and permanent. It can be marked revoked later, never deleted.",
-    ];
+    const bytes = b.files.reduce((n, f) => n + f.size, 0);
+    return {
+      subject: b.name,
+      facts: [
+        { label: "Size", value: `${sizeText(bytes)} · ${b.files.length} file${b.files.length === 1 ? "" : "s"}`, hint: `${bytes.toLocaleString("en-US")} bytes` },
+        { label: "Licence", value: b.license, hint: "Your statement of the licence" },
+        { label: "Source", value: up ? upstreamLabel(up) : "none named" },
+      ],
+      details: [
+        { label: "Files ID", value: b.filesId, mono: true },
+        { label: "Listing hash", value: signed.manifestHash, mono: true },
+        ...(b.licenseFile ? [{ label: "Licence text (SHA-256)", value: b.licenseFile.sha256, mono: true }] : []),
+      ],
+      note: "Public and permanent. It can be marked revoked later, never deleted.",
+    };
   }
 
   private sharing = new Set<string>();
@@ -2085,7 +2105,7 @@ export class Core {
           fast: true,
           uploadTimeoutMs: 90_000,
           beforeSend: async (signed) =>
-            this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
+            this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
@@ -2184,7 +2204,7 @@ export class Core {
           fast: true,
           uploadTimeoutMs: 90_000,
           beforeSend: async (signed) =>
-            this.confirmSpend({ kind: "source", title: (where) => `Publish the source of "${signed.body.name}" ${where}?`, lines: this.listingLines(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
+            this.confirmSpend({ kind: "source", title: (where) => `Publish the source of "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
@@ -2247,7 +2267,16 @@ export class Core {
         await this.confirmSpend({
           kind: "vouch",
           title: (where) => `Vouch for "${m.body.name}" ${where}?`,
-          lines: [`Your address states that these exact files match this listing.`, `Name: ${m.body.name}`, `Licence (publisher's statement): ${m.body.license}`, `Publisher: ${m.body.publisher}`, `Files ID: ${m.body.filesId}`, `Listing hash: ${m.manifestHash}`, "A vouch is public and permanent."],
+          subject: m.body.name,
+          facts: [
+            { label: "Licence", value: m.body.license, hint: "The publisher's statement of the licence" },
+            { label: "Publisher", value: m.body.publisher, mono: true },
+          ],
+          details: [
+            { label: "Files ID", value: m.body.filesId, mono: true },
+            { label: "Listing hash", value: m.manifestHash, mono: true },
+          ],
+          note: "Your address states that these exact files match this listing. Public and permanent.",
           feeWei: await estimateRegistryFee(s.registry, signer, "attest", [m.body.filesId, m.manifestHash]),
           from: me,
           registry: s.registry,
@@ -3129,6 +3158,8 @@ export class Core {
     const current = this.downloadsById.get(filesId);
     if (current && current.phase !== "done" && current.phase !== "error") return;
     const indexer = this.indexer();
+    const ctl = new AbortController();
+    this.abortById.set(filesId, ctl);
     let last: DownloadStatus = {
       filesId,
       name,
@@ -3182,6 +3213,10 @@ export class Core {
             : target.kind === "hf-cache"
               ? { kind: "hf-cache", cache: hfHubCache() }
               : { kind: "folder", dir: halo ? halo.installDir : (target as { dir: string }).dir };
+        // Where its partial data goes, so Remove can delete it after the download is stopped.
+        const staging = stagingDir(install);
+        const unfinished = this.unfinished.get(filesId);
+        if (unfinished) this.rememberUnfinished({ ...unfinished, parts: mb.files.flatMap((f) => [join(staging, `sha256-${f.sha256}`), join(staging, `sha256-${f.sha256}.part`)]) });
         const engine = await this.getEngine();
         // pullModel has no progress callback yet, so watch the engine's downloads instead.
         // A Proxy keeps `instanceof WebTorrentEngine` (used by pull to add seeders as peers) true.
@@ -3190,22 +3225,23 @@ export class Core {
           get(target, prop, receiver) {
             if (prop !== "download") return Reflect.get(target, prop, receiver);
             return async (buf: Buffer, dir: string, o: DownloadOptions = {}) => {
-              emit({ phase: "downloading" });
+              if (!ctl.signal.aborted) emit({ phase: "downloading" });
               let blobBytes = 0;
               await target.download(buf, dir, {
                 ...o,
                 onProgress: (p) => {
                   blobBytes = p.total;
-                  emit({ downloaded: done + p.downloaded, peers: p.peers });
+                  // A stopped download may still report once more; it mustn't look as if it's running again.
+                  if (!ctl.signal.aborted) emit({ downloaded: done + p.downloaded, peers: p.peers });
                   o.onProgress?.(p);
                 },
               });
               done += blobBytes;
-              emit({ phase: "verifying", downloaded: done });
+              if (!ctl.signal.aborted) emit({ phase: "verifying", downloaded: done });
             };
           },
         });
-        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, target: install, hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
+        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, target: install, hfToken: this.opts.hfToken?.(), signal: ctl.signal, log: (m) => this.log(m) });
         this.filesIdCache.delete(result.name);
         const b = result.manifest.body;
         // This Mac confirmed the files are that release: remember it, so sharing them names it.
@@ -3234,7 +3270,7 @@ export class Core {
         });
         this.opts.onModelsChanged();
       } catch (err) {
-        emit({ phase: "error", message: shortError(err) });
+        emit({ phase: "error", message: ctl.signal.aborted ? "Cancelled" : shortError(err) });
       }
     })();
   }
@@ -3477,6 +3513,7 @@ export class Core {
       state: s.state,
       seeds: live.filter((p) => s.infohashes.includes(p.infohash) && p.progress === 1).length,
       downloaders: live.filter((p) => s.infohashes.includes(p.infohash) && p.progress !== 1).length,
+      uploadSpeed: Math.round(live.filter((p) => s.infohashes.includes(p.infohash)).reduce((n, p) => n + p.uploadSpeed, 0)),
       ...(s.infohashes.some((h) => stats.byInfohash.get(h)?.known !== undefined) ? { known: Math.max(...s.infohashes.map((h) => stats.byInfohash.get(h)?.known ?? 0)) } : {}),
     }));
     const indexer = this.indexer();

@@ -242,11 +242,11 @@ async function main() {
     const asked = spends[0]!;
     const shown = confirmText(asked);
     if (asked.kind !== "publish" || asked.from !== new Wallet(ANVIL_KEYS[1]!).address || asked.registry !== registry || typeof asked.feeWei !== "bigint" || asked.feeWei <= 0n) throw new Error(`bad confirmation request: ${JSON.stringify(asked, (_k, v) => (typeof v === "bigint" ? String(v) : v))}`);
-    for (const need of ["Name: tiny:latest", "Licence (your statement): Apache-2.0", "Files ID: 0x", "Listing hash: 0x", "public and permanent", `Signed and paid by this app's wallet: ${asked.from}`, `Sent to the registry ${registry}`, "Cost: about "]) {
+    for (const need of ["Name: tiny:latest", "Licence: Apache-2.0", "Size: ", "Files ID: 0x", "Listing hash: 0x", "Public and permanent", `Paid from: ${asked.from}`, `Registry: ${registry}`, "Cost: about "]) {
       if (!shown.detail.includes(need)) throw new Error(`the confirmation should show "${need}":\n${shown.detail}`);
     }
     // The chain is named as it is: this is a local chain, not Base.
-    if (shown.button !== "Sign and publish" || shown.message !== 'Publish "tiny:latest" on chain 31337?' || !shown.detail.includes(`Sent to the registry ${registry} on chain 31337`)) throw new Error(`bad confirmation wording: ${JSON.stringify(shown)}`);
+    if (shown.button !== "Sign and publish" || shown.message !== 'Publish "tiny:latest" on chain 31337?' || !shown.detail.includes("Network: chain 31337")) throw new Error(`bad confirmation wording: ${JSON.stringify(shown)}`);
     // The scripted answer for tests is ignored by a packaged app.
     if (testConfirmAnswer(true, "accept") !== null || testConfirmAnswer(false, "accept") !== true || testConfirmAnswer(false, "cancel") !== false || testConfirmAnswer(false, undefined) !== null || testConfirmAnswer(false, "yes") !== null) throw new Error("test confirmation override is wrong");
     if (!/^about 0\.0000021 ETH at current fees/.test(feeText(2_100_000_000_000n)) || !/couldn't be estimated/.test(feeText(null))) throw new Error(`bad fee text: ${feeText(2_100_000_000_000n)}`);

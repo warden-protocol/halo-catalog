@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type UpdateStatus, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, errorText, Notice, ON_SERVER } from "../ui.js";
+import { api, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, keychainName, ON_WINDOWS, thisDevice, trayName } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 import { WalletCard } from "../WalletCard.js";
 
@@ -160,7 +160,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           {!ON_SERVER && (
             <label className="check">
               <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
-              <span>Start Halo Catalog when I log in (it opens in the menu bar)</span>
+              <span>Start Halo Catalog when I log in (it opens in {trayName})</span>
             </label>
           )}
         </fieldset>
@@ -231,7 +231,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         <legend>Wallet</legend>
         {wallet && <WalletCard wallet={wallet} />}
         <p className="small muted">
-          Your wallet lives only on this Mac{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
+          Your wallet lives only on {thisDevice}{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : ON_WINDOWS ? " and is locked with your Windows account" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
           without a backup, the wallet is gone.{ON_SERVER ? " A backup is shown in this browser: only ask for it over HTTPS or on a network you trust." : ""}
         </p>
         {!backup ? (
@@ -298,7 +298,7 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
       <legend>Download folder</legend>
       <p className="small muted">
         Models you download are saved here, each in a folder of its own, unless you pick another place when you download. It's always one of your
-        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.{ON_SERVER ? "" : " Tip: drag the folder into Finder's sidebar to keep it one click away."}
+        model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.{ON_SERVER ? "" : ON_WINDOWS ? " Tip: pin the folder to Quick access in File Explorer to keep it one click away." : " Tip: drag the folder into Finder's sidebar to keep it one click away."}
       </p>
       <div className="address" data-testid="download-dir">
         <code>{tildePath(dir)}</code>
@@ -306,7 +306,7 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
       {iCloud && (
         <Notice tone="warn">
           This folder syncs to iCloud (Desktop &amp; Documents Folders is on), so every model saved here would also upload to iCloud. To keep
-          models on this Mac only, choose a folder outside Documents and Desktop, for example a new folder in your home folder.
+          models on {thisDevice} only, choose a folder outside Documents and Desktop, for example a new folder in your home folder.
         </Notice>
       )}
       <div className="actions">
@@ -335,7 +335,7 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
               .catch((e) => onError(errorText(e)));
           }}
         >
-          Show in Finder
+          Show in {fileBrowser}
         </button>
         )}
       </div>
@@ -397,7 +397,7 @@ function FoldersSection({
               <div className="row-main">
                 <div className="row-title">{d.label}</div>
                 <div className="row-sub small muted">
-                  Found on this Mac · <code>{tildePath(d.path)}</code>
+                  Found on {thisDevice} · <code>{tildePath(d.path)}</code>
                 </div>
               </div>
               <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().addFolder(d.path))}>
@@ -424,7 +424,7 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
       <legend>Trusted publishers</legend>
       <p className="small muted">
         Models published or vouched for by these addresses show as "Verified · their name" in the Catalog and come first. Anyone can publish
-        anything, so everything else stays visible, marked Unverified, and asks before downloading. A model also counts when this Mac checks
+        anything, so everything else stays visible, marked Unverified, and asks before downloading. A model also counts when {thisDevice} checks
         that every one of its files is identical to the source its listing names (on Hugging Face, ModelScope or the Ollama library): it then
         shows "Matches" with that source next to it, and "Official org" only when a well-known lab or publisher runs that source. None of
         this is a safety review.
@@ -503,7 +503,7 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
       <legend>Hugging Face</legend>
       <p className="small muted">
         Some models (Llama, Gemma and others) are gated: Hugging Face asks you to accept their licence first. To download those, accept the licence
-        on huggingface.co, then paste a read token from your Hugging Face settings here. It's {ON_SERVER ? "sealed with this server's password" : "kept in your keychain"} and only ever sent to Hugging
+        on huggingface.co, then paste a read token from your Hugging Face settings here. It's {ON_SERVER ? "sealed with this server's password" : `kept in ${keychainName}`} and only ever sent to Hugging
         Face.
       </p>
       {isSet ? (
@@ -616,7 +616,7 @@ function ReplaceWallet() {
       <summary>Use a wallet you already have</summary>
       <p className="small muted">
         Paste its private key or its recovery phrase. This app will then share, publish and vouch as that wallet. The wallet it replaces is kept in a
-        backup file on this Mac; show its backup first if you may need it.
+        backup file on {thisDevice}; show its backup first if you may need it.
         {ON_SERVER ? " What you paste is sent to the server by this browser: only do this over HTTPS or on a network you trust." : ""}
       </p>
       <form
@@ -705,7 +705,7 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
           {checking ? "Checking…" : "Check now"}
         </button>
       </div>
-      <small className="hint">Looking for a version asks GitHub once a day. Nothing about this Mac is sent.</small>
+      <small className="hint">Looking for a version asks GitHub once a day. Nothing about {thisDevice} is sent.</small>
     </fieldset>
   );
 }

@@ -2,11 +2,11 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type K
 import type { HfSort, OriginFilter } from "../../shared/api.js";
 import { POPULAR_FAMILIES } from "../../shared/brands.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
-import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress } from "../ui.js";
+import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress, ThisDevice, thisDevice } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
 import { StandingBadge } from "./catalogParts.js";
-import { HaloMark } from "./Downloads.js";
+import { HaloMark, StopButton } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -407,7 +407,7 @@ function paramsLabel(n: number): string {
 function sizeTitle(item: HfSearchItem): string {
   const what = item.sizeBasis === "q4" ? "Estimated size of the usual Q4_K_M file; smaller and larger versions are offered when you open it." : "Size of the model's weights.";
   const fit =
-    item.fit === "fits" ? "Fits in this Mac's memory." : item.fit === "tight" ? "Will barely fit in this Mac's memory." : item.fit === "too-big" ? "Too big to run on this Mac. You can still download it and share it on Halo Catalog." : "";
+    item.fit === "fits" ? `Fits in ${thisDevice}'s memory.` : item.fit === "tight" ? `Will barely fit in ${thisDevice}'s memory.` : item.fit === "too-big" ? `Too big to run on ${thisDevice}. You can still download it and share it on Halo Catalog.` : "";
   return `${what} ${fit}`.trim();
 }
 
@@ -649,7 +649,7 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
     <div className="panel" data-panel="variants">
       <h4>Pick a size</h4>
       <p>
-        Smaller files run faster and need less memory; bigger ones answer better. We picked one that suits this Mac ({formatBytes(listing.memory)} of
+        Smaller files run faster and need less memory; bigger ones answer better. We picked one that suits {thisDevice} ({formatBytes(listing.memory)} of
         memory).
       </p>
       {listed && checked > 0 && (
@@ -790,7 +790,8 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
       {option.kind === "file" && <p className="small muted">{option.files[0]?.role === "weights" && /safetensors$/i.test(option.label) ? "A single safetensors file. It's saved to a folder." : "A GGUF model file."}</p>}
 
       {!option.unavailable && <OnHalo listing={listing} option={option} />}
-      {download?.phase === "error" && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.phase === "error" &&
+        (download.message === "Cancelled" ? <Notice>Stopped. What was downloaded is kept: resume it from Activity.</Notice> : <Notice tone="error">Download failed: {download.message}</Notice>)}
       {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
       {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
       {option.unavailable && <Notice tone="warn">{option.unavailable}</Notice>}
@@ -800,6 +801,9 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
           <Progress value={download.downloaded} total={download.total} />
           <div className="small muted">
             {download.phase === "installing" ? "Checking and installing…" : `Downloading ${formatBytes(download.downloaded)}${download.total ? ` of ${formatBytes(download.total)}` : ""}`}
+          </div>
+          <div>
+            <StopButton d={download} onError={setError} />
           </div>
         </div>
       )}
@@ -822,7 +826,7 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
             <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
               {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
             </button>
-            {option.fit === "too-big" && <span className="small muted">This Mac doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
+            {option.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
           </div>
         )
       )}

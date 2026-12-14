@@ -109,6 +109,8 @@ export interface PullOptions {
   checkGguf?: boolean;
   /** Install this signed manifest instead of looking the model up (works with no indexer: peers come from the DHT). */
   manifest?: SignedManifest;
+  /** Stops the download: what is downloading is dropped (its data stays, to carry on later) and pullModel rejects. */
+  signal?: AbortSignal;
   log?: Log;
 }
 
@@ -181,7 +183,9 @@ export async function peerDownload(
   dir: string,
   timeoutMs: number,
   stallMs: number | null,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   let last = Date.now();
   let timer: NodeJS.Timeout | undefined;
   const o = { timeoutMs, onProgress: () => (last = Date.now()) };
@@ -202,11 +206,22 @@ export async function peerDownload(
       Math.max(20, Math.min(5_000, stallMs / 4)),
     );
   });
+  let onAbort: (() => void) | undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    if (!signal) return;
+    onAbort = () => {
+      reject(signal.reason instanceof Error ? signal.reason : new Error("stopped"));
+      void engine.remove(infohash).catch(() => undefined);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
   download.catch(() => undefined); // when the stall wins, the dropped download's own rejection is nobody's business
+  stopped.catch(() => undefined);
   try {
-    await Promise.race([download, stall]);
+    await Promise.race([download, stall, stopped]);
   } finally {
     clearInterval(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -232,6 +247,7 @@ export function isLive(s: ModelDetail["seeders"][number]): boolean {
 
 export async function pullModel(opts: PullOptions): Promise<PullResult> {
   const log = opts.log ?? (() => {});
+  opts.signal?.throwIfAborted();
   const trusted = opts.trusted ?? new Map();
   const { entry, detail, alternatives } = opts.manifest ? offlineDetail(opts.manifest) : await resolveModel(opts.indexer, opts.query, trusted);
   const assessment = assess(detail, entry.filesId, trusted);
@@ -272,7 +288,7 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     const remote = src?.files.get(f.sha256);
     if (!src || !remote) return null;
     log(`  ${why}; fetching ${f.path} from ${src.label}`);
-    const r = await downloadVerified(remote, staging, { fetchImpl: opts.fetchImpl, headers: src.headers, authOrigin: src.authOrigin, label: src.label });
+    const r = await downloadVerified(remote, staging, { fetchImpl: opts.fetchImpl, signal: opts.signal, headers: src.headers, authOrigin: src.authOrigin, label: src.label });
     if ((await verifiedCopy(b.kind, r.path, f)) !== true) {
       await unlink(r.path).catch(() => undefined);
       throw new Error(`refusing to install: ${f.path} from ${src.label} does not pass the file checks (deleted the download)`);
@@ -347,6 +363,7 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
   }
 
   for (const f of b.files) {
+    opts.signal?.throwIfAborted();
     const digest = `sha256:${f.sha256}`;
     if (sources.has(digest)) continue; // the same bytes twice in one repo
     // Already here? An Ollama blob with this hash, the file in the target folder, or an HF cache blob.
@@ -423,8 +440,10 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     let failure: string | null = null;
     let stalled = false;
     try {
-      await peerDownload(opts.engine, buf ?? { name: `sha256-${f.sha256}`, length: f.size }, checked, staging, opts.timeoutMs ?? 30 * 60 * 1000, stallMs);
+      await peerDownload(opts.engine, buf ?? { name: `sha256-${f.sha256}`, length: f.size }, checked, staging, opts.timeoutMs ?? 30 * 60 * 1000, stallMs, opts.signal);
     } catch (err) {
+      // Stopped: not a failure to work around, so nothing is fetched from the source instead.
+      if (opts.signal?.aborted) throw err;
       stalled = err instanceof PeersStalledError;
       failure = `peers failed (${(err as Error).message})`;
     } finally {

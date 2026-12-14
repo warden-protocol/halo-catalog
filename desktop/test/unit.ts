@@ -19,7 +19,7 @@ import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
-import { panelPosition } from "../src/main/panel.js";
+import { panelPosition, windowsPanelPosition } from "../src/main/panel.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
@@ -155,6 +155,22 @@ async function main() {
     assert.ok(left.x >= -1920 && left.x + 320 <= 0 && left.y + 460 <= 1040);
   });
 
+  await check("tray panel on Windows: in the clock's corner, clear of the taskbar wherever it is", () => {
+    const size = { width: 320, height: 460 };
+    const screen = { x: 0, y: 0, width: 1920, height: 1080 };
+    // Taskbar at the bottom (48 px): bottom-right, 12 px above it.
+    const bottom = windowsPanelPosition(screen, { x: 0, y: 0, width: 1920, height: 1032 }, size);
+    assert.deepEqual(bottom, { x: 1920 - 320 - 12, y: 1032 - 460 - 12 });
+    assert.ok(bottom.y + 460 <= 1032, "never over the taskbar");
+    // At the top: top-right, under it. On the left: bottom-left, beside it. On the right: bottom-right, beside it.
+    assert.deepEqual(windowsPanelPosition(screen, { x: 0, y: 48, width: 1920, height: 1032 }, size), { x: 1588, y: 60 });
+    assert.deepEqual(windowsPanelPosition(screen, { x: 64, y: 0, width: 1856, height: 1080 }, size), { x: 76, y: 608 });
+    assert.deepEqual(windowsPanelPosition(screen, { x: 0, y: 0, width: 1856, height: 1080 }, size), { x: 1524, y: 608 });
+    // A second screen to the left (negative coordinates), scaled to 1280 × 720 DIP.
+    const second = windowsPanelPosition({ x: -1280, y: 0, width: 1280, height: 720 }, { x: -1280, y: 0, width: 1280, height: 688 }, size);
+    assert.deepEqual(second, { x: -320 - 12, y: 688 - 460 - 12 });
+  });
+
   await check("link handler: only a packaged app registers halo-catalog://", () => {
     assert.equal(shouldClaimLinks(false), false);
     assert.equal(shouldClaimLinks(true), true);
@@ -179,8 +195,11 @@ async function main() {
     assert.equal(onChainText(84532), "on Base Sepolia");
     assert.equal(onChainText(1), "on chain 1");
     assert.equal(onChainText(null), "on-chain");
-    const t = confirmText({ kind: "publish", title: 'Publish "m" on Base Sepolia?', lines: [], feeWei: null, from: A, registry: B, chainId: 84532 });
-    assert.match(t.detail, /on Base Sepolia/);
+    const t = confirmText({ kind: "publish", title: 'Publish "m" on Base Sepolia?', subject: "m\u202ex", facts: [], details: [], note: "Public.", feeWei: null, from: A, registry: B, chainId: 84532 });
+    assert.match(t.detail, /Network: Base Sepolia/);
+    assert.equal(t.view.subject, "m x", "no direction-changing characters reach the screen");
+    assert.deepEqual(t.view.details.map((f) => f.label), ["Paid from", "Registry", "Network"], "the wallet and registry are under Details");
+    assert.equal(t.view.facts.at(-1)!.label, "Cost");
     for (const f of ["Discover.tsx", "Models.tsx", "ModelPage.tsx", "catalogParts.tsx"]) {
       const src = readFileSync(join(desktop, "src/renderer/screens", f), "utf8");
       assert.ok(!/[Pp]ublished(?: it)? on Base/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")), `${f} says "published on Base" whatever the chain`);
@@ -319,6 +338,7 @@ async function main() {
       ], "only peers of models shared from here, and never a whole address");
       assert.ok(!JSON.stringify(act).includes("203.0.113.77") && !JSON.stringify(act).includes("51413"));
       assert.deepEqual([act.seeding[0]!.peers, act.seeding[0]!.seeds, act.seeding[0]!.downloaders], [2, 1, 1]);
+      assert.equal(act.seeding[0]!.uploadSpeed, 1000, "the model's upload speed is what its connected peers are getting");
       // an engine with no per-peer count: what was sent is worked out from the speed it reports
       await new Promise((r) => setTimeout(r, 1100));
       act = await cp.activity(wallet.address);

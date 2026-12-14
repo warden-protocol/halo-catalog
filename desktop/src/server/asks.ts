@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { ConfirmView } from "../shared/api.js";
 
 /**
  * Questions only a person at the interface can answer: "confirm this transaction" and "which
@@ -8,7 +9,7 @@ import { randomBytes } from "node:crypto";
  */
 
 export type Ask =
-  | { kind: "confirm"; message: string; detail: string; button: string }
+  | { kind: "confirm"; message: string; detail: string; button: string; view: ConfirmView }
   | { kind: "folder"; title: string; roots: string[]; suggestion: string };
 
 export type AskEvent = Ask & { id: string };

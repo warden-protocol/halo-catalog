@@ -1,15 +1,15 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { IPC, type DownloadStatus, type VouchStatus } from "../shared/api.js";
+import { IPC, type ConfirmView, type DownloadStatus, type VouchStatus } from "../shared/api.js";
 import { Core, type SpendRequest } from "./core.js";
 import { registerHandlers } from "./handlers.js";
-import { confirmText, TEST_CONFIRM_ENV, testConfirmAnswer } from "./confirm.js";
+import { cleanView, confirmText, TEST_CONFIRM_ENV, testConfirmAnswer } from "./confirm.js";
 import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
-import { panelPosition } from "./panel.js";
+import { panelPosition, windowsPanelPosition } from "./panel.js";
 import electronUpdater from "electron-updater";
 import { UpdateWatch } from "./updates.js";
 
@@ -17,6 +17,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const rendererFile = join(here, "../renderer/index.html");
 const rendererUrl = pathToFileURL(rendererFile).href;
 const preloadFile = join(here, "../preload/index.cjs");
+const confirmPreloadFile = join(here, "../preload/confirm.cjs");
+const CONFIRM_URL = `${rendererUrl}#confirm`;
 
 // Same profile folder and keychain item as before the rename (see identity.ts). Tests and power
 // users can point the profile elsewhere; either way this runs before anything touches userData.
@@ -94,7 +96,7 @@ async function main() {
     onVouch: (status: VouchStatus) => send(IPC.vouchEvent, status),
     confirmSpend: (req: SpendRequest) => {
       const t = confirmText(req);
-      return confirmNative(t.message, t.detail, t.button, t.touchId);
+      return confirmNative(t.view, t.touchId);
     },
   });
 
@@ -280,9 +282,15 @@ function togglePanel() {
     void panel.loadFile(rendererFile, { hash: "tray" });
   }
   if (win) panel.setBackgroundColor(panelColour());
-  const icon = tray.getBounds();
-  const area = screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea;
-  const { x, y } = panelPosition(icon, area, PANEL_SIZE);
+  let x: number, y: number;
+  if (win) {
+    // The screen the pointer is on: it just clicked the icon.
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    ({ x, y } = windowsPanelPosition(display.bounds, display.workArea, PANEL_SIZE));
+  } else {
+    const icon = tray.getBounds();
+    ({ x, y } = panelPosition(icon, screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea, PANEL_SIZE));
+  }
   panel.setPosition(x, y, false);
   if (hidden) return; // a test run: the page loads, nothing appears on screen
   panel.show();
@@ -290,22 +298,24 @@ function togglePanel() {
 }
 
 /**
- * A confirmation only a person at this Mac can give: a native dialog owned by the main process
- * (the page can't draw over it, script it or answer it), Cancel by default, followed by Touch ID
- * when this Mac has it. Used before the wallet's backup is revealed and before every transaction
- * the wallet signs, so a compromised page alone can neither spend nor read the key.
+ * A confirmation only a person at this computer can give: the app's own small window, owned by the
+ * main process and loaded with a preload that can do nothing but read this one question and answer
+ * it. The main page can't draw into it, script it or answer it (every reply is checked to come from
+ * this window). Cancel has the focus, Escape or closing the window cancels, and on a Mac with
+ * Touch ID a fingerprint follows. Used before the wallet's backup is revealed and before every
+ * transaction the wallet signs, so a compromised page alone can neither spend nor read the key.
  *
- * Tests can't click a native dialog: when the app is NOT packaged, HALO_MODELS_TEST_CONFIRM
- * ("accept" or "cancel") answers instead. A packaged app ignores it.
+ * Tests can't click it: when the app is NOT packaged, HALO_MODELS_TEST_CONFIRM ("accept" or
+ * "cancel") answers instead. A packaged app ignores it.
  */
-async function confirmNative(message: string, detail: string, button: string, touchIdReason: string): Promise<boolean> {
+async function confirmNative(view: ConfirmView, touchIdReason: string): Promise<boolean> {
   const scripted = testConfirmAnswer(app.isPackaged, process.env[TEST_CONFIRM_ENV]);
   if (scripted !== null) return scripted;
-  const opts = { type: "warning" as const, buttons: ["Cancel", button], defaultId: 0, cancelId: 0, noLink: true, message, detail };
-  if (window && !window.isDestroyed() && !window.isVisible()) window.show();
-  const r = window && !window.isDestroyed() ? await dialog.showMessageBox(window, opts) : await dialog.showMessageBox(opts);
-  if (r.response !== 1) return false;
-  // An empty reason: the dialog alone decides (deleting a model, which goes to the Trash).
+  // One question at a time.
+  const turn = confirmQueue.then(() => askInWindow(cleanView(view)));
+  confirmQueue = turn.catch(() => false);
+  if (!(await turn)) return false;
+  // An empty reason: the window alone decides (deleting a model, which goes to the Trash).
   if (touchIdReason && process.platform === "darwin" && systemPreferences.canPromptTouchID()) {
     try {
       await systemPreferences.promptTouchID(touchIdReason);
@@ -314,6 +324,76 @@ async function confirmNative(message: string, detail: string, button: string, to
     }
   }
   return true;
+}
+
+let confirmQueue: Promise<unknown> = Promise.resolve();
+let confirming: { win: BrowserWindow; view: ConfirmView; done: (ok: boolean) => void } | null = null;
+const CONFIRM_WIDTH = 440;
+
+function fromConfirmWindow(event: IpcMainInvokeEvent): boolean {
+  const c = confirming;
+  const frame = event.senderFrame;
+  return !!c && !c.win.isDestroyed() && event.sender === c.win.webContents && !!frame && frame === c.win.webContents.mainFrame && frame.url === CONFIRM_URL;
+}
+
+function registerConfirmChannels() {
+  ipcMain.handle("hm-confirm:view", (event) => {
+    if (!fromConfirmWindow(event)) throw new Error("Rejected request");
+    return confirming!.view;
+  });
+  ipcMain.handle("hm-confirm:ready", (event, height: unknown) => {
+    if (!fromConfirmWindow(event)) throw new Error("Rejected request");
+    const win = confirming!.win;
+    const work = screen.getDisplayMatching(win.getBounds()).workArea;
+    const h = Math.round(Math.min(Math.max(Number(height) || 0, 180), work.height - 80));
+    win.setContentSize(CONFIRM_WIDTH, h);
+    if (!window || window.isDestroyed() || !window.isVisible()) win.center();
+    win.show();
+    win.focus();
+  });
+  ipcMain.handle("hm-confirm:answer", (event, ok: unknown) => {
+    if (!fromConfirmWindow(event)) throw new Error("Rejected request");
+    confirming!.done(ok === true);
+  });
+}
+
+function askInWindow(view: ConfirmView): Promise<boolean> {
+  if (window && !window.isDestroyed() && !window.isVisible()) window.show();
+  const parent = window && !window.isDestroyed() ? window : undefined;
+  return new Promise<boolean>((resolve) => {
+    const win = new BrowserWindow({
+      width: CONFIRM_WIDTH,
+      height: 360,
+      show: false,
+      ...(parent ? { parent, modal: true } : {}),
+      frame: false,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      roundedCorners: true,
+      backgroundColor: "#ffffff",
+      title: view.title,
+      webPreferences: { preload: confirmPreloadFile, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false },
+    });
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (confirming?.win === win) confirming = null;
+      if (!win.isDestroyed()) win.destroy();
+      parent?.focus();
+      resolve(ok);
+    };
+    confirming = { win, view, done };
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (e) => e.preventDefault());
+    win.webContents.on("render-process-gone", () => done(false));
+    win.on("closed", () => done(false));
+    void win.loadFile(rendererFile, { hash: "confirm" }).catch(() => done(false));
+  });
 }
 
 async function chooseFolder(title: string): Promise<string | null> {
@@ -458,6 +538,7 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
       else send(IPC.openTab, "activity");
     }
   });
+  registerConfirmChannels();
   registerHandlers(handle, core, settings, wallet, tokens, {
     updates: startUpdates(core, settings),
     version: () => app.getVersion(),

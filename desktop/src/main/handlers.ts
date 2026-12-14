@@ -1,6 +1,6 @@
 import { isPopularFamily } from "../shared/brands.js";
 import { mkdir } from "node:fs/promises";
-import { IPC, OLLAMA_DOWNLOAD_URL, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
+import { IPC, OLLAMA_DOWNLOAD_URL, type ConfirmView, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
 import { type Core, explorerLink, hubLink } from "./core.js";
 import type { TokenStore } from "./secrets.js";
 import { type SettingsStore, syncsToICloud } from "./settings.js";
@@ -18,7 +18,7 @@ export interface Host {
   /** Ask the person for a folder. Null when they cancel. The page never names a folder itself. */
   chooseFolder(title: string): Promise<string | null>;
   /** Ask the person to confirm something only they may allow (a transaction, showing the wallet's backup). */
-  confirm(message: string, detail: string, button: string, reason: string): Promise<boolean>;
+  confirm(view: ConfirmView, reason: string): Promise<boolean>;
   /**
    * Remove one file for good from where it is: the Mac app moves it to the Trash, a server deletes it.
    * `removal` is the word for it in the question the person is asked.
@@ -106,9 +106,14 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
   handle(IPC.showBackup, async () => {
     // The page can ask, but only a person at this Mac can say yes: the secret never leaves the main process otherwise.
     const ok = await host.confirm(
-      "Show this wallet's backup?",
-      "The backup is the wallet's recovery phrase and private key. Anyone who sees them can sign and spend as you. Only continue if you asked for this yourself and nobody is looking over your shoulder.",
-      "Show the backup",
+      {
+        title: "Show this wallet's backup?",
+        facts: [],
+        note: "The backup is the wallet's recovery phrase and private key. Anyone who sees them can sign and spend as you. Only continue if you asked for this yourself and nobody is looking over your shoulder.",
+        details: [],
+        button: "Show the backup",
+        tone: "danger",
+      },
       "show the wallet backup",
     );
     if (!ok) throw new Error("Cancelled.");
@@ -121,9 +126,17 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     const from = (await wallet.signer()).address;
     if (to === from) throw new Error("That is the wallet this app already uses.");
     const ok = await host.confirm(
-      "Replace this app's wallet?",
-      `Now: ${from}\nAfter: ${to}\n\nFrom then on this app shares, publishes and vouches as the new address. Listings published from the old address stay under it. The old wallet is kept in a backup file next to the new one, but if it holds funds, write down its backup first.`,
-      "Replace the wallet",
+      {
+        title: "Replace this app's wallet?",
+        facts: [
+          { label: "Now", value: from, mono: true },
+          { label: "After", value: to, mono: true },
+        ],
+        note: "From then on this app shares, publishes and vouches as the new address. Listings published from the old address stay under it. The old wallet is kept in a backup file next to the new one, but if it holds funds, write down its backup first.",
+        details: [],
+        button: "Replace the wallet",
+        tone: "danger",
+      },
       "replace the wallet",
     );
     if (!ok) throw new Error("Cancelled.");
@@ -139,16 +152,24 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     const plan = await core.removalSummary(id);
     const size = formatSize(plan.bytes);
     const ok = await host.confirm(
-      `Delete ${plan.name}?`,
-      [
-        `${plan.files} ${plan.files === 1 ? "file" : "files"} (${size}) in ${plan.where} will be ${host.removal.done}.`,
-        plan.sharing ? "It stops being shared from here first." : "",
-        ...plan.kept.map((k) => `Kept: ${k}`),
-        "If it is listed in the Halo Catalog, the listing stays: listings are permanent, and other people who have the files can keep sharing them.",
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      host.removal.button,
+      {
+        title: `Delete ${plan.name}?`,
+        facts: [
+          { label: "Files", value: `${plan.files} ${plan.files === 1 ? "file" : "files"} · ${size}` },
+          { label: "From", value: plan.where, mono: true },
+          ...plan.kept.map((k) => ({ label: "Kept", value: k })),
+        ],
+        note: [
+          `The files will be ${host.removal.done}.`,
+          plan.sharing ? "It stops being shared from here first." : "",
+          "A Halo Catalog listing stays: listings are permanent, and others who have the files can keep sharing them.",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        details: [],
+        button: host.removal.button,
+        tone: "danger",
+      },
       "",
     );
     if (!ok) throw new Error("Cancelled.");

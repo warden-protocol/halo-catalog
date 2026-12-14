@@ -946,10 +946,8 @@ details summary {
   display: flex;
   padding: 40px;
   background: var(--paper);
-  -webkit-app-region: drag;
-}
-.firstrun button {
-  -webkit-app-region: no-drag;
+  /* Not a drag region: on Windows those swallow the mouse wheel, so the page wouldn't scroll. The
+     strip across the top of the window (body::before) is what you drag it by. */
 }
 .firstrun-card {
   width: 100%;
@@ -1273,6 +1271,17 @@ details summary {
 }
 .net-dot-down { background: var(--action); }
 .net-dot-up { background: var(--ok); }
+/* Per-model speeds on a Sharing row: pushed to the right of the title, fixed-width digits so they don't jitter. */
+.share-speeds {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
 .net-graph svg {
   display: block;
   width: 100%;
@@ -2268,6 +2277,128 @@ details summary {
   gap: 8px;
   margin-top: 6px;
 }
+/*
+ * A confirmation (ConfirmCard.tsx): the desktop app's own window (html.confirm) and the web
+ * page's question card. Essentials up front, exact ids folded under Details.
+ */
+.confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.confirm-mark {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.confirm-card h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.confirm-subject {
+  margin: 14px 0 0;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.confirm-facts {
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 6px;
+  font-size: 13px;
+}
+.confirm-fact {
+  display: contents;
+}
+.confirm-fact dt {
+  color: var(--slate);
+}
+.confirm-fact dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.confirm-fact dd.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.confirm-note {
+  margin: 14px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--slate);
+}
+.confirm-danger .confirm-note {
+  color: var(--ink);
+}
+.confirm-details {
+  margin-top: 12px;
+  font-size: 12.5px;
+}
+.confirm-details summary {
+  cursor: pointer;
+  width: max-content;
+  color: var(--slate);
+  list-style-position: inside;
+}
+.confirm-details summary:hover {
+  color: var(--ink);
+}
+.confirm-details .confirm-facts {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--mist);
+  font-size: 12px;
+}
+.confirm-card .signin-field {
+  margin-top: 16px;
+}
+.confirm-actions {
+  margin-top: 20px;
+}
+.btn-danger {
+  background: var(--err);
+  color: #fff;
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger:hover:not(:disabled) {
+    filter: brightness(0.94);
+  }
+}
+/* The desktop window: the page is the whole window, sized to its content by the main process. */
+html.confirm,
+html.confirm body {
+  height: auto;
+  background: var(--paper);
+  overflow: hidden;
+}
+html.confirm #root {
+  height: auto;
+}
+html.confirm body::before {
+  display: none;
+}
+.confirm-window {
+  padding: 20px 22px 18px;
+  -webkit-app-region: drag;
+}
+.confirm-window button,
+.confirm-window summary,
+.confirm-window dd,
+.confirm-window .confirm-subject {
+  -webkit-app-region: no-drag;
+}
+
 .signout {
   position: fixed;
   top: 14px;

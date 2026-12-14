@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type StorageView, type VerifyView, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
+import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle, ThisDevice, thisDevice, trayName } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, StandingBadge, TxLink } from "./catalogParts.js";
@@ -22,7 +22,7 @@ export const LICENSES = [
 
 const BUSY = new Set(["checking", "publishing", "starting"]);
 
-export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | null; ollama: OllamaStatus | null; onOpenActivity: () => void }) {
+export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: OllamaStatus | null }) {
   const reach = useReach();
   const [models, setModels] = useState<LocalModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,8 +107,8 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
         <div>
           <h2>My models</h2>
           <p className="sub">
-            Switch a model on to share it. The files stay where they are, and sharing keeps running{" "}
-            {ON_SERVER ? "on the server when you close this page" : "from the menu bar when you close this window"}.
+            Models on {thisDevice}. Switch one on to share it with other people: the files stay where they are, and sharing keeps running{" "}
+            {ON_SERVER ? "on the server when you close this page" : `from ${trayName} when you close this window`}.
           </p>
         </div>
         <LibraryStorage models={models} />
@@ -126,7 +126,7 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
         )}
       </header>
       {error && <Notice tone="error">{error}</Notice>}
-      <ReachPanel reach={reach} compact onOpenActivity={onOpenActivity} />
+      <ReachPanel reach={reach} compact />
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
         <Empty title="No models yet">
@@ -326,7 +326,7 @@ function AddSourcePanel({ model, wallet, onCancel, onConfirm }: { model: LocalMo
     <div className="panel" data-panel="add-source">
       <h4>Add its source</h4>
       <p>
-        Its listing doesn't say where the files come from, so other people see it as unverified. This Mac checked that every file is exactly{" "}
+        Its listing doesn't say where the files come from, so other people see it as unverified. {ThisDevice} checked that every file is exactly{" "}
         {model.addSource?.label}.
       </p>
       <p>

@@ -9,7 +9,7 @@ import { GetModelScreen } from "./screens/GetModel.js";
 import { ModelsScreen } from "./screens/Models.js";
 import { SettingsScreen } from "./screens/Settings.js";
 import { formatRate, useTransferStats } from "./transfers.js";
-import { api, errorText, Icon, shortAddress } from "./ui.js";
+import { api, errorText, Icon, shortAddress, shortcutKey } from "./ui.js";
 
 type Tab = "models" | "get" | "discover" | "activity" | "settings";
 
@@ -130,7 +130,7 @@ export function App() {
               className={`nav-item${tab === t.id ? " active" : ""}`}
               aria-current={tab === t.id ? "page" : undefined}
               onClick={() => setTab(t.id)}
-              title={`${t.label} (⌘${TABS.indexOf(t) + 1})`}
+              title={`${t.label} (${shortcutKey}${TABS.indexOf(t) + 1})`}
             >
               <span className="nav-label">
                 {t.label}
@@ -168,7 +168,7 @@ export function App() {
         {walletOpen && wallet && <WalletDialog wallet={wallet} onClose={() => setWalletOpen(false)} />}
         <UpdateNotice />
         <ErrorBoundary key={tab} onReset={() => setTab("models")}>
-        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}
+        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} />}
         {tab === "get" && <GetModelScreen
             onOpenSettings={() => setTab("settings")}
             onOpenModel={openModel}
