@@ -1271,6 +1271,17 @@ details summary {
 }
 .net-dot-down { background: var(--action); }
 .net-dot-up { background: var(--ok); }
+/* Per-model speeds on a Sharing row: pushed to the right of the title, fixed-width digits so they don't jitter. */
+.share-speeds {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
 .net-graph svg {
   display: block;
   width: 100%;

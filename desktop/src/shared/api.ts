@@ -711,6 +711,8 @@ export interface SeedingRow {
   downloaders?: number;
   /** Peers heard of on the BitTorrent network for these files since the app started, connected or not (built-in engine). */
   known?: number;
+  /** Bytes per second going to the connected peers for these files now. */
+  uploadSpeed?: number;
 }
 
 /**
