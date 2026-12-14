@@ -59,7 +59,8 @@ import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
-import { cardLicense, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
+import { baseModelOf, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
+import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
   assess,
@@ -328,13 +329,32 @@ const OLLAMA_API = process.env.OLLAMA_HOST
   : "http://127.0.0.1:11434";
 
 /** Below this a file is a config or template, not weights. */
+/** The SHA-256 of a model's weight files, largest first (three at most), for display: what to compare with a source's page. */
+function weightFingerprints(files: ModelFile[]): { files: Array<{ name: string; sha256: string }>; more: number } | null {
+  const isWeight = (f: ModelFile) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors" || /\.(gguf|safetensors)$/i.test(f.path);
+  const weights = files.filter(isWeight);
+  const pick = (weights.length ? weights : files).filter((f) => /^[0-9a-f]{64}$/i.test(f.sha256)).sort((a, b) => b.size - a.size);
+  if (!pick.length) return null;
+  // An Ollama layer has no file name of its own (it is stored under its hash).
+  const name = (f: ModelFile) => (/^blobs\/sha256-/.test(f.path) ? "weights" : f.path.replace(/^.*\//, ""));
+  return { files: pick.slice(0, 3).map((f) => ({ name: name(f), sha256: f.sha256.toLowerCase() })), more: Math.max(0, pick.length - 3) };
+}
+
 const WEIGHT_MIN_BYTES = 16 * 1024 * 1024;
 
-/** "Q4_K_M" from "model-Q4_K_M.gguf" (a split part keeps its quant); else the file's name. */
-function sizeLabel(path: string): string {
+/** Where a source stands, from its address alone ("huggingface.co/org/repo @ abc1234"): for checks made before the base model was read. */
+function standingFromRef(ref: string): SourceStanding {
+  const m = /^(huggingface\.co|modelscope\.cn|ollama\.com)\/(\S+)/.exec(ref);
+  if (!m) return { kind: "unofficial" };
+  return sourceStanding({ source: m[1] === "ollama.com" ? "ollama" : m[1] === "modelscope.cn" ? "modelscope" : "huggingface", repo: m[2]! });
+}
+
+/** The quantization in a GGUF file's name ("Q4_K_M"), or null: a projector, or a file that names none. */
+function quantLabel(path: string): string | null {
   const name = path.replace(/^.*\//, "");
+  if (!/\.gguf$/i.test(name) || /mmproj/i.test(name)) return null;
   const q = /[-_.]((?:I?Q\d[0-9A-Z_]*|BF16|FP?16|FP?32))(?=[-_.])/i.exec(name);
-  return q ? q[1]!.toUpperCase() : name;
+  return q ? q[1]!.toUpperCase() : null;
 }
 
 export class Core {
@@ -881,6 +901,7 @@ export class Core {
         if (!source && k.record?.upstream) source = upstreamOf({ upstream: k.record.upstream });
       }
       const st = this.sourceStates.get(lm.id);
+      lm.fingerprints = k ? weightFingerprints(k.files) : null;
       lm.officialSource = source ? upstreamLabel(source) : null;
       lm.addSource = null;
       lm.sourceState = st?.state ?? null;
@@ -1110,7 +1131,7 @@ export class Core {
         : by.length
           ? { kind: "trusted", by: by.map((a) => trustLabel(trusted, a)) }
           : upstreamCheck === "match"
-            ? { kind: "matches-source", source: check!.source, ref: check!.ref ?? check!.source, officialOrg: check!.officialOrg === true, checkedAt: check!.checkedAt ?? null }
+            ? { kind: "matches-source", source: check!.source, ref: check!.ref ?? check!.source, officialOrg: check!.officialOrg === true, standing: check!.standing ?? standingFromRef(check!.ref ?? ""), checkedAt: check!.checkedAt ?? null }
             : check?.gone && check.matchedAt
               ? { kind: "source-gone", ref: check.ref ?? check.source, matchedAt: check.matchedAt }
               : { kind: "unverified" };
@@ -1512,6 +1533,7 @@ export class Core {
     if (!files.length) throw new Error("It has no files to check.");
     const token = this.opts.hfToken?.();
     const details: string[] = [];
+    const warnings: string[] = [];
     let realName: string | null = null;
 
     // A source remembered for these files, one suggested by where they sit, or the Ollama library by name.
@@ -1519,6 +1541,7 @@ export class Core {
     let source = await this.resolveSource(src, files, true);
     let headline = source ? `Identical to ${sourceRef(source)}` : "";
     let officialOrg = source ? isOfficialSource(source) : false;
+    let standing: SourceStanding | null = null;
 
     // The Halo Catalog first: it is asked by fingerprint, so no name is involved. Which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
     this.setVerifying(id, "Looking for these files in the Halo Catalog…");
@@ -1535,6 +1558,7 @@ export class Core {
       if (m) {
         headline = `Identical to ${found.matched.ref}`;
         officialOrg = found.matched.officialOrg;
+        standing = found.matched.standing ?? standingFromRef(found.matched.ref);
       }
     }
     if (!realName && files.length === 1) {
@@ -1554,6 +1578,7 @@ export class Core {
         source = upstreamOf({ upstream: r.found.upstream });
         headline = source ? `Identical to ${sourceRef(source)}` : "";
         officialOrg = r.found.official;
+        standing = r.found.standing;
         const there = files.length === 1 ? (r.found.paths[files[0]!.sha256] ?? []) : [];
         if (there.length && there.every((t) => namesDiffer(files[0]!.path, t))) realName = there.slice(0, 2).map((t) => t.replace(/^.*\//, "")).join(" and ");
       } else {
@@ -1574,8 +1599,10 @@ export class Core {
     if (headline) {
       result = "source";
       details.push(MATCH_NOTE);
-      if (imitates) details.push(`Careful: the account "${org}" has a name close to "${imitates}", but it is a different account.`);
-      else if (!officialOrg) details.push("The account behind this source isn't on the list of well-known labs and publishers. The files are exactly what that account published; whether to trust that account is your call.");
+      if (imitates) warnings.push(`Careful: the account "${org}" has a name close to "${imitates}", but it is a different account.`);
+      standing ??= source ? await this.standingOf(source) : { kind: "unofficial" };
+      // What the label means: an original needs no caveat; a variant or an unknown account does.
+      if (!imitates && standing.kind !== "original" && standing.kind !== "library") details.push(`${standingLabel(standing).note} The files are exactly what that account published.`);
     } else if (live.some((m) => m.trustedLabel !== null)) {
       const by = live.find((m) => m.trustedLabel !== null)!;
       result = "trusted";
@@ -1595,7 +1622,7 @@ export class Core {
     }
     if (searched && result !== "source") details.push(searched);
     if (result === "unknown") details.push("Nothing confirms what this file is. A model someone converted or changed themselves also ends up here, so this isn't proof of anything wrong.");
-    return { result, headline, officialOrg: result === "source" && officialOrg, listedAs, realName, details, checkedAt: Date.now() };
+    return { result, headline, officialOrg: result === "source" && officialOrg, standing: result === "source" ? standing : null, listedAs, realName, details, warnings, checkedAt: Date.now() };
   }
 
   // ── Torrent engine ──────────────────────────────────────────────────────
@@ -1883,10 +1910,20 @@ export class Core {
       const files = (await this.modelFiles(src, false).catch(() => null)) ?? [];
       let up = files.length ? await this.resolveSource(src, files, false).catch(() => null) : null;
       if (!up && src.kind !== "ollama") up = upstreamOf({ upstream: src.upstream ?? (src.kind === "files" ? src.record?.upstream : undefined) });
+      // Model files from anywhere: look for these exact files on Hugging Face (found by name, settled by fingerprint), as Verify does.
+      if (!up && src.kind === "files" && files.length) {
+        const first = src.folder?.files[0];
+        const inside = first ? await readGgufInfo(first.realPath).catch(() => null) : null;
+        const r = await identifyOnHf(files, searchWords(first?.fileName ?? src.name, inside), { hfToken: this.opts.hfToken?.() }).catch(() => null);
+        if (r?.found) {
+          await this.rememberSource(files, r.found.upstream);
+          up = upstreamOf({ upstream: r.found.upstream });
+        }
+      }
       if (up?.source === "huggingface" && /^[\w.-]+\/[\w.-]+$/.test(up.repo)) {
         const rev = /^[0-9a-f]{40}$/.test(up.revision) ? `/revision/${up.revision}` : "";
         const res = await fetch(`${HF_ORIGIN}/api/models/${up.repo}${rev}`, { headers: { accept: "application/json", ...hfAuthHeaders(this.opts.hfToken?.()) }, signal: AbortSignal.timeout(10_000) });
-        const license = res.ok ? cardLicense(((await res.json()) as { cardData?: { license?: unknown } }).cardData?.license) : undefined;
+        const license = res.ok ? cardLicenseOf(((await res.json()) as { cardData?: { license?: unknown; license_name?: unknown } }).cardData) : undefined;
         return license ? { license, from: `huggingface.co/${up.repo}` } : none;
       }
       if (up?.source === "modelscope") {
@@ -1907,6 +1944,27 @@ export class Core {
     }
     return none;
   }
+
+  /** Original, variant or unofficial for a source: reads the base model a Hugging Face repository declares (kept half an hour). */
+  private async standingOf(up: Pick<UpstreamInfo, "source" | "repo">): Promise<SourceStanding> {
+    if (up.source !== "huggingface" || !/^[\w.-]+\/[\w.-]+$/.test(up.repo)) return sourceStanding(up);
+    const key = up.repo.toLowerCase();
+    const hit = this.standingCache.get(key);
+    if (hit && Date.now() - hit.at < 30 * 60_000) return hit.standing;
+    try {
+      const res = await fetch(`${HF_ORIGIN}/api/models/${up.repo}`, { headers: { accept: "application/json", ...hfAuthHeaders(this.opts.hfToken?.()) }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return sourceStanding(up);
+      }
+      const standing = sourceStanding(up, baseModelOf((await res.json()) as { tags?: unknown }));
+      this.standingCache.set(key, { at: Date.now(), standing });
+      return standing;
+    } catch {
+      return sourceStanding(up);
+    }
+  }
+  private standingCache = new Map<string, { at: number; standing: SourceStanding }>();
 
   /** Ask before the wallet signs a transaction (see CoreOptions.confirmSpend). Throws SpendDeclined on "no". */
   private async confirmSpend(req: Omit<SpendRequest, "chainId" | "title"> & { title: (where: string) => string }): Promise<void> {
@@ -2706,19 +2764,29 @@ export class Core {
       if (id) add(id, e);
     }
     const weights = live.length ? await this.catalogWeights(live) : new Map<string, { filesId: string; name: string }>();
+    /** Of a repository's GGUF sizes, how many are listed. */
+    const coverage = new Map<string, { total: number; listed: number }>();
     if (weights.size) {
       let next = 0;
       const worker = async () => {
         for (let id = ids[next++]; id; id = ids[next++]) {
+          const all = new Set<string>();
+          const hit = new Set<string>();
           for (const f of await this.repoWeights(id)) {
+            const q = quantLabel(f.path);
+            if (q) all.add(q);
             const e = weights.get(f.sha256);
-            if (e) add(id, e, sizeLabel(f.path));
+            if (!e) continue;
+            // Only a real size is named: a projector or a file without a quantization in its name isn't one.
+            add(id, e, q ?? undefined);
+            if (q) hit.add(q);
           }
+          if (hit.size) coverage.set(id, { total: all.size, listed: hit.size });
         }
       };
       await Promise.all(Array.from({ length: 4 }, worker));
     }
-    return Object.fromEntries([...found].map(([id, m]) => [id, { listings: m.ids.size, names: m.names, sizes: m.sizes }]));
+    return Object.fromEntries([...found].map(([id, m]) => [id, { listings: m.ids.size, names: m.names, sizes: m.sizes, ...coverage.get(id) }]));
   }
 
   /** Fingerprint of every weight file in the catalog's live listings, with the listing it is in. Kept five minutes. */

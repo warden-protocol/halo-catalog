@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
-import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress } from "../ui.js";
+import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress } from "../ui.js";
+import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
+import { StandingBadge } from "./catalogParts.js";
 import { HaloMark } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
@@ -55,9 +57,8 @@ export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings
         <div>
           <h2>Get a model</h2>
           <p className="sub">
-            Download a model from other people on Halo, or straight from where it's published, into your Halo Catalog folder. Every file is checked
-            against its fingerprint before it's saved, and you can share it with other people afterwards. Open it in LM Studio, llama.cpp, Ollama, transformers, MLX, or anything
-            that reads model files.
+            Download a model from the Halo Catalog, peer to peer, or straight from where it's published. Every file is checked against its
+            fingerprint before it's saved, and you can share it afterwards.
           </p>
         </div>
       </header>
@@ -76,6 +77,7 @@ export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings
                 setError(null);
               }}
             >
+              {s.id === "halo" ? <HaloMark /> : sourceBrand(s.id) ? <BrandIcon brand={sourceBrand(s.id)!} /> : null}
               {s.label}
             </button>
           ))}
@@ -152,8 +154,8 @@ function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: 
           type="search"
           value={query}
           className="search"
-          placeholder="Search models shared on Halo"
-          aria-label="Search models shared on Halo"
+          placeholder="Search the Halo Catalog"
+          aria-label="Search the Halo Catalog"
           spellCheck={false}
           autoFocus
           id="halo-search"
@@ -161,8 +163,7 @@ function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: 
         />
       </div>
       <p className="small muted">
-        Models other people on Halo share. They download peer to peer from the people sharing them; when nobody is, a model that names its source
-        comes from there instead. Each is signed by its publisher and every file is checked.
+        Downloads come peer to peer from the people sharing a model. When nobody is, a model that names its source comes from there instead.
       </p>
       {noIndexers && (
         <Notice tone="warn">
@@ -175,7 +176,7 @@ function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: 
       )}
       {error && <Notice tone="error">{error}</Notice>}
       <h3 className="section-title">
-        {items === null ? "Loading…" : query.trim() ? `Results for “${query.trim()}”` : `On Halo now · ${items.length} model${items.length === 1 ? "" : "s"}, ${sharing} being shared`}
+        {items === null ? "Loading…" : query.trim() ? `Results for “${query.trim()}”` : `In the Catalog now · ${items.length} model${items.length === 1 ? "" : "s"}, ${sharing} being shared`}
       </h3>
       {items && items.length === 0 && !noIndexers && (
         <p className="small muted">{query.trim() ? "Nothing in the catalog matches that. Try another source above." : "The catalog is empty."}</p>
@@ -348,27 +349,47 @@ function updated(iso: string | null): string {
 
 function ResultRow({ item, onHalo, active, busy, onHover, onOpen }: { item: HfSearchItem; onHalo?: RepoOnHalo; active: boolean; busy: boolean; onHover: () => void; onOpen: () => void }) {
   const [author, name] = item.id.split("/");
+  // Every GGUF size the repository offers is already listed: nothing left to add from here.
+  const allListed = !!onHalo?.total && onHalo.listed === onHalo.total;
+  const missing = onHalo?.total && onHalo.listed !== undefined ? onHalo.total - onHalo.listed : 0;
   return (
     <li
       role="option"
       aria-selected={active}
       tabIndex={-1}
       data-hf-result={item.id}
-      className={`result${active ? " active" : ""}`}
+      className={`result${active ? " active" : ""}${allListed ? " all-on-catalog" : ""}`}
       onMouseEnter={onHover}
       onClick={onOpen}
     >
       <div className="result-main">
         <div className="row-title">
-          <span className="model-name">
-            <span className="muted">{author}/</span>
-            {name}
+          <span className="model-row-id">
+            <ModelLogo names={[item.id]} />
+            <span className="model-name">
+              <span className="muted">{author}/</span>
+              {name}
+            </span>
           </span>
-          {item.official && <span className="badge badge-official" title="This account is on the list of well-known labs and publishers. It says who runs it, nothing about the files.">Official org</span>}
+          {/* A look-alike account has its own warning below; "Unofficial" next to it would only repeat it. */}
+          {!(item.lookalikeOf && item.standing.kind === "unofficial") && <StandingBadge standing={item.standing} />}
           {onHalo && (
-            <span className="on-halo" data-on-halo-repo={item.id} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
+            <span className={allListed ? "on-halo on-halo-all" : "on-halo"} data-on-halo-repo={item.id} data-all={allListed ? "true" : undefined} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
               <HaloMark />
-              On Halo · {onHalo.sizes.length ? `${onHalo.sizes.slice(0, 3).join(", ")}${onHalo.sizes.length > 3 ? " and more" : ""}` : `${onHalo.listings} ${onHalo.listings === 1 ? "version" : "versions"}`}
+              On Catalog ·{" "}
+              {allListed
+                ? onHalo.total === 1
+                  ? `${onHalo.sizes[0] ?? "its only size"} (the only size)`
+                  : `all ${onHalo.total} sizes`
+                : onHalo.sizes.length
+                  ? `${onHalo.sizes.slice(0, 3).join(", ")}${onHalo.sizes.length > 3 ? " and more" : ""}`
+                  : `${onHalo.listings} ${onHalo.listings === 1 ? "version" : "versions"}`}
+              {missing > 0 && (
+                <span className="muted on-halo-missing" data-missing={missing}>
+                  {" "}
+                  · {missing} more {missing === 1 ? "size" : "sizes"} not there yet
+                </span>
+              )}
             </span>
           )}
           {item.gated && <span className="badge badge-gated" title="Needs a Hugging Face token and licence approval.">Gated</span>}
@@ -578,7 +599,7 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
                 {listed?.[o.id]?.state === "listed" && (
                   <span className="on-halo" data-on-halo-option={o.id} title={listed[o.id]!.name ? `In the Halo Catalog as ${listed[o.id]!.name}` : "In the Halo Catalog"}>
                     <HaloMark />
-                    On Halo
+                    On Catalog
                   </span>
                 )}
                 <span className={`small ${o.fit === "too-big" ? "warn" : "muted"}`}>{o.unavailable ?? o.hint}</span>
@@ -614,11 +635,11 @@ function OnHalo({ listing, option }: { listing: SourceListingView; option: GetOp
     <div className="download-catalog small" data-on-halo={status.filesId}>
       <HaloMark />
       <span className={n > 0 ? "seeders-on" : "muted"}>
-        Already on Halo{status.name ? ` as ${status.name}` : ""} · {who}
+        Already in the Catalog{status.name ? ` as ${status.name}` : ""} · {who}
       </span>
       {openModel && (
         <button type="button" className="link" onClick={() => openModel(status.filesId!)}>
-          {n > 0 ? "Get it from people on Halo" : "See it in the catalog"}
+          {n > 0 ? "Get it peer to peer" : "See it in the Catalog"}
         </button>
       )}
     </div>

@@ -1,11 +1,11 @@
 // One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
 import { useEffect, useState } from "react";
-import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
+import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, standingLabel, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo } from "../ui.js";
-import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, TrustNote } from "./catalogParts.js";
+import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, StandingBadge, TrustNote } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -714,10 +714,17 @@ function PublishersTab({ item, detail, vouch }: { item: CatalogItem; detail: Mod
                   ? "Not compared here: a publisher you trust already vouches for these files."
                   : "Not compared yet."}
             </p>
-            {detail.upstream?.match === true && detail.upstream.officialOrg && (
-              <p className="small" data-official-org>
-                <span className="badge badge-official">Official org</span> <span className="muted">{OFFICIAL_ORG_NOTE}</span>
+            {detail.upstream?.match === true && detail.upstream.standing ? (
+              <p className="small" data-standing-note={detail.upstream.standing.kind}>
+                <StandingBadge standing={detail.upstream.standing} /> <span className="muted">{standingLabel(detail.upstream.standing).note}</span>
               </p>
+            ) : (
+              detail.upstream?.match === true &&
+              detail.upstream.officialOrg && (
+                <p className="small" data-official-org>
+                  <span className="badge badge-official">Official org</span> <span className="muted">{OFFICIAL_ORG_NOTE}</span>
+                </p>
+              )
             )}
             {detail.upstream?.gated && <p className="small warn">{GATED_NOTE}.</p>}
             {detail.upstream?.sourceLicense && (

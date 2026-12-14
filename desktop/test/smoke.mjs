@@ -177,7 +177,7 @@ async function catalogScreens(wc, js) {
   assert.equal(await text(js, `${local} .name-org`), null, "Ollama names shown as they are");
   assert.match(await text(js, `${remote} .model-row-meta`), /GGUF.*7B.*5 sharing.*llama3\.2.*by Test Lab.*published 2 d ago/);
   // The chain is named from what the indexer reports (8453 here), so it reads "on Base" once that is known.
-  await waitFor(async () => /Published on Base.*tx.*0xabab…abab.*View on Base/.test(await text(js, `${remote} [data-row-proof]`)), "row proof names the chain");
+  await waitFor(async () => /Files ID.*tx.*0xabab…abab.*View on Base/.test(await text(js, `${remote} [data-row-proof]`)), "row proof: the files ID and the transaction on Base");
   assert.ok(await js(`!!document.querySelector(${q(`${remote} .size-chip`)}).className.match(/size-(fits|tight|too-big)/)`), "size chip coloured by fit");
   assert.equal(await count(js, "[data-list=verified] .model-row"), 1);
   assert.equal(await count(js, "[data-section=unverified] .model-row"), 1);

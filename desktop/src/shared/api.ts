@@ -156,6 +156,8 @@ export interface LocalModel {
   proof?: ProofView | null;
   /** The transaction this app just sent for it (sharing it for the first time, or adding its source), until the indexer lists it. */
   sentTx?: (ChainTxView & { kind: "publish" | "source" }) | null;
+  /** SHA-256 of its weight files (the largest three; `more` counts the rest), when known without reading them again. */
+  fingerprints?: { files: Array<{ name: string; sha256: string }>; more: number } | null;
   /** The last "Verify" of this model in this session. */
   verify?: VerifyView | null;
   /** A "Verify" is waiting or running: what it is doing ("Reading the files… 40%"). */
@@ -175,14 +177,18 @@ export interface VerifyView {
   result: "source" | "trusted" | "listed" | "revoked" | "unknown" | "error";
   /** One line: "Identical to huggingface.co/org/repo @ abc1234". */
   headline: string;
-  /** With "source": that source's account is a well-known org. */
+  /** With "source": that source's account is a lab's own, or the Ollama library. */
   officialOrg: boolean;
+  /** With "source": original, variant or unofficial. */
+  standing?: SourceStanding | null;
   /** Names these exact files are published under in the Halo Catalog (newest first, a few). */
   listedAs: string[];
   /** The name here differs from the name at the source or in the catalog: what it is called there. */
   realName: string | null;
-  /** Warnings and what was (and wasn't) checked. */
+  /** What was (and wasn't) checked, and what a result does and doesn't mean. */
   details: string[];
+  /** Things to look at before trusting the result (an account whose name imitates a well-known one). */
+  warnings?: string[];
   checkedAt: number;
 }
 
@@ -195,12 +201,14 @@ export interface VerifyView {
  */
 export type TrustLevel =
   | { kind: "trusted"; by: string[] }
-  | { kind: "matches-source"; source: string; ref: string; officialOrg: boolean; checkedAt: number | null }
+  | { kind: "matches-source"; source: string; ref: string; officialOrg: boolean; standing?: SourceStanding; checkedAt: number | null }
   | { kind: "source-gone"; ref: string; matchedAt: number | null }
   | { kind: "unverified" }
   | { kind: "revoked" };
 
-export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE } from "../../../src/license.js";
+export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE } from "../../../src/license.js";
+export { standingLabel, type SourceStanding } from "../../../src/standing.js";
+import type { SourceStanding } from "../../../src/standing.js";
 
 /** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
 export interface SourceLicenseView {
@@ -351,7 +359,7 @@ export interface ModelDetailView {
   revoked: boolean;
   publishersDisagree: boolean;
   lookalike: string | null;
-  upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
+  upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; standing?: SourceStanding; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
   /** The publisher's licence statement differs from the source's model card. */
   licenseDiffers: boolean;
   licenseTerms: "open" | "conditions" | "noncommercial" | "unknown";
@@ -582,8 +590,10 @@ export interface HfSearchRequest {
 export interface HfSearchItem {
   id: string;
   author: string;
-  /** A well-known lab or quantizer. */
+  /** The account is a lab's own (not a converter's). */
   official: boolean;
+  /** Original, variant or unofficial, from the account and the base model the repository declares. */
+  standing: SourceStanding;
   /** The well-known org this author's name imitates, if any. */
   lookalikeOf?: string;
   downloads: number;
@@ -610,6 +620,9 @@ export interface RepoOnHalo {
   names: string[];
   /** Which of the repository's sizes those are ("Q4_K_M"), when matched by fingerprint. Up to four. */
   sizes: string[];
+  /** How many GGUF sizes the repository offers, and how many of them are listed (by fingerprint). Absent when it has none or they couldn't be read. */
+  total?: number;
+  listed?: number;
 }
 
 export interface HfSearchView {

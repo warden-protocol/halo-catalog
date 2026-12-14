@@ -2558,3 +2558,116 @@ details summary {
 .peer-client { font-weight: 600; }
 .peer-row .row-sub { font-variant-numeric: tabular-nums; }
 .peer-gone { opacity: 0.6; }
+
+/* Logos of sources and model families, and the pieces that go with them */
+.brand-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  object-fit: contain;
+  vertical-align: -3px;
+}
+.brand-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--panel-border);
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--slate);
+  vertical-align: 0;
+}
+.with-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.with-logo .brand-icon,
+.badge .brand-icon,
+.row-sub .brand-icon {
+  width: 15px;
+  height: 15px;
+}
+.segmented button .brand-icon,
+.segmented button .halo-inline {
+  width: 15px;
+  height: 15px;
+  margin-right: 6px;
+  vertical-align: -2.5px;
+}
+.model-row-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hash-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hash-chip code {
+  font-family: var(--mono);
+}
+.hash-chip .btn-small {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+.share-switch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  cursor: pointer;
+}
+.row-details {
+  margin-top: 6px;
+}
+.row-details summary {
+  width: fit-content;
+  font-size: 12.5px;
+}
+.row-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  padding-left: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An account that isn't on the known list: said in words, in the text colour, never as an alarm. */
+.badge-unofficial {
+  color: var(--slate);
+}
+.on-halo-all {
+  color: var(--ok);
+}
+.on-halo-missing {
+  font-weight: 400;
+}
+.result.all-on-catalog {
+  border-left-color: var(--ok);
+}
+.row-title > .model-row-id {
+  max-width: 100%;
+}
+
+/* Whose model it is. A variant gets a branch: made from something else. */
+.badge-variant {
+  color: var(--ink);
+  --badge-icon: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M7 4v16%22/%3E%3Cpath d=%22M17 4v3a6 6 0 0 1-6 6H7%22/%3E%3Ccircle cx=%227%22 cy=%224%22 r=%221.5%22/%3E%3Ccircle cx=%2217%22 cy=%224%22 r=%221.5%22/%3E%3Ccircle cx=%227%22 cy=%2220%22 r=%221.5%22/%3E%3C/svg%3E");
+}
+.badge-variant.badge-unofficial {
+  color: var(--slate);
+}
+.standing-by {
+  font-weight: 400;
+  color: var(--slate);
+}

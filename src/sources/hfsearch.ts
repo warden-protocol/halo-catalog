@@ -1,5 +1,6 @@
 import { HF_ORIGIN, hfAuthHeaders, parseHfRef, type FetchImpl, type HfRef } from "../hf.js";
-import { KNOWN_ORGS, lookalikeOrg } from "../lookalike.js";
+import { isKnownOrg, isLabOrg, lookalikeOrg } from "../lookalike.js";
+import { baseModelOf, sourceStanding, type SourceStanding } from "../standing.js";
 import type { GgufOption } from "./types.js";
 
 /**
@@ -27,8 +28,10 @@ export interface HfSearchQuery {
 export interface HfSearchResult {
   id: string;
   author: string;
-  /** A well-known lab or quantizer. */
+  /** The account is a lab's own (not a converter's). */
   official: boolean;
+  /** Original, variant or unofficial (standing.ts), from the account and the base model the repository declares. */
+  standing: SourceStanding;
   /** The well-known org this author's name imitates, if any. */
   lookalikeOf?: string;
   downloads: number;
@@ -82,11 +85,14 @@ export function estimateSize(
 /** Below this, a GGUF parameter count is almost certainly a projector or adapter file, not the model. */
 export const MIN_MODEL_PARAMS = 100_000_000;
 
-/** Labs and well-known quantizers (lower-case). The list is shared with the look-alike guard. */
-export const OFFICIAL_ORGS = new Set(KNOWN_ORGS.map((s) => s.toLowerCase()));
-
+/** A lab's own account (the lists are in lookalike.ts). */
 export function isOfficialOrg(author: string): boolean {
-  return OFFICIAL_ORGS.has(author.toLowerCase());
+  return isLabOrg(author);
+}
+
+/** A lab or a well-known converter: tried first when looking for a file's source. */
+export function isWellKnownOrg(author: string): boolean {
+  return isKnownOrg(author);
 }
 
 export function hfSearchUrl(q: HfSearchQuery): string {
@@ -114,6 +120,7 @@ export function parseHfSearch(json: unknown, prefer: HfSearchFormat = "any"): Hf
       id,
       author,
       official: isOfficialOrg(author),
+      standing: sourceStanding({ source: "huggingface", repo: id }, baseModelOf({ tags })),
       ...(lookalikeOrg(author) ? { lookalikeOf: lookalikeOrg(author)! } : {}),
       downloads: typeof m.downloads === "number" ? m.downloads : 0,
       likes: typeof m.likes === "number" ? m.likes : 0,

@@ -262,7 +262,8 @@ test("catalog page: what it says about a listing's source, and the look-alike gu
   // A match: the status names the source; the note says what a match is; the date it was checked is shown.
   const official = page.describe({ ...base, upstreamVerified: true, witness: { state: "matched", upstream: `huggingface:bartowski/Tiny-GGUF@${commit}`, witnessedAt: at, sourceLicense: "apache-2.0", licenseDiffers: false, sourceGated: false } });
   assert.equal(official.status.text, "Matches huggingface.co/bartowski/Tiny-GGUF @ 81a0b3d");
-  assert.equal(official.official, true, "bartowski is on the known list");
+  assert.equal(official.official, false, "bartowski is a well-known converter, not the lab that made the model");
+  assert.equal(page.describe({ ...base, upstreamVerified: true, witness: { state: "matched", upstream: `huggingface:Qwen/Tiny-GGUF@${commit}`, witnessedAt: at } }).official, true, "a lab's own account is official");
   assert.match(official.notes[0]!.text, /^Identical to the named source\. Not a safety review\. Checked by this indexer on \d+ \w+ 2025\.$/);
   assert.equal(official.sourceLicense, "apache-2.0");
   assert.equal(official.extra.length, 0);

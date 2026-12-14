@@ -1,7 +1,7 @@
 // Pieces shared by the Halo Catalog list and a model's page.
-import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, onChainText, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
+import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, onChainText, standingLabel, type SourceStanding, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
-import { api, CopyButton, formatBytes, shortAddress, timeAgo } from "../ui.js";
+import { api, CopyButton, formatBytes, shortAddress, SourceLogo, timeAgo } from "../ui.js";
 
 export type Format = CatalogItem["format"];
 
@@ -77,11 +77,17 @@ export function TrustBadge({ trust }: { trust: TrustLevel }) {
     return (
       <>
         <span className="badge badge-verified" data-badge="matches-source" title={`This Mac checked every file against ${trust.source}${trust.checkedAt ? ` on ${shortDate(trust.checkedAt)}` : ""}. ${MATCH_NOTE}`}>
-          Matches {trust.ref}
+          Matches <SourceLogo where={trust.source} /> {trust.ref}
         </span>
-        {trust.officialOrg && (
+        {trust.standing ? (
+          <StandingBadge standing={trust.standing} />
+        ) : trust.officialOrg ? (
           <span className="badge badge-official" data-badge="official-org" title={OFFICIAL_ORG_NOTE}>
             Official org
+          </span>
+        ) : (
+          <span className="badge badge-unofficial" data-badge="unofficial" title={UNOFFICIAL_ORG_NOTE}>
+            Unofficial
           </span>
         )}
       </>
@@ -101,6 +107,21 @@ export function TrustBadge({ trust }: { trust: TrustLevel }) {
   return (
     <span className="badge badge-unverified" title="Nobody you trust vouches for these files, and they couldn't be matched to the source their listing names.">
       Unverified
+    </span>
+  );
+}
+
+/**
+ * Whose model it is, in words: "Original · Qwen", "Quantized from Qwen/Qwen3-4B (stated) · known converter",
+ * "Unofficial". A lab's own repository gets the check mark; a variant the branch; anything else a plain question mark.
+ */
+export function StandingBadge({ standing }: { standing: SourceStanding }) {
+  const l = standingLabel(standing);
+  const look = l.tone === "official" ? "badge-official" : standing.kind === "unofficial" ? "badge-unofficial" : `badge-variant${l.tone === "unknown" ? " badge-unofficial" : ""}`;
+  return (
+    <span className={`badge ${look}`} data-standing={standing.kind} title={l.note}>
+      {l.text}
+      {l.by && <span className="standing-by"> · {l.by}</span>}
     </span>
   );
 }
@@ -126,11 +147,11 @@ export function TrustNote({ item }: { item: CatalogItem }) {
 }
 
 /** "Licence (publisher's statement): X", with what the source's model card says when known. */
-export function LicenceText({ item }: { item: Pick<CatalogItem, "license" | "sourceLicense" | "licenseDiffers" | "licenseTerms"> }) {
+export function LicenceText({ item, short }: { item: Pick<CatalogItem, "license" | "sourceLicense" | "licenseDiffers" | "licenseTerms">; short?: boolean }) {
   return (
     <span className={item.licenseDiffers ? "warn" : ""} data-licence title="The publisher's own signed statement of the licence. Nobody checks it; read the licence yourself before you use or share the model.">
-      Licence (publisher's statement): {item.license}
-      {item.sourceLicense ? ` · source says: ${item.sourceLicense}` : ""}
+      {short ? "Licence" : "Licence (publisher's statement)"}: {item.license}
+      {item.sourceLicense && (!short || item.licenseDiffers) ? ` · source says: ${item.sourceLicense}` : ""}
       <LicenceTerms terms={item.licenseTerms} />
     </span>
   );

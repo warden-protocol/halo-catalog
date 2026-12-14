@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { fetchFollow } from "../download.js";
-import { cardLicense, licensePathsFirst } from "../license.js";
+import { cardLicenseOf, licensePathsFirst } from "../license.js";
+import { baseModelOf, type BaseModel } from "../standing.js";
 import { MAX_LICENSE_FILE_BYTES, upstreamOf, type LicenseFileRef, type ModelManifestBody, type UpstreamInfo } from "../manifest.js";
 import { MEDIA_MANIFEST_V2, parseOllamaManifest } from "../ollama.js";
 import { listModelScopeFiles, modelScopeLicense, ModelScopeGone } from "../sources/modelscope.js";
@@ -40,6 +41,8 @@ export interface WitnessResult {
   gated?: boolean;
   /** The licence the source's model card states ("apache-2.0"). Absent when unknown. */
   license?: string;
+  /** The model the source says it was made from: null when it names none, absent when that couldn't be read. */
+  base?: BaseModel | null;
   /**
    * For a manifest that pins a licence text by hash: true when that exact text is a licence file
    * of the source at the pinned revision, false when the source answered and it is not. Absent
@@ -76,7 +79,7 @@ export async function witnessUpstream(body: ModelManifestBody, fetchImpl: FetchI
     if (up.source !== "huggingface") return { match: null, reason: "unknown source" };
     const info = await hfRevision(up.repo, up.revision, fetchImpl, timeoutMs);
     if (info.gone) return { match: null, gone: true, reason: "the source is no longer available" };
-    const cardOnly = { ...(info.gated !== undefined ? { gated: info.gated } : {}), ...(info.license ? { license: info.license } : {}) };
+    const cardOnly = { ...(info.gated !== undefined ? { gated: info.gated } : {}), ...(info.license ? { license: info.license } : {}), ...(info.base !== undefined ? { base: info.base } : {}) };
     if (!info.siblings) return { match: null, unreachable: true, reason: "Hugging Face couldn't be reached", ...cardOnly };
     const licenseText = body.licenseFile ? await hfLicenseText(body.licenseFile, up.repo, up.revision, info.siblings, fetchImpl, timeoutMs).catch(() => undefined) : undefined;
     const card = { ...cardOnly, ...(licenseText !== undefined ? { licenseText } : {}) };
@@ -147,6 +150,7 @@ interface HfRevisionInfo {
   gone?: boolean;
   gated?: boolean;
   license?: string;
+  base?: BaseModel | null;
 }
 
 async function hfRevision(repo: string, commit: string, fetchImpl: FetchImpl, timeoutMs: number): Promise<HfRevisionInfo> {
@@ -156,12 +160,13 @@ async function hfRevision(repo: string, commit: string, fetchImpl: FetchImpl, ti
     // Hugging Face answers 401 for a repo that doesn't exist or went private, 404 for a missing revision.
     return { siblings: null, gone: res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410 };
   }
-  const json = (await res.json()) as { siblings?: Sibling[]; gated?: unknown; cardData?: { license?: unknown } };
-  const license = cardLicense(json.cardData?.license);
+  const json = (await res.json()) as { siblings?: Sibling[]; gated?: unknown; tags?: unknown; cardData?: { license?: unknown; license_name?: unknown; base_model?: unknown; base_model_relation?: unknown } };
+  const license = cardLicenseOf(json.cardData);
   return {
     siblings: Array.isArray(json.siblings) ? json.siblings : null,
     ...(json.gated !== undefined ? { gated: json.gated === true || json.gated === "auto" || json.gated === "manual" } : {}),
     ...(license ? { license } : {}),
+    base: baseModelOf(json),
   };
 }
 

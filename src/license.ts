@@ -33,21 +33,42 @@ export function cardLicense(value: unknown): string | undefined {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, 100) : undefined;
 }
 
+/**
+ * The licence a model card states. Hugging Face uses "other" for a licence that isn't on its list
+ * and puts the real identifier in `license_name` ("qwen", "deepseek", "flux-1-dev-non-commercial-license"),
+ * so that name is what the card says.
+ */
+export function cardLicenseOf(card: { license?: unknown; license_name?: unknown } | null | undefined): string | undefined {
+  const license = cardLicense(card?.license);
+  if (license?.toLowerCase() !== "other") return license;
+  const named = typeof card?.license_name === "string" ? card.license_name.trim().slice(0, 100) : "";
+  return named || license;
+}
+
 /** Shown wherever something is marked as matching its source or as verified. (Kept here, free of other imports, so every interface can use the same words.) */
 export const MATCH_NOTE = "Identical to the named source. Not a safety review.";
 
-export const OFFICIAL_ORG_NOTE = "The source's account is on the list of well-known labs and publishers, or is the Ollama library itself. It says who runs the source, nothing about the files.";
+export const UNOFFICIAL_ORG_NOTE = "This account isn't on the list of labs and well-known converters. It says who runs the source, nothing about the files: check it is the publisher you expect.";
+
+export const OFFICIAL_ORG_NOTE = "The source's account is on the list of labs' own accounts, or is the Ollama library itself. It says who runs the source, nothing about the files.";
 
 /** A few licences recognised from the text of a licence file (an Ollama licence layer has no identifier, only the text). */
 const LICENSE_TEXTS: Array<[RegExp, string]> = [
   [/Apache License\s+Version 2\.0/i, "apache-2.0"],
   [/\bMIT License\b|Permission is hereby granted, free of charge/i, "mit"],
+  [/LLAMA 4 COMMUNITY LICENSE/i, "llama4"],
   [/LLAMA 3\.3 COMMUNITY LICENSE/i, "llama3.3"],
   [/LLAMA 3\.2 COMMUNITY LICENSE/i, "llama3.2"],
   [/LLAMA 3\.1 COMMUNITY LICENSE/i, "llama3.1"],
   [/META LLAMA 3 COMMUNITY LICENSE/i, "llama3"],
   [/Gemma Terms of Use/i, "gemma"],
   [/Tongyi Qianwen LICENSE AGREEMENT/i, "tongyi-qianwen"],
+  [/Qwen LICENSE AGREEMENT/i, "qwen"],
+  [/DEEPSEEK LICENSE AGREEMENT/i, "deepseek"],
+  [/Mistral AI Non-Production License/i, "mnpl"],
+  [/Mistral AI Research License/i, "mrl"],
+  [/CreativeML Open RAIL(\+\+)?-M/i, "creativeml-openrail-m"],
+  [/NVIDIA Open Model License/i, "nvidia-open-model-license"],
   [/GNU GENERAL PUBLIC LICENSE\s+Version 3/i, "gpl-3.0"],
   [/BSD 3-Clause/i, "bsd-3-clause"],
   [/Creative Commons Attribution 4\.0/i, "cc-by-4.0"],

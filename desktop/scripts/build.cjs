@@ -1,6 +1,6 @@
 // Builds dist/: main (ESM, bundles the halo-models source from ../src), preload (CJS,
 // required by sandboxed renderers), renderer (React, one classic script), and icons.
-const { copyFileSync, mkdirSync, rmSync } = require("node:fs");
+const { copyFileSync, mkdirSync, readdirSync, rmSync } = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
 const pkg = require("../package.json");
@@ -80,6 +80,8 @@ for (const f of ["index.html", "styles.css"]) copyFileSync(path.join(root, "src/
 // Assets and fonts are local: the renderer's CSP allows nothing off-disk.
 mkdirSync(path.join(dist, "renderer/assets"), { recursive: true });
 copyFileSync(path.join(root, "src/renderer/assets/halo-mark.svg"), path.join(dist, "renderer/assets/halo-mark.svg"));
+// Logos sit flat next to the other assets, as brand-<id>.svg (the server serves one level only).
+for (const f of readdirSync(path.join(root, "src/renderer/assets/brands"))) copyFileSync(path.join(root, "src/renderer/assets/brands", f), path.join(dist, "renderer/assets", `brand-${f}`));
 const fonts = {
   "archivo.woff2": "@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2",
   "azeret-mono.woff2": "@fontsource-variable/azeret-mono/files/azeret-mono-latin-wght-normal.woff2",
