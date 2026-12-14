@@ -177,8 +177,10 @@ export interface VerifyView {
   result: "source" | "trusted" | "listed" | "revoked" | "unknown" | "error";
   /** One line: "Identical to huggingface.co/org/repo @ abc1234". */
   headline: string;
-  /** With "source": that source's account is a well-known org. */
+  /** With "source": that source's account is a lab's own, or the Ollama library. */
   officialOrg: boolean;
+  /** With "source": original, variant or unofficial. */
+  standing?: SourceStanding | null;
   /** Names these exact files are published under in the Halo Catalog (newest first, a few). */
   listedAs: string[];
   /** The name here differs from the name at the source or in the catalog: what it is called there. */
@@ -199,12 +201,14 @@ export interface VerifyView {
  */
 export type TrustLevel =
   | { kind: "trusted"; by: string[] }
-  | { kind: "matches-source"; source: string; ref: string; officialOrg: boolean; checkedAt: number | null }
+  | { kind: "matches-source"; source: string; ref: string; officialOrg: boolean; standing?: SourceStanding; checkedAt: number | null }
   | { kind: "source-gone"; ref: string; matchedAt: number | null }
   | { kind: "unverified" }
   | { kind: "revoked" };
 
 export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE } from "../../../src/license.js";
+export { standingLabel, type SourceStanding } from "../../../src/standing.js";
+import type { SourceStanding } from "../../../src/standing.js";
 
 /** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
 export interface SourceLicenseView {
@@ -355,7 +359,7 @@ export interface ModelDetailView {
   revoked: boolean;
   publishersDisagree: boolean;
   lookalike: string | null;
-  upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
+  upstream: { match: boolean | null; source: string; detail: string; ref?: string; officialOrg?: boolean; standing?: SourceStanding; checkedAt?: number; matchedAt?: number; gone?: boolean; gated?: boolean; sourceLicense?: string; reason?: string } | null;
   /** The publisher's licence statement differs from the source's model card. */
   licenseDiffers: boolean;
   licenseTerms: "open" | "conditions" | "noncommercial" | "unknown";
@@ -586,8 +590,10 @@ export interface HfSearchRequest {
 export interface HfSearchItem {
   id: string;
   author: string;
-  /** A well-known lab or quantizer. */
+  /** The account is a lab's own (not a converter's). */
   official: boolean;
+  /** Original, variant or unofficial, from the account and the base model the repository declares. */
+  standing: SourceStanding;
   /** The well-known org this author's name imitates, if any. */
   lookalikeOf?: string;
   downloads: number;

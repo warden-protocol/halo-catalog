@@ -2,7 +2,8 @@ import type { FetchImpl } from "./hf.js";
 import { SPLIT_GGUF } from "./gguf.js";
 import type { Upstream } from "./manifest.js";
 import { matchHfFiles } from "./provenance.js";
-import { searchHf, type HfSearchResult } from "./sources/hfsearch.js";
+import { isWellKnownOrg, searchHf, type HfSearchResult } from "./sources/hfsearch.js";
+import type { SourceStanding } from "./standing.js";
 
 /**
  * Identify model files nobody vouches for: a GGUF file from anywhere (a torrent, a forum link, an
@@ -57,8 +58,10 @@ export interface HfIdentity {
   upstream: Upstream;
   /** sha256 → what that file is called in the repository (sometimes several names for one file). */
   paths: Record<string, string[]>;
-  /** The repository's account is a well-known lab or publisher. */
+  /** The repository's account is a lab's own. */
   official: boolean;
+  /** Original, variant or unofficial (standing.ts). */
+  standing: SourceStanding;
   /** The well-known account this repository's account name imitates, if any. */
   lookalikeOf: string | null;
 }
@@ -107,7 +110,7 @@ export async function identifyOnHf(files: Array<{ sha256: string; size: number }
       continue;
     }
     // Stable: well-known accounts first, the search's own order (most downloaded) otherwise.
-    const ordered = [...hits.filter((h) => h.official), ...hits.filter((h) => !h.official)];
+    const ordered = [...hits.filter((h) => isWellKnownOrg(h.author)), ...hits.filter((h) => !isWellKnownOrg(h.author))];
     for (const hit of ordered) {
       const key = hit.id.toLowerCase();
       if (tried.has(key)) continue;
@@ -124,7 +127,7 @@ export async function identifyOnHf(files: Array<{ sha256: string; size: number }
       if (r.state === "unreachable") continue;
       out.compared++;
       if (r.state === "match") {
-        out.found = { upstream: r.upstream, paths: r.paths, official: hit.official, lookalikeOf: hit.lookalikeOf ?? null };
+        out.found = { upstream: r.upstream, paths: r.paths, official: hit.official, standing: hit.standing, lookalikeOf: hit.lookalikeOf ?? null };
         return out;
       }
     }

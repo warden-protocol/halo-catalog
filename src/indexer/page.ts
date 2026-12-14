@@ -283,10 +283,10 @@ function sourceRef(up) {
   if (up.source === "ollama") return "ollama.com/" + (up.repo.startsWith("library/") ? "library/" + up.repo.slice(8) : up.repo) + ":" + up.revision;
   return (up.source === "modelscope" ? "modelscope.cn/" : "huggingface.co/") + up.repo + " @ " + String(up.revision).slice(0, 7);
 }
-/** A well-known org's own account (the known-orgs list), or the Ollama library's own namespace. Says who runs the source, nothing else. */
+/** A lab's own account (the labs list; a well-known converter is not one), or the Ollama library's own namespace. Says who runs the source, nothing else. */
 function officialSource(up) {
   if (!up) return false;
-  return up.source === "ollama" ? up.repo.startsWith("library/") : isKnownOrg(up.repo.split("/")[0]);
+  return up.source === "ollama" ? up.repo.startsWith("library/") : isLabOrg(up.repo.split("/")[0]);
 }
 function day(t) {
   return typeof t === "number" && Number.isFinite(t) && t > 0 ? new Date(t * 1000).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" }) : null;
@@ -531,7 +531,7 @@ function badges(e, info) {
   const d = info || describe(e);
   return h("span", { class: "badges" },
     badgeNode(d.status),
-    d.official ? h("span", { class: "badge b-official", title: "The source's account is on the list of well-known labs and publishers, or is the Ollama library itself. It says who runs the source, nothing about the files." }, "Official org") : null,
+    d.official ? h("span", { class: "badge b-official", title: "The source's account is on the list of labs' own accounts, or is the Ollama library itself. It says who runs the source, nothing about the files." }, "Official org") : null,
     d.extra.map(badgeNode));
 }
 /** "Licence (publisher's statement): X", and what the source's model card says when this indexer could read it. */
@@ -885,7 +885,7 @@ async function renderModel(filesId) {
       w && typeof w.sourceGated === "boolean" ? [h("dt", null, "access"), h("dd", { text: w.sourceGated ? GATED_NOTE : "open at the source" })] : null,
     ) : null,
     h("div", { class: "verdict" }, h("span", { class: "badge " + verdict[0] }, verdict[1]), h("span", { text: verdict[2] })),
-    info.official ? h("div", { class: "verdict" }, h("span", { class: "badge b-official" }, "Official org"), h("span", { text: "This source's account is on the list of well-known labs and publishers. That says who runs it, not that these files are safe." })) : null,
+    info.official ? h("div", { class: "verdict" }, h("span", { class: "badge b-official" }, "Official org"), h("span", { text: "This source's account is on the list of labs' own accounts. That says who runs it, not that these files are safe." })) : null,
   ));
   // Counts and freshness only: no wallet addresses or endpoints on the page.
   const seeders = d.seeders || [];

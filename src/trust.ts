@@ -3,7 +3,9 @@ import type { CatalogEntry, ModelDetail } from "./api.js";
 import type { FetchImpl } from "./download.js";
 import { hfAuthHeaders, HF_ORIGIN } from "./hf.js";
 import { witnessUpstream } from "./indexer/witness.js";
-import { isKnownOrg, lookalikeWarning } from "./lookalike.js";
+import { isLabOrg, lookalikeWarning } from "./lookalike.js";
+import { sourceStanding, type SourceStanding } from "./standing.js";
+export type { SourceStanding };
 import { ollamaUpstreamName, revokes, upstreamLabel, upstreamOf, verifyManifest, type UpstreamInfo, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "./manifest.js";
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, parseModelName, parseOllamaManifest } from "./ollama.js";
 import { ollamaManifestUrl } from "./sources/ollama.js";
@@ -181,8 +183,10 @@ export interface UpstreamCheck {
   source: string;
   /** The source as an address to show next to the status: "huggingface.co/org/repo @ abc1234", "ollama.com/library/qwen:0.5b". */
   ref?: string;
-  /** The source's org is on the well-known list (lookalike.ts KNOWN_ORGS), or it is the Ollama library's own namespace. Says who runs the source, not that it matches. */
+  /** The source's account is a lab's own (lookalike.ts LAB_ORGS), or it is the Ollama library's own namespace. Says who runs the source, not that it matches. */
   officialOrg?: boolean;
+  /** Original, variant or unofficial (standing.ts), from the account and the base model the source declares. */
+  standing?: SourceStanding;
   /** For the user: what was compared. */
   detail: string;
   /** Why it couldn't be told, or what differs. */
@@ -207,13 +211,13 @@ export function sourceRef(up: Pick<UpstreamInfo, "source" | "repo" | "revision">
 }
 
 /**
- * Is the named source run by a well-known org? Hugging Face / ModelScope: the org is on the
- * known-orgs list. Ollama: the library's own `library/` namespace. This is a separate mark from
+ * Is the named source run by the lab that makes the model? Hugging Face / ModelScope: the account is on
+ * the labs list (a well-known converter is not: it carries other people's models). Ollama: the library's own `library/` namespace. This is a separate mark from
  * "matches source": a match with an unknown org is still only a match with that org's upload.
  */
 export function isOfficialSource(up: Pick<UpstreamInfo, "source" | "repo">): boolean {
   if (up.source === "ollama") return up.repo.startsWith("library/");
-  return isKnownOrg(up.repo.split("/")[0] ?? "");
+  return isLabOrg(up.repo.split("/")[0] ?? "");
 }
 
 /** "Matches huggingface.co/org/repo @ abc1234" (the status text for a confirmed match). */
@@ -279,6 +283,7 @@ export async function checkUpstreamMatch(body: ModelManifestBody, opts: Upstream
       source: where,
       ref: sourceRef(up),
       officialOrg: isOfficialSource(up),
+      standing: sourceStanding(up, w.base),
       detail:
         w.match === true
           ? `Every ${up.source === "ollama" ? "layer" : "file"} is identical to ${where}.`
@@ -303,6 +308,7 @@ export async function checkUpstreamMatch(body: ModelManifestBody, opts: Upstream
       source: where,
       ref: `ollama.com/${ref.namespace === "library" ? "library/" : `${ref.namespace}/`}${ref.model}:${ref.tag}`,
       officialOrg: ref.namespace === "library",
+      standing: ref.namespace === "library" ? { kind: "library" } : { kind: "unofficial" },
       detail:
         match === true
           ? `Every layer is identical to ${where}.`
@@ -433,7 +439,7 @@ export interface SourceResult {
   /** "Matches huggingface.co/org/repo @ commit", "Published by <trusted>", or "No known source". */
   verdict: string;
   /** The source the file was confirmed against, if any. `officialOrg` says whether a well-known org runs it. */
-  matched: { source: string; ref: string; officialOrg: boolean } | null;
+  matched: { source: string; ref: string; officialOrg: boolean; standing?: SourceStanding } | null;
 }
 
 /**
@@ -485,6 +491,6 @@ export async function findSource(
   return {
     matches,
     verdict,
-    matched: matched ? { source: matched.upstream!.source, ref: matched.upstream!.ref ?? matched.upstream!.source, officialOrg: matched.upstream!.officialOrg === true } : null,
+    matched: matched ? { source: matched.upstream!.source, ref: matched.upstream!.ref ?? matched.upstream!.source, officialOrg: matched.upstream!.officialOrg === true, ...(matched.upstream!.standing ? { standing: matched.upstream!.standing } : {}) } : null,
   };
 }

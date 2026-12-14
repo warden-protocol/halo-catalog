@@ -115,8 +115,8 @@ test("the witness reports the source's licence and gating, and tells a missing s
     createdAt: 1,
     publisher: wallet.address,
   } as ModelManifestBody;
-  assert.deepEqual(await witnessUpstream(body, hf({ gated: "auto", cardData: { license: "apache-2.0" } })), { match: true, gated: true, license: "apache-2.0" });
-  assert.deepEqual(await witnessUpstream(body, hf({ gated: false })), { match: true, gated: false });
+  assert.deepEqual(await witnessUpstream(body, hf({ gated: "auto", cardData: { license: "apache-2.0" } })), { match: true, gated: true, license: "apache-2.0", base: null });
+  assert.deepEqual(await witnessUpstream(body, hf({ gated: false })), { match: true, gated: false, base: null });
   const gone = await witnessUpstream(body, hf({}, 404));
   assert.equal(gone.match, null);
   assert.equal(gone.gone, true);

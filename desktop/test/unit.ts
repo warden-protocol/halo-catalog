@@ -23,6 +23,10 @@ import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/se
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
 import { modelBrand, sourceBrand } from "../src/shared/brands.js";
 import { cardLicenseOf, licenseFromText, licenseTerms } from "../../src/license.js";
+import { baseModelOf, sourceStanding, standingText } from "../../src/standing.js";
+import { CONVERTER_ORGS, isKnownOrg, isLabOrg, LAB_ORGS, LAB_SOURCES } from "../../src/lookalike.js";
+import { parseHfSearch } from "../../src/sources/hfsearch.js";
+import { isOfficialSource } from "../../src/trust.js";
 
 const desktop = process.cwd();
 const work = mkdtempSync(join(tmpdir(), "hm-unit-"));
@@ -352,7 +356,7 @@ async function main() {
       assert.match(named.verify!.headline, /^Identical to huggingface\.co\/someone\/Test-Model-GGUF @ abababa$/);
       assert.equal(named.verify!.realName, "Test-Model-Q4_K_M.gguf", "it is told what the file is really called");
       assert.equal(named.verify!.officialOrg, false);
-      assert.ok(named.verify!.details.some((d) => /isn't on the list of well-known/.test(d)));
+      assert.ok(named.verify!.details.some((d) => /isn't on the list of labs and well-known converters/.test(d)));
       assert.match(named.officialSource ?? "", /someone\/Test-Model-GGUF/, "the confirmed source is remembered for the model");
       assert.ok(named.filesId, "and its fingerprint is now known");
       const lost = after.find((m) => m.name.startsWith("mystery"))!;
@@ -532,6 +536,45 @@ async function main() {
     assert.equal(sourceBrand("ollama.com/library/llama3.1:8b")?.id, "ollama");
     assert.equal(sourceBrand("~/.cache/huggingface/hub")?.id, "huggingface");
     assert.equal(sourceBrand("~/Halo/Catalog"), null);
+  });
+
+  await check("whose model: a lab's own repository is the original, a converter's is a variant, anything else is unofficial", () => {
+    const hf = (repo: string) => ({ source: "huggingface" as const, repo });
+    assert.ok(!LAB_ORGS.some((o) => CONVERTER_ORGS.includes(o)), "no account is both a lab and a converter");
+    assert.ok(Object.values(LAB_SOURCES).every((u) => /^https:\/\/(?!huggingface\.co)/.test(u)), "every lab account names a page of the lab's own that links to it");
+    assert.ok(!isLabOrg("google-bert") && !isLabOrg("FacebookAI") && isKnownOrg("FacebookAI"), "a namespace kept by Hugging Face is known, and is not the lab's account");
+    assert.ok(isLabOrg("qwen") && !isLabOrg("unsloth") && isKnownOrg("unsloth"), "a converter is known, and is not a lab");
+    assert.equal(isOfficialSource(hf("unsloth/Qwen3-4B-GGUF")), false, "a converter's upload is not the official source");
+    assert.equal(isOfficialSource(hf("Qwen/Qwen3-4B")), true);
+
+    // The base model, from the tags Hugging Face returns, else from the model card.
+    assert.deepEqual(baseModelOf({ tags: ["gguf", "base_model:Qwen/Qwen3-4B", "base_model:quantized:Qwen/Qwen3-4B"] }), { repo: "Qwen/Qwen3-4B", relation: "quantized" });
+    assert.deepEqual(baseModelOf({ tags: ["base_model:meta-llama/Llama-3-8B"] }), { repo: "meta-llama/Llama-3-8B", relation: null });
+    assert.deepEqual(baseModelOf({ cardData: { base_model: ["a/b", "c/d"], base_model_relation: "merge" } }), { repo: "a/b", relation: "merge" });
+    assert.equal(baseModelOf({ tags: ["gguf", "base_model:not a repo"] }), null);
+    assert.equal(baseModelOf(null), null);
+
+    const text = (repo: string, base?: Parameters<typeof sourceStanding>[1]) => standingText(sourceStanding(hf(repo), base));
+    assert.equal(text("Qwen/Qwen3-4B", null), "Original · Qwen");
+    assert.equal(text("Qwen/Qwen3-4B-GGUF", { repo: "Qwen/Qwen3-4B", relation: "quantized" }), "Original · Qwen", "a lab's own quantization of its own model");
+    assert.equal(text("Qwen/Qwen3-4B"), "Lab account · Qwen", "the base model couldn't be read: not called original");
+    assert.equal(text("unsloth/Qwen3-4B-GGUF", { repo: "Qwen/Qwen3-4B", relation: "quantized" }), "Quantized from Qwen/Qwen3-4B (stated) · known converter");
+    assert.equal(text("someone/Qwen3-4B-abliterated", { repo: "Qwen/Qwen3-4B", relation: "finetune" }), "Fine-tuned from Qwen/Qwen3-4B (stated) · unofficial account");
+    assert.equal(text("NousResearch/Hermes-4", { repo: "meta-llama/Llama-4", relation: null }), "Based on meta-llama/Llama-4 (stated) · lab account");
+    assert.equal(text("unsloth/something", null), "Known converter");
+    assert.equal(text("someone/their-own-model", null), "Unofficial");
+    assert.equal(text("someone/their-gguf", { repo: "someone/their-own-model", relation: "quantized" }), "Unofficial", "its own account's model as the base makes nobody official");
+    assert.equal(standingText(sourceStanding({ source: "ollama", repo: "library/llama3.2" })), "Ollama library");
+    assert.equal(standingText(sourceStanding({ source: "ollama", repo: "someone/llama3.2" })), "Unofficial");
+
+    // Search results carry it, read from the tags of the search answer.
+    const [a, b] = parseHfSearch([
+      { id: "unsloth/Qwen3-4B-GGUF", author: "unsloth", tags: ["gguf", "base_model:quantized:Qwen/Qwen3-4B"] },
+      { id: "Qwen/Qwen3-4B", author: "Qwen", tags: ["safetensors"] },
+    ]);
+    assert.equal(a!.official, false);
+    assert.deepEqual(a!.standing, { kind: "variant", org: "unsloth", by: "converter", base: "Qwen/Qwen3-4B", relation: "quantized" });
+    assert.deepEqual(b!.standing, { kind: "original", org: "Qwen" });
   });
 
   await check("licence: a model card's 'other' gives its licence name, and more licence texts are recognised", () => {

@@ -59,6 +59,7 @@ import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
+import { baseModelOf, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
 import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
@@ -340,6 +341,13 @@ function weightFingerprints(files: ModelFile[]): { files: Array<{ name: string; 
 }
 
 const WEIGHT_MIN_BYTES = 16 * 1024 * 1024;
+
+/** Where a source stands, from its address alone ("huggingface.co/org/repo @ abc1234"): for checks made before the base model was read. */
+function standingFromRef(ref: string): SourceStanding {
+  const m = /^(huggingface\.co|modelscope\.cn|ollama\.com)\/(\S+)/.exec(ref);
+  if (!m) return { kind: "unofficial" };
+  return sourceStanding({ source: m[1] === "ollama.com" ? "ollama" : m[1] === "modelscope.cn" ? "modelscope" : "huggingface", repo: m[2]! });
+}
 
 /** The quantization in a GGUF file's name ("Q4_K_M"), or null: a projector, or a file that names none. */
 function quantLabel(path: string): string | null {
@@ -1123,7 +1131,7 @@ export class Core {
         : by.length
           ? { kind: "trusted", by: by.map((a) => trustLabel(trusted, a)) }
           : upstreamCheck === "match"
-            ? { kind: "matches-source", source: check!.source, ref: check!.ref ?? check!.source, officialOrg: check!.officialOrg === true, checkedAt: check!.checkedAt ?? null }
+            ? { kind: "matches-source", source: check!.source, ref: check!.ref ?? check!.source, officialOrg: check!.officialOrg === true, standing: check!.standing ?? standingFromRef(check!.ref ?? ""), checkedAt: check!.checkedAt ?? null }
             : check?.gone && check.matchedAt
               ? { kind: "source-gone", ref: check.ref ?? check.source, matchedAt: check.matchedAt }
               : { kind: "unverified" };
@@ -1533,6 +1541,7 @@ export class Core {
     let source = await this.resolveSource(src, files, true);
     let headline = source ? `Identical to ${sourceRef(source)}` : "";
     let officialOrg = source ? isOfficialSource(source) : false;
+    let standing: SourceStanding | null = null;
 
     // The Halo Catalog first: it is asked by fingerprint, so no name is involved. Which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
     this.setVerifying(id, "Looking for these files in the Halo Catalog…");
@@ -1549,6 +1558,7 @@ export class Core {
       if (m) {
         headline = `Identical to ${found.matched.ref}`;
         officialOrg = found.matched.officialOrg;
+        standing = found.matched.standing ?? standingFromRef(found.matched.ref);
       }
     }
     if (!realName && files.length === 1) {
@@ -1568,6 +1578,7 @@ export class Core {
         source = upstreamOf({ upstream: r.found.upstream });
         headline = source ? `Identical to ${sourceRef(source)}` : "";
         officialOrg = r.found.official;
+        standing = r.found.standing;
         const there = files.length === 1 ? (r.found.paths[files[0]!.sha256] ?? []) : [];
         if (there.length && there.every((t) => namesDiffer(files[0]!.path, t))) realName = there.slice(0, 2).map((t) => t.replace(/^.*\//, "")).join(" and ");
       } else {
@@ -1589,7 +1600,9 @@ export class Core {
       result = "source";
       details.push(MATCH_NOTE);
       if (imitates) warnings.push(`Careful: the account "${org}" has a name close to "${imitates}", but it is a different account.`);
-      else if (!officialOrg) details.push("The account behind this source isn't on the list of well-known labs and publishers. The files are exactly what that account published; whether to trust that account is your call.");
+      standing ??= source ? await this.standingOf(source) : { kind: "unofficial" };
+      // What the label means: an original needs no caveat; a variant or an unknown account does.
+      if (!imitates && standing.kind !== "original" && standing.kind !== "library") details.push(`${standingLabel(standing).note} The files are exactly what that account published.`);
     } else if (live.some((m) => m.trustedLabel !== null)) {
       const by = live.find((m) => m.trustedLabel !== null)!;
       result = "trusted";
@@ -1609,7 +1622,7 @@ export class Core {
     }
     if (searched && result !== "source") details.push(searched);
     if (result === "unknown") details.push("Nothing confirms what this file is. A model someone converted or changed themselves also ends up here, so this isn't proof of anything wrong.");
-    return { result, headline, officialOrg: result === "source" && officialOrg, listedAs, realName, details, warnings, checkedAt: Date.now() };
+    return { result, headline, officialOrg: result === "source" && officialOrg, standing: result === "source" ? standing : null, listedAs, realName, details, warnings, checkedAt: Date.now() };
   }
 
   // ── Torrent engine ──────────────────────────────────────────────────────
@@ -1931,6 +1944,27 @@ export class Core {
     }
     return none;
   }
+
+  /** Original, variant or unofficial for a source: reads the base model a Hugging Face repository declares (kept half an hour). */
+  private async standingOf(up: Pick<UpstreamInfo, "source" | "repo">): Promise<SourceStanding> {
+    if (up.source !== "huggingface" || !/^[\w.-]+\/[\w.-]+$/.test(up.repo)) return sourceStanding(up);
+    const key = up.repo.toLowerCase();
+    const hit = this.standingCache.get(key);
+    if (hit && Date.now() - hit.at < 30 * 60_000) return hit.standing;
+    try {
+      const res = await fetch(`${HF_ORIGIN}/api/models/${up.repo}`, { headers: { accept: "application/json", ...hfAuthHeaders(this.opts.hfToken?.()) }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return sourceStanding(up);
+      }
+      const standing = sourceStanding(up, baseModelOf((await res.json()) as { tags?: unknown }));
+      this.standingCache.set(key, { at: Date.now(), standing });
+      return standing;
+    } catch {
+      return sourceStanding(up);
+    }
+  }
+  private standingCache = new Map<string, { at: number; standing: SourceStanding }>();
 
   /** Ask before the wallet signs a transaction (see CoreOptions.confirmSpend). Throws SpendDeclined on "no". */
   private async confirmSpend(req: Omit<SpendRequest, "chainId" | "title"> & { title: (where: string) => string }): Promise<void> {

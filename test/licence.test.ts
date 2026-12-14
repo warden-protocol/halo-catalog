@@ -146,7 +146,7 @@ test("the witness says whether a pinned licence text is a licence file of the so
   const notice = await filesManifest(w, { name: "notice", files: [file], upstream, extra: { licenseFile: { sha256: hex(NOTICE_TEXT), size: NOTICE_TEXT.length } } });
   const madeUp = await filesManifest(w, { name: "made-up", files: [file], upstream, extra: { licenseFile: { sha256: hex("anything goes"), size: 13 } } });
   const none = await filesManifest(w, { name: "none", files: [file], upstream });
-  assert.deepEqual(await witnessUpstream(same.body, hf().fetchImpl), { match: true, license: "apache-2.0", licenseText: true });
+  assert.deepEqual(await witnessUpstream(same.body, hf().fetchImpl), { match: true, license: "apache-2.0", base: null, licenseText: true });
   assert.equal((await witnessUpstream(notice.body, hf().fetchImpl)).licenseText, true, "any of the source's licence files counts");
   assert.equal((await witnessUpstream(madeUp.body, hf().fetchImpl)).licenseText, false);
   assert.equal((await witnessUpstream(none.body, hf().fetchImpl)).licenseText, undefined);

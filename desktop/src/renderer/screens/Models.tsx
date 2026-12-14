@@ -3,7 +3,7 @@ import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_N
 import { api, CopyButton, Empty, errorText, formatBytes, HashChip, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
-import { exactTime, OnChain, TxLink } from "./catalogParts.js";
+import { exactTime, OnChain, StandingBadge, TxLink } from "./catalogParts.js";
 
 export const LICENSES = [
   "llama3.3",
@@ -252,7 +252,9 @@ function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
         <span className={good ? "ok" : v.result === "listed" ? "muted" : "warn"} title={v.result === "source" ? MATCH_NOTE : undefined}>
           {v.headline}
         </span>
-        {v.officialOrg ? (
+        {v.standing ? (
+          <StandingBadge standing={v.standing} />
+        ) : v.officialOrg ? (
           <span className="badge badge-official" title={OFFICIAL_ORG_NOTE}>
             Official org
           </span>

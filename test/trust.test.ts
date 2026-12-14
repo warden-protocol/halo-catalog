@@ -232,7 +232,7 @@ test("upstream checks run here: the Ollama library's digests and Hugging Face li
   };
   const found = await findSource(indexer, fx.weightsSha, { fetchImpl: hf });
   assert.equal(found.verdict, "Matches huggingface.co/org/model @ aaaaaaa");
-  assert.deepEqual(found.matched, { source: "Hugging Face org/model @ aaaaaaa", ref: "huggingface.co/org/model @ aaaaaaa", officialOrg: false });
+  assert.deepEqual(found.matched, { source: "Hugging Face org/model @ aaaaaaa", ref: "huggingface.co/org/model @ aaaaaaa", officialOrg: false, standing: { kind: "unofficial" } });
   const none = await findSource({ ...indexer, files: async () => [] }, fx.weightsSha, { fetchImpl: hf });
   assert.equal(none.verdict, "No known source");
   // A lying indexer: claims a manifest contains the file when it doesn't.

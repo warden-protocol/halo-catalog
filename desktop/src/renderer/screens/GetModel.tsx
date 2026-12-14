@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { UNOFFICIAL_ORG_NOTE } from "../../shared/api.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
 import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
+import { StandingBadge } from "./catalogParts.js";
 import { HaloMark } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
@@ -371,15 +371,8 @@ function ResultRow({ item, onHalo, active, busy, onHover, onOpen }: { item: HfSe
               {name}
             </span>
           </span>
-          {item.official ? (
-            <span className="badge badge-official" title="This account is on the list of well-known labs and publishers. It says who runs it, nothing about the files.">Official org</span>
-          ) : (
-            !item.lookalikeOf && (
-              <span className="badge badge-unofficial" data-badge="unofficial" title={UNOFFICIAL_ORG_NOTE}>
-                Unofficial
-              </span>
-            )
-          )}
+          {/* A look-alike account has its own warning below; "Unofficial" next to it would only repeat it. */}
+          {!(item.lookalikeOf && item.standing.kind === "unofficial") && <StandingBadge standing={item.standing} />}
           {onHalo && (
             <span className={allListed ? "on-halo on-halo-all" : "on-halo"} data-on-halo-repo={item.id} data-all={allListed ? "true" : undefined} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
               <HaloMark />

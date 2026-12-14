@@ -1,4 +1,4 @@
-import { COMMON_WORDS, CONFUSABLES, INVISIBLE, KNOWN_FAMILIES, KNOWN_ORGS } from "../lookalike.js";
+import { COMMON_WORDS, CONFUSABLES, INVISIBLE, KNOWN_FAMILIES, KNOWN_ORGS, LAB_ORGS } from "../lookalike.js";
 
 /**
  * The look-alike guard (src/lookalike.ts) as plain browser JavaScript, for the catalog page's
@@ -9,6 +9,7 @@ import { COMMON_WORDS, CONFUSABLES, INVISIBLE, KNOWN_FAMILIES, KNOWN_ORGS } from
 export const LOOKALIKE_PAGE_JS =
   `
 const KNOWN_ORGS = ${JSON.stringify(KNOWN_ORGS)};
+const LAB_ORGS = ${JSON.stringify(LAB_ORGS)};
 const KNOWN_FAMILIES = ${JSON.stringify(KNOWN_FAMILIES)};
 const COMMON_WORDS = new Set(${JSON.stringify([...COMMON_WORDS])});
 const CONFUSABLES = ${JSON.stringify(CONFUSABLES)};
@@ -18,6 +19,8 @@ const INVISIBLE = new RegExp(${JSON.stringify(INVISIBLE.source)}, "g");
 const ORG_SET = new Set(KNOWN_ORGS.map((s) => s.toLowerCase()));
 const FAMILY_SET = new Set(KNOWN_FAMILIES);
 function isKnownOrg(org) { return ORG_SET.has(String(org).toLowerCase()); }
+const LAB_SET = new Set(LAB_ORGS.map((s) => s.toLowerCase()));
+function isLabOrg(org) { return LAB_SET.has(String(org).toLowerCase()); }
 function hasInvisible(s) { INVISIBLE.lastIndex = 0; return INVISIBLE.test(s); }
 function hasNonAscii(s) { return /[^\x20-\x7e]/.test(s); }
 function latinize(s) {

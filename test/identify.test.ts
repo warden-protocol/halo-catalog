@@ -82,7 +82,8 @@ test("identifying: well-known accounts are compared first, the number of reposit
   const hub = fakeHub(many);
   const r = await identifyOnHf(files, ["Thing"], { fetchImpl: hub.fetchImpl, maxRepos: 3 });
   assert.equal(r.found?.upstream.repo, "bartowski/Thing-GGUF", "listed last by the search, compared first");
-  assert.equal(r.found?.official, true);
+  assert.equal(r.found?.official, false, "a well-known converter is compared first, and is not the model's lab");
+  assert.equal(r.found?.standing.kind, "converter");
   assert.equal(hub.calls.length, 2, "one search, one comparison");
 
   // A misleading name with many repositories doesn't use up the comparisons: the next words still get theirs.

@@ -10,14 +10,66 @@
  * built from the lists below and checked against this file by the tests).
  */
 
-/** Labs and well-known quantizers on Hugging Face (also used to mark search results). */
-export const KNOWN_ORGS = [
-  "Qwen", "meta-llama", "google", "mistralai", "deepseek-ai", "microsoft", "nvidia", "openai", "ibm-granite", "allenai",
-  "HuggingFaceTB", "tiiuae", "CohereForAI", "CohereLabs", "01-ai", "THUDM", "zai-org", "moonshotai", "MiniMaxAI", "apple",
-  "stabilityai", "black-forest-labs", "bartowski", "unsloth", "lmstudio-community", "ggml-org", "TheBloke", "mlx-community",
-  "NousResearch", "openbmb", "internlm", "baidu", "tencent", "LiquidAI", "ai21labs", "Salesforce",
-  "google-bert", "google-t5", "openai-community", "facebook", "FacebookAI", "ibm", "intel", "amazon", "xai-org", "Alibaba-NLP",
-];
+/**
+ * Accounts on Hugging Face run by the lab that makes the models published there, each with a page
+ * the lab itself controls that links to the account (checked December 2026). Only these can be the
+ * "original" of a model. To add one, add the page that proves it.
+ */
+export const LAB_SOURCES: Record<string, string> = {
+  Qwen: "https://github.com/QwenLM/Qwen3",
+  "Alibaba-NLP": "https://github.com/Alibaba-NLP/DeepResearch",
+  "meta-llama": "https://github.com/meta-llama/llama-models",
+  facebook: "https://github.com/facebookresearch/dinov3",
+  google: "https://gemma.ai/get-started/",
+  mistralai: "https://github.com/mistralai/mistral-inference",
+  "deepseek-ai": "https://github.com/deepseek-ai/DeepSeek-V3",
+  microsoft: "https://github.com/microsoft/PhiCookBook",
+  nvidia: "https://github.com/NVIDIA/personaplex",
+  openai: "https://github.com/openai/gpt-oss",
+  "ibm-granite": "https://github.com/ibm-granite/granite-code-models",
+  allenai: "https://github.com/allenai/olmocr",
+  HuggingFaceTB: "https://github.com/huggingface/smollm",
+  tiiuae: "https://falconllm.tii.ae/falcon-models.html",
+  CohereForAI: "https://docs.cohere.com/docs/aya",
+  CohereLabs: "https://cohere.com/research/aya",
+  "01-ai": "https://github.com/01-ai/Yi",
+  THUDM: "https://github.com/zai-org/CogVideo",
+  "zai-org": "https://github.com/zai-org/GLM-4.5",
+  moonshotai: "https://github.com/MoonshotAI/Kimi-K2",
+  MiniMaxAI: "https://github.com/MiniMax-AI/MiniMax-M1",
+  apple: "https://github.com/apple/ml-mobileclip",
+  stabilityai: "https://github.com/Stability-AI/sd3.5",
+  "black-forest-labs": "https://github.com/black-forest-labs/flux",
+  NousResearch: "https://nousresearch.com/llms.txt",
+  openbmb: "https://github.com/OpenBMB/MiniCPM-o",
+  internlm: "https://github.com/InternLM/InternLM",
+  baidu: "https://github.com/PaddlePaddle/ERNIE",
+  tencent: "https://github.com/Tencent-Hunyuan/HunyuanVideo",
+  LiquidAI: "https://docs.liquid.ai/lfm/getting-started/welcome",
+  ai21labs: "https://www.ai21.com/blog/announcing-jamba/",
+  Salesforce: "https://github.com/salesforce/CodeT5",
+  intel: "https://github.com/intel/auto-round",
+  amazon: "https://github.com/amazon-science/chronos-forecasting",
+  "xai-org": "https://github.com/xai-org/grok-1",
+};
+
+export const LAB_ORGS = Object.keys(LAB_SOURCES);
+
+/**
+ * Well-known accounts that convert or re-package other people's models (GGUF and MLX quantizations).
+ * Known and widely used, but never the owner of the model they carry.
+ */
+export const CONVERTER_ORGS = ["bartowski", "unsloth", "lmstudio-community", "ggml-org", "TheBloke", "mlx-community"];
+
+/**
+ * Names the look-alike guard knows that are not a lab's own account: namespaces Hugging Face's own
+ * team keeps for older models (google-bert, google-t5, openai-community, FacebookAI), and "ibm",
+ * for which no IBM page linking to it was found (IBM's pages link ibm-granite).
+ */
+export const OTHER_KNOWN_ORGS = ["google-bert", "google-t5", "openai-community", "FacebookAI", "ibm"];
+
+/** Every account name the look-alike guard knows (also used to rank search results). */
+export const KNOWN_ORGS = [...LAB_ORGS, ...CONVERTER_ORGS, ...OTHER_KNOWN_ORGS];
 
 /** Model family names. Real families that are close to each other are all listed, so neither is flagged. */
 export const KNOWN_FAMILIES = [
@@ -39,6 +91,19 @@ const FAMILY_SET = new Set(KNOWN_FAMILIES);
 
 export function isKnownOrg(org: string): boolean {
   return ORG_SET.has(org.toLowerCase());
+}
+
+const LAB_SET = new Set(LAB_ORGS.map((s) => s.toLowerCase()));
+const CONVERTER_SET = new Set(CONVERTER_ORGS.map((s) => s.toLowerCase()));
+
+/** The account is run by the lab that makes the models it publishes. */
+export function isLabOrg(org: string): boolean {
+  return LAB_SET.has(org.toLowerCase());
+}
+
+/** The account is a well-known converter of other people's models. */
+export function isConverterOrg(org: string): boolean {
+  return CONVERTER_SET.has(org.toLowerCase());
 }
 
 /** Bidirectional overrides and marks, zero-width characters, control characters, line separators. */

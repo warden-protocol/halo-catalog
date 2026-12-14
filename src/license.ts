@@ -48,9 +48,9 @@ export function cardLicenseOf(card: { license?: unknown; license_name?: unknown 
 /** Shown wherever something is marked as matching its source or as verified. (Kept here, free of other imports, so every interface can use the same words.) */
 export const MATCH_NOTE = "Identical to the named source. Not a safety review.";
 
-export const UNOFFICIAL_ORG_NOTE = "This account isn't on the list of well-known labs and publishers. It says who runs the source, nothing about the files: check it is the publisher you expect.";
+export const UNOFFICIAL_ORG_NOTE = "This account isn't on the list of labs and well-known converters. It says who runs the source, nothing about the files: check it is the publisher you expect.";
 
-export const OFFICIAL_ORG_NOTE = "The source's account is on the list of well-known labs and publishers, or is the Ollama library itself. It says who runs the source, nothing about the files.";
+export const OFFICIAL_ORG_NOTE = "The source's account is on the list of labs' own accounts, or is the Ollama library itself. It says who runs the source, nothing about the files.";
 
 /** A few licences recognised from the text of a licence file (an Ollama licence layer has no identifier, only the text). */
 const LICENSE_TEXTS: Array<[RegExp, string]> = [
