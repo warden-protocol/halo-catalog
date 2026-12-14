@@ -2271,7 +2271,7 @@ export class Core {
     }
   }
 
-  /** Seed one model that the catalog already knows, in place (Ollama blobs, or the folder through symlinks). */
+  /** Seed one model that the catalog already knows, in place (Ollama blobs, or the folder through links). */
   private async startSharing(id: string, retry = false): Promise<void> {
     const real = this.indexer();
     if (!real) return;

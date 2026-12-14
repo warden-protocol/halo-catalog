@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { writeFileAtomic } from "./atomic.js";
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { fsLinkOps, placeLink, type LinkOps } from "./links.js";
 import { checkRelativePath } from "./safety.js";
 
 /**
@@ -11,7 +12,7 @@ import { checkRelativePath } from "./safety.js";
  * MLX, LM Studio and anything else built on it find the model without downloading it again:
  *
  *   <cache>/models--<org>--<name>/blobs/<etag>                  the bytes
- *   <cache>/models--<org>--<name>/snapshots/<commit>/<path>     relative symlink to ../../blobs/<etag>
+ *   <cache>/models--<org>--<name>/snapshots/<commit>/<path>     relative symlink to ../../blobs/<etag> (a hard link where symlinks are not allowed)
  *   <cache>/models--<org>--<name>/refs/<branch>                 the commit, no newline
  *
  * The etag is the file's SHA-256 for Git LFS files and its git blob id (sha1) otherwise,
@@ -64,7 +65,7 @@ export interface HfCacheInstallOptions {
 }
 
 /** Put verified files into the cache layout. Returns the snapshot folder. */
-export async function installIntoHfCache(cache: string, repo: string, commit: string, files: HfCacheFile[], opts: HfCacheInstallOptions = {}): Promise<string> {
+export async function installIntoHfCache(cache: string, repo: string, commit: string, files: HfCacheFile[], opts: HfCacheInstallOptions = {}, ops: LinkOps = fsLinkOps): Promise<string> {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("the Hugging Face cache needs a 40-hex commit");
   const repoDir = join(cache, hfRepoFolderName(repo));
   const snapshot = join(repoDir, "snapshots", commit);
@@ -90,10 +91,9 @@ export async function installIntoHfCache(cache: string, repo: string, commit: st
     const link = join(snapshot, ...f.path.split("/"));
     await mkdir(dirname(link), { recursive: true });
     const target = relative(dirname(link), blob);
-    const current = await readlink(link).catch(() => null);
-    if (current === target) continue;
-    if (current !== null || (await stat(link).catch(() => null))) await unlink(link).catch(() => undefined);
-    await symlink(target, link);
+    // A relative symlink, as huggingface_hub makes; a hard link to the blob where symlinks need
+    // rights the user doesn't have (Windows without Developer Mode). Same folder tree, same drive.
+    await placeLink(link, target, blob, ops);
   }
   if (opts.ref) {
     if (!/^[\w.\-/]{1,100}$/.test(opts.ref) || opts.ref.includes("..")) throw new Error("bad ref name");
