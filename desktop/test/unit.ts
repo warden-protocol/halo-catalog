@@ -21,7 +21,7 @@ import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
 import { panelPosition, windowsPanelPosition } from "../src/main/panel.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
-import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
+import { DEFAULT_SETTINGS, dismissedIndexerDefaults, recoverSettings, SettingsStore, withDefaultIndexers, withDefaultTrusted } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
 import { isPopularFamily, modelBrand, POPULAR_FAMILIES, sourceBrand } from "../src/shared/brands.js";
 import { cardLicenseOf, licenseFromText, licenseTerms } from "../../src/license.js";
@@ -1023,6 +1023,50 @@ async function main() {
     assert.ok((await core.listModels()).every((m) => !m.sourceState), "and it leaves no progress state behind");
   });
   await core.stop();
+
+  await check("known lists: built-in indexers are added to a saved list unless removed, withdrawn ones come off", () => {
+    const base = { ...DEFAULT_SETTINGS, indexers: ["https://mine.example"], dismissedIndexers: [] };
+    const defaults = ["https://known-a.example", "https://known-b.example"];
+    const added = withDefaultIndexers(base, defaults, []);
+    assert.deepEqual(added.indexers, ["https://mine.example", "https://known-a.example", "https://known-b.example"]);
+    // The user removes one built-in indexer: it is remembered and not added back.
+    const next = { ...added, indexers: ["https://mine.example", "https://known-b.example"] };
+    const dismissed = dismissedIndexerDefaults(added, next, defaults);
+    assert.deepEqual(dismissed, ["https://known-a.example"]);
+    assert.deepEqual(withDefaultIndexers({ ...next, dismissedIndexers: dismissed }, defaults, []).indexers, ["https://mine.example", "https://known-b.example"]);
+    // Adding it back by hand clears the memory of removing it.
+    const back = { ...next, indexers: [...next.indexers, "https://known-a.example/"], dismissedIndexers: dismissed };
+    assert.deepEqual(dismissedIndexerDefaults(back, back, defaults), []);
+    // Withdrawn from the known list: off the saved list, and never added.
+    const w = withDefaultIndexers({ ...added, dismissedIndexers: [] }, defaults, ["https://KNOWN-B.example"]);
+    assert.deepEqual(w.indexers, ["https://mine.example", "https://known-a.example"]);
+  });
+
+  await check("known lists: a withdrawn publisher comes off the trusted list, built in or added by hand", () => {
+    const s = { ...DEFAULT_SETTINGS, trusted: [{ address: A, label: "Lab" }, { address: B, label: "Other" }], dismissedTrusted: [] };
+    const out = withDefaultTrusted(s, [{ address: B, label: "Other" }], [A.toLowerCase()]);
+    assert.deepEqual(out.trusted, [{ address: B, label: "Other", builtIn: true }]);
+    assert.deepEqual(withDefaultTrusted({ ...s, trusted: [] }, [{ address: A, label: "Lab" }], [A]).trusted, []);
+  });
+
+  await check("known lists: the build reads known/*.json and joins the release's own defaults", () => {
+    const req = createRequire(join(desktop, "scripts/known-defaults.cjs"));
+    const { knownDefaults } = req("./known-defaults.cjs") as { knownDefaults: () => { trusted: string; indexers: string; withdrawn: { publishers: string[]; indexers: string[] } } };
+    const saved = { t: process.env.HALO_MODELS_DEFAULT_TRUSTED, i: process.env.HALO_MODELS_DEFAULT_INDEXERS };
+    process.env.HALO_MODELS_DEFAULT_TRUSTED = `${A}:Release`;
+    process.env.HALO_MODELS_DEFAULT_INDEXERS = "https://release.example/";
+    try {
+      const k = knownDefaults();
+      assert.equal(k.trusted.split(",")[0], `${A}:Release`);
+      assert.equal(k.indexers.split(",")[0], "https://release.example");
+      assert.ok(Array.isArray(k.withdrawn.publishers) && Array.isArray(k.withdrawn.indexers));
+    } finally {
+      if (saved.t === undefined) delete process.env.HALO_MODELS_DEFAULT_TRUSTED;
+      else process.env.HALO_MODELS_DEFAULT_TRUSTED = saved.t;
+      if (saved.i === undefined) delete process.env.HALO_MODELS_DEFAULT_INDEXERS;
+      else process.env.HALO_MODELS_DEFAULT_INDEXERS = saved.i;
+    }
+  });
 
   await check("packaging: the entitlements file is tracked, other build output stays ignored", () => {
     const git = (args: string[]) => {

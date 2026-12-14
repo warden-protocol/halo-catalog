@@ -6,6 +6,7 @@ Instructions for coding agents. The README says what the project is and how it w
 
 - `src/`: the protocol package: manifests, the indexer (`src/indexer`, including its catalog page), torrents, sources, the CLI. Shared by everything else.
 - `desktop/`: the app. `src/main` (the core, Electron main), `src/renderer` (the screens), `src/server` (the same screens served from Docker), `src/shared` (types and the bridge).
+- `known/`: the known publishers and indexers every build carries, added by pull request (see CONTRIBUTING.md). `npm run known -- check` validates them; the tests do too.
 - `contracts/`: the registry contract (Foundry). It is deployed and has no owner: it can't be changed in place.
 - `Dockerfile` (the app as a server), `Dockerfile.indexer`, `scripts/package-indexer-linux.sh`.
 
@@ -26,7 +27,7 @@ npm run test:e2e                              # two cores and a local chain (slo
 - **Commits and merges** carry the project's work address as author and committer (the one on every existing commit). Check with `git log --format='%ae|%ce'` before pushing.
 - **Never merge with `gh pr merge` or GitHub's merge button**: GitHub signs those with a personal address. Merge locally (`git merge --no-ff`) and push `main`.
 - **Open pull requests; don't merge them, publish a release or deploy without being asked.**
-- **This repository is public.** Nothing in a commit, a pull request or a release note may name a person or hold a secret, a key, an IP address, a machine name, a local path with a user name, or a wallet address other than the registry's. No AI attribution lines in commits or pull requests.
+- **This repository is public.** Nothing in a commit, a pull request or a release note may name a person or hold a secret, a key, an IP address, a machine name, a local path with a user name, or a wallet address other than the registry's and those in `known/publishers.json`. No AI attribution lines in commits or pull requests.
 - **Wording:** "early software", never "proof of concept" or "testers". The project is source-agnostic: Hugging Face, Ollama, ModelScope, LM Studio and plain folders are equals.
 - **Nothing about points, scores or rewards** in the app, the catalog page, the API or the docs.
 - **Protocol first:** no delisting at the protocol level, and nothing the project runs may be required. Public data must not pair a wallet with an IP address.
@@ -36,13 +37,13 @@ npm run test:e2e                              # two cores and a local chain (slo
 
 ## Releasing
 
-A release is built and published by hand, from a Mac that holds the signing certificate. The values it needs (the Apple API key's location, its key ID and issuer ID, and the indexer, registry, RPC and trusted publisher a release build ships with) are **not in this repository**. On the release machine they are in `~/.halo-models-test/release.env`; load them with:
+A release is built and published by hand, from a Mac that holds the signing certificate. The values it needs (the Apple API key's location, its key ID and issuer ID, and the registry and RPC a release build ships with) are **not in this repository**. On the release machine they are in `~/.halo-models-test/release.env`; load them with:
 
 ```sh
 set -a; . ~/.halo-models-test/release.env; set +a
 ```
 
-A build made without the four `HALO_MODELS_DEFAULT_*` values ships with no catalog.
+The indexers and trusted publishers a release ships with come from `known/*.json`; `HALO_MODELS_DEFAULT_INDEXERS` and `HALO_MODELS_DEFAULT_TRUSTED` only add to them and are normally empty. A build without `HALO_MODELS_DEFAULT_REGISTRY` and `HALO_MODELS_DEFAULT_RPC` ships with no catalog. Before a release, run `npm run known -- check --online --registry "$HALO_MODELS_DEFAULT_REGISTRY"`.
 
 1. Merge what goes in, run every check above on `main`.
 2. `cd desktop && npm version <x.y.z> --no-git-tag-version`, commit as "Version x.y.z", push `main`.
@@ -62,6 +63,6 @@ A build made without the four `HALO_MODELS_DEFAULT_*` values ships with no catal
 6. **Checksums:** `SHA256SUMS.txt` over the `.dmg`, the `.zip` and every `.tar.gz`; verify it.
 7. **Publish**, only when asked: push each image to `ghcr.io/warden-protocol/<image>:<v>-<arch>`, join them with `docker buildx imagetools create` under `<v>` and `latest`, then `gh release create v<v> --target <full commit>` with every file. The Mac app updates itself from `Halo-Catalog-<v>-mac-arm64.zip` and `latest-mac.yml` on the latest published release.
 
-The Windows installer (`npm run package:win:unsigned`) is unsigned for now and needs the same four `HALO_MODELS_DEFAULT_*` values.
+The Windows installer (`npm run package:win:unsigned`) is unsigned for now and needs the same `HALO_MODELS_DEFAULT_*` values.
 
 The hosted indexer is deployed from a project kept outside this repository. Updating it is a separate step after a release that changes `src/indexer`, and is done only when asked.

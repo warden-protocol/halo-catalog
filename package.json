@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "tsx --import ./test/setup.ts --test test/*.test.ts",
     "cli": "tsx src/cli.ts",
-    "mesh": "tsx --import ./test/setup.ts scripts/mesh-demo.ts"
+    "mesh": "tsx --import ./test/setup.ts scripts/mesh-demo.ts",
+    "known": "tsx scripts/known.ts"
   },
   "engines": {
     "node": ">=22.19"

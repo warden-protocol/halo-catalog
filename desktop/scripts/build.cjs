@@ -3,6 +3,7 @@
 const { copyFileSync, mkdirSync, readdirSync, rmSync } = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { buildDefines } = require("./known-defaults.cjs");
 const pkg = require("../package.json");
 
 const root = path.resolve(__dirname, "..");
@@ -16,17 +17,11 @@ for (const d of ["main", "preload", "renderer"]) mkdirSync(path.join(dist, d), {
 // per-arch native prebuilds). Everything else, including ../src, is bundled.
 const external = ["electron", ...Object.keys(pkg.dependencies)];
 
-// Defaults for a tester round, taken from the environment at BUILD time (never committed):
-//   HALO_MODELS_DEFAULT_INDEXERS (comma list), HALO_MODELS_DEFAULT_REGISTRY, HALO_MODELS_DEFAULT_RPC,
-//   HALO_MODELS_DEFAULT_TRUSTED (comma list of 0xaddress[:label], publishers whose models count as verified)
-// Runtime env (HALO_MODELS_INDEXERS / _REGISTRY / _RPC / _TRUSTED) still wins; saved settings win over both.
-const buildDefaults = {
-  __HALO_DEFAULT_INDEXERS__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_INDEXERS ?? ""),
-  __HALO_DEFAULT_REGISTRY__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_REGISTRY ?? ""),
-  __HALO_DEFAULT_RPC__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_RPC ?? ""),
-  __HALO_DEFAULT_TRUSTED__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_TRUSTED ?? ""),
-};
-for (const [k, v] of Object.entries(buildDefaults)) if (v !== '""') console.log(`build default ${k.replace(/__/g, "").toLowerCase()} set`);
+// Defaults baked into the app: the known publishers and indexers in known/*.json (added through
+// pull requests), joined with HALO_MODELS_DEFAULT_{INDEXERS,REGISTRY,RPC,TRUSTED} from the environment
+// at BUILD time (a release's own values, never committed). Runtime env (HALO_MODELS_INDEXERS / _REGISTRY /
+// _RPC / _TRUSTED) still wins; saved settings win over both.
+const buildDefaults = buildDefines();
 
 esbuild.buildSync({
   absWorkingDir: root,

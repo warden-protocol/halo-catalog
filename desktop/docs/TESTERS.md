@@ -74,7 +74,7 @@ What the Mac doing the build needs:
 
 `npm run package:mac:unsigned` produces an unsigned Apple-silicon build (`.dmg` and `.zip` in `out/`) for quick local tests: same fuses, ad-hoc signature, not notarised.
 
-**Defaults for a tester round** are taken from the environment when the app is built (`npm run build`, which both package scripts run) and are never committed: `HALO_MODELS_DEFAULT_INDEXERS` (comma list), `HALO_MODELS_DEFAULT_REGISTRY`, `HALO_MODELS_DEFAULT_RPC`, `HALO_MODELS_DEFAULT_TRUSTED` (comma list of `0xaddress[:label]`). At run time `HALO_MODELS_INDEXERS`, `HALO_MODELS_REGISTRY`, `HALO_MODELS_RPC` and `HALO_MODELS_TRUSTED` override them, and saved settings override both.
+**Defaults for a tester round** are taken from the environment when the app is built (`npm run build`, which both package scripts run) joined with the known publishers and indexers in `known/*.json` (see CONTRIBUTING.md); the environment's values are never committed: `HALO_MODELS_DEFAULT_INDEXERS` (comma list), `HALO_MODELS_DEFAULT_REGISTRY`, `HALO_MODELS_DEFAULT_RPC`, `HALO_MODELS_DEFAULT_TRUSTED` (comma list of `0xaddress[:label]`). At run time `HALO_MODELS_INDEXERS`, `HALO_MODELS_REGISTRY`, `HALO_MODELS_RPC` and `HALO_MODELS_TRUSTED` override them, and saved settings override both.
 
 ## For maintainers: the indexer for a round
 
