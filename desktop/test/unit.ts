@@ -1084,6 +1084,19 @@ async function main() {
     assert.ok(existsSync(join(desktop, pkg.build.mac.entitlements)));
   });
 
+  await check("packaging: every files list starts with what to include, so no build takes the whole folder", () => {
+    const b = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).build;
+    for (const [where, files] of [["build", b.files], ["mac", b.mac?.files], ["win", b.win?.files]] as const) {
+      if (!files) continue;
+      assert.ok(Array.isArray(files) && files.length > 0, `${where}.files`);
+      assert.ok(!String(files[0]).startsWith("!"), `${where}.files starts with an exclusion: electron-builder would then ship everything`);
+      assert.ok(files.includes("dist/**/*"), `${where}.files names dist`);
+    }
+    const require = createRequire(join(desktop, "scripts/verify-signed.cjs"));
+    const { checkAppContents } = require("./verify-signed.cjs") as { checkAppContents: (asar: string) => void };
+    assert.equal(typeof checkAppContents, "function");
+  });
+
   await check("packaging: the fuse check fails an app whose fuses aren't set", async () => {
     const require = createRequire(join(desktop, "scripts/verify-signed.cjs"));
     const { checkFuses } = require("./verify-signed.cjs") as { checkFuses: (app: string) => Promise<void> };

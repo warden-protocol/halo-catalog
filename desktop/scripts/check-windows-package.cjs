@@ -9,7 +9,7 @@ const { existsSync, readdirSync, readFileSync, statSync } = require("node:fs");
 const path = require("node:path");
 const asar = require("@electron/asar");
 const ResEdit = require("resedit");
-const { checkFuses } = require("./verify-signed.cjs");
+const { checkAppContents, checkFuses } = require("./verify-signed.cjs");
 const pkg = require("../package.json");
 
 const out = path.resolve(process.argv[2] ?? path.join(__dirname, "..", "out"));
@@ -47,6 +47,13 @@ const fail = (what, detail) => {
     ok("fuses", path.basename(exe));
   } catch (e) {
     fail("fuses", e.message);
+  }
+
+  try {
+    checkAppContents(path.join(appDir, "resources", "app.asar"));
+    ok("contents", "only dist, node_modules and package.json");
+  } catch (e) {
+    fail("contents", e.message);
   }
 
   const res = ResEdit.NtExecutableResource.from(ResEdit.NtExecutable.from(readFileSync(exe), { ignoreCert: true }));
