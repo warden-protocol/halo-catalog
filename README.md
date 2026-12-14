@@ -417,8 +417,11 @@ This is early software. Know these before you rely on it.
 - **Built-in engine only for counting.** Seeding with Transmission works, but only the built-in engine answers endpoint proofs, so only it is counted as a seeder.
 - **Gated Hugging Face repos need a token**, and the app can't accept a model's terms for you.
 - **No external audit.** The project has reviewed and attacked its own code (THREAT_MODEL.md). Nobody independent has. The contract has no owner and can't be fixed in place: a flaw there means a successor registry.
-- **No licence file yet.** The repository has no `LICENSE`; until one is added, nothing here is licensed for reuse.
 - **Dependency advisories remain** in the BitTorrent stack (`ip`, through `bittorrent-tracker`) and in build tooling; `npm audit` lists them.
+
+## Licence
+
+The code in this repository is under the [Apache License 2.0](LICENSE). The contract sources in `contracts/` are marked MIT in their headers, as deployed. Models listed in the catalog are not covered by either: each carries the licence its publisher stated.
 
 ## Design
 
