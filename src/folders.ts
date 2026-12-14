@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
 import { writeFileAtomic } from "./atomic.js";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, readdir, readlink, realpath, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { groupGgufFiles, ggufModelName, isGgufFile, type NamedGgufFile } from "./gguf.js";
 import type { GgufFileInput } from "./manifest.js";
+import { driveLinkDir, fsLinkOps, LinkError, placeLink, pruneLinksOnce, type LinkOps } from "./links.js";
 import { MEDIA_MODEL, MEDIA_PROJECTOR } from "./ollama.js";
 
 /**
  * Plain GGUF files outside Ollama: LM Studio's models folder, the Hugging Face cache, or
  * any folder the user adds. Files are shared where they are (never copied); the torrent
- * engine reaches them through a "sha256-<hex>" symlink (see linkForSeeding).
+ * engine reaches them through a "sha256-<hex>" link (see linkForSeeding).
  */
 
 export interface LocalGgufFile {
@@ -254,15 +255,25 @@ export function hashesKnown(model: LocalGgufModel, cache: HashCache): boolean {
 }
 
 /**
- * Make a file reachable as `<linkDir>/sha256-<hex>` so any torrent engine seeds it in place
- * (torrents are named after the hash). A symlink, never a copy. Returns linkDir.
+ * Make a file reachable as `<dir>/sha256-<hex>` so any torrent engine seeds it in place
+ * (torrents are named after the hash). A link, never a copy: a symlink, or a hard link where
+ * symlinks need rights the user doesn't have (Windows without Developer Mode; see links.ts).
+ * Returns the folder the link is in: linkDir, or a folder on the file's own drive when only a
+ * hard link works and the file is on another drive.
  */
-export async function linkForSeeding(linkDir: string, realPath: string, sha256: string): Promise<string> {
+export async function linkForSeeding(linkDir: string, realPath: string, sha256: string, ops: LinkOps = fsLinkOps, otherDrive = driveLinkDir): Promise<string> {
+  const name = `sha256-${sha256}`;
   await mkdir(linkDir, { recursive: true });
-  const link = join(linkDir, `sha256-${sha256}`);
-  const current = await readlink(link).catch(() => null);
-  if (current === realPath) return linkDir;
-  if (current !== null || (await stat(link).catch(() => null))) await unlink(link).catch(() => undefined);
-  await symlink(realPath, link);
-  return linkDir;
+  await pruneLinksOnce(linkDir);
+  try {
+    await placeLink(join(linkDir, name), realPath, realPath, ops);
+    return linkDir;
+  } catch (err) {
+    if (!(err instanceof LinkError && err.code === "EXDEV")) throw err;
+  }
+  const dir = otherDrive(realPath);
+  await mkdir(dir, { recursive: true });
+  await pruneLinksOnce(dir);
+  await placeLink(join(dir, name), realPath, realPath, ops);
+  return dir;
 }

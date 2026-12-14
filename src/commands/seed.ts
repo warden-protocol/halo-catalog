@@ -33,7 +33,7 @@ export interface FolderSources {
   /** Safetensors repositories (Hugging Face cache snapshots, model folders). */
   repos?: LocalRepoModel[];
   hashCache: HashCache;
-  /** Where "sha256-<hex>" symlinks to the real files are made. */
+  /** Where "sha256-<hex>" links to the real files are made. */
   linkDir: string;
 }
 
@@ -300,7 +300,7 @@ export const SEED_USAGE = `seed --indexer <url>[,<url>...] [--engine webtorrent|
      [--folder <dir> ...]   (also seed .gguf files and safetensors model folders found here, e.g. ~/.lmstudio/models
                              or ~/.cache/huggingface/hub)`;
 
-/** Hash cache and symlink folder for the CLI (the desktop app keeps its own in its data folder). */
+/** Hash cache and link folder for the CLI (the desktop app keeps its own in its data folder). */
 export async function cliFolderSources(folders: string[]): Promise<FolderSources | undefined> {
   if (folders.length === 0) return undefined;
   const base = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "halo-models");

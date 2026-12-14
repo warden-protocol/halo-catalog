@@ -99,13 +99,13 @@ export async function prepareModel(root: string, name: string, signer: Signer, o
 export interface PrepareFilesOptions extends PrepareOptions {
   /** The Ollama name the model installs under on the receiving side. */
   name: string;
-  /** Where "sha256-<hex>" symlinks to the files are made (torrents are named after the hash). */
+  /** Where "sha256-<hex>" links to the files are made (torrents are named after the hash). */
   linkDir: string;
 }
 
 /**
  * Plain GGUF files (LM Studio, Hugging Face cache, any folder): torrents straight from the
- * files in place (through a symlink, never a copy), then a signed kind "files" manifest.
+ * files in place (through a link, never a copy), then a signed kind "files" manifest.
  */
 export async function prepareFilesModel(inputs: GgufFileInput[], signer: Signer, opts: PrepareFilesOptions): Promise<PreparedModel> {
   const publisher = await signer.getAddress();
@@ -137,13 +137,13 @@ export interface PrepareRepoOptions extends Omit<PrepareOptions, "upstream"> {
   /** The repo name it is shared under ("org/name"). */
   name: string;
   upstream?: RepoUpstream;
-  /** Where "sha256-<hex>" symlinks to the files are made. */
+  /** Where "sha256-<hex>" links to the files are made. */
   linkDir: string;
 }
 
 /**
  * A model repository snapshot (safetensors weights, config, tokenizer, …): one torrent per
- * distinct file, straight from the files in place (through a symlink, never a copy), then a
+ * distinct file, straight from the files in place (through a link, never a copy), then a
  * signed kind "repo" manifest. Files shared with other models (the same tokenizer, the same
  * shard) are the same torrent.
  */
