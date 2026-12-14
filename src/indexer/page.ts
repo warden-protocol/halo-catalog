@@ -34,11 +34,7 @@ const STYLE = String.raw`
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   color-scheme:light;
 }
-@media (prefers-color-scheme:dark){:root{
-  --paper:#0b0d13;--paper-2:#11141c;--line:#232835;--ink:#eef0f5;--slate:#a3aabb;--muted:#7a8193;
-  --blue:#5b8ff7;--blue-soft:#14203a;--ok:#3fbf86;--ok-soft:#0f2a1f;--warn:#e0a24a;--warn-soft:#2b2010;
-  --err:#f06a5f;--err-soft:#331614;color-scheme:dark;
-}}
+/* One appearance, the same white page as the app, whatever the system is set to. */
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-text-size-adjust:100%;overflow-x:hidden}
@@ -1022,7 +1018,7 @@ const HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="description" content="Halo Catalog: an open, on-chain catalog of open-weight AI models, shared peer to peer and checked byte for byte.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Halo Catalog</title>
