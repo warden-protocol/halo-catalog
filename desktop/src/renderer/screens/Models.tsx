@@ -85,6 +85,15 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
     }
   };
 
+  // Search: every word must be somewhere in the model's name, its source, where it is kept, or what Verify called it.
+  const [query, setQuery] = useState("");
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (models ?? []).filter((m) => {
+    if (!words.length) return true;
+    const hay = [m.name, m.id, sourceLabel(m.source), m.upstream, m.location, m.officialSource, m.format, m.verify?.headline, ...(m.verify?.listedAs ?? [])].filter(Boolean).join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+
   const verify = (id: string | null) => {
     setError(null);
     api()
@@ -125,8 +134,19 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
           folder with model files (such as LM Studio's or your Hugging Face cache) in Settings, and it will show up here.
         </Empty>
       )}
+      {models && models.length > 1 && (
+        <div className="catalog-bar">
+          <input className="search" type="search" id="models-search" placeholder="Search my models" aria-label="Search my models" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
+          {query.trim() && (
+            <span className="small muted" data-count="my-models">
+              {shown.length} of {models.length}
+            </span>
+          )}
+        </div>
+      )}
+      {models && models.length > 0 && shown.length === 0 && <p className="small muted">None of your models matches “{query.trim()}”.</p>}
       <ul className="list" data-testid="model-list">
-        {models?.map((m) => {
+        {shown.map((m) => {
           // A share that failed but is tried again by itself is still switched on.
           const on = m.shareState !== "off" && (m.shareState !== "error" || m.shareRetrying === true);
           return (
@@ -238,7 +258,8 @@ function LibraryStorage({ models }: { models: LocalModel[] | null }) {
     <div className="storage" data-storage={storage.libraryBytes}>
       {storage.disks.map((d, i) => {
         const pct = (n: number) => `${d.total > 0 ? Math.max(n > 0 ? 0.6 : 0, (n / d.total) * 100) : 0}%`;
-        const where = d.volume ?? (ON_SERVER ? d.path : "this Mac's disk");
+        // (The server build's text says "this server" wherever this says "this Mac".)
+        const where = d.volume ?? "this Mac's disk";
         return (
           <div key={d.path} className="storage-disk" data-disk={d.volume ?? d.path}>
             <div className="storage-line">
