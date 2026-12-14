@@ -207,8 +207,8 @@ export type TrustLevel =
   | { kind: "revoked" };
 
 export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE } from "../../../src/license.js";
-export { standingLabel, type SourceStanding } from "../../../src/standing.js";
-import type { SourceStanding } from "../../../src/standing.js";
+export { standingLabel, type OriginFilter, type SourceStanding } from "../../../src/standing.js";
+import type { OriginFilter, SourceStanding } from "../../../src/standing.js";
 
 /** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
 export interface SourceLicenseView {
@@ -585,6 +585,8 @@ export type GetTarget = "halo" | "hf-cache" | "ollama" | "folder";
 export interface HfSearchRequest {
   query: string;
   format: "gguf" | "safetensors" | "any";
+  /** Only a lab's own repositories, or only quantizations of somebody else's model. Default: everything. */
+  origin?: OriginFilter;
 }
 
 export interface HfSearchItem {
@@ -633,6 +635,8 @@ export interface HfSearchView {
   /** True when no search words were given and these are popular models. */
   popular: boolean;
   results: HfSearchItem[];
+  /** With an origin filter: how many search results were looked through to find these. */
+  lookedAt?: number;
 }
 
 export interface SourceLookupRequest {

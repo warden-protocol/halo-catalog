@@ -39,10 +39,11 @@ const GET_TARGETS = new Set<GetTarget>(["halo", "hf-cache", "ollama", "folder"])
 
 export function registerHandlers(handle: HandleFn, core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore, host: Host): void {
   handle(IPC.hfSearch, (raw) => {
-    const r = raw as { query?: unknown; format?: unknown };
+    const r = raw as { query?: unknown; format?: unknown; origin?: unknown };
     const query = typeof r?.query === "string" ? r.query.slice(0, 300) : "";
     const format = r?.format === "gguf" || r?.format === "safetensors" ? r.format : "any";
-    return core.hfSearch({ query, format });
+    const origin = r?.origin === "original" || r?.origin === "quantized" ? r.origin : "any";
+    return core.hfSearch({ query, format, origin });
   });
   handle(IPC.sourceLookup, (raw) => {
     const r = raw as { source?: unknown; input?: unknown; sha256?: unknown };

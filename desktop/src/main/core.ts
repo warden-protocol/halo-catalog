@@ -59,7 +59,7 @@ import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
-import { baseModelOf, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
+import { baseModelOf, matchesOrigin, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
 import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
@@ -3194,9 +3194,12 @@ export class Core {
     const spec = ref ? `${ref.repo}${ref.revision !== "main" ? `@${ref.revision}` : ""}${ref.file ? `#${ref.file}` : ""}` : null;
     // A pasted link opens straight away; a bare "org/name" may still be half-typed, so it's offered next to the results.
     if (spec && /^(https?:\/\/|hf:|(www\.)?(huggingface\.co|hf\.co)\/)/i.test(query)) return { ref: spec, suggest: null, popular: false, results: [] };
-    const found = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: 24 }, { token: this.opts.hfToken?.() });
+    // Hugging Face can't be asked for "originals only", so with that filter more results are fetched (its most per request) and sorted through here.
+    const origin = req.origin ?? "any";
+    const all = await searchHf({ query, format: req.format, sort: query ? "downloads" : "trending", limit: origin === "any" ? 24 : 50 }, { token: this.opts.hfToken?.() });
+    const found = all.filter((r) => matchesOrigin(r.standing, origin)).slice(0, 24);
     const results = found.map(({ pipeline: _pipeline, ...r }) => ({ ...r, fit: r.sizeBytes === null ? "unknown" : memoryFit(r.sizeBytes) }) satisfies HfSearchItem);
-    return { ref: null, suggest: spec, popular: !query, results };
+    return { ref: null, suggest: spec, popular: !query, results, ...(origin === "any" ? {} : { lookedAt: all.length }) };
   }
 
   /** List what can be downloaded from a source, with the variant advice for this Mac. */

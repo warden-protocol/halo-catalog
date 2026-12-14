@@ -23,7 +23,7 @@ import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/se
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
 import { modelBrand, sourceBrand } from "../src/shared/brands.js";
 import { cardLicenseOf, licenseFromText, licenseTerms } from "../../src/license.js";
-import { baseModelOf, sourceStanding, standingText } from "../../src/standing.js";
+import { baseModelOf, matchesOrigin, sourceStanding, standingText } from "../../src/standing.js";
 import { CONVERTER_ORGS, isKnownOrg, isLabOrg, LAB_ORGS, LAB_SOURCES } from "../../src/lookalike.js";
 import { parseHfSearch } from "../../src/sources/hfsearch.js";
 import { isOfficialSource } from "../../src/trust.js";
@@ -566,6 +566,18 @@ async function main() {
     assert.equal(text("someone/their-gguf", { repo: "someone/their-own-model", relation: "quantized" }), "Unofficial", "its own account's model as the base makes nobody official");
     assert.equal(standingText(sourceStanding({ source: "ollama", repo: "library/llama3.2" })), "Ollama library");
     assert.equal(standingText(sourceStanding({ source: "ollama", repo: "someone/llama3.2" })), "Unofficial");
+
+    // The search filter: originals are a lab's own repositories; quantized is a stated quantization of another account's model, or a converter's upload.
+    const st = (repo: string, base?: Parameters<typeof sourceStanding>[1]) => sourceStanding(hf(repo), base);
+    const origin = (s: ReturnType<typeof st>) => (["original", "quantized"] as const).filter((o) => matchesOrigin(s, o)).join(",");
+    assert.equal(origin(st("Qwen/Qwen3-4B", null)), "original");
+    assert.equal(origin(st("Qwen/Qwen3-4B")), "original");
+    assert.equal(origin(st("unsloth/Qwen3-4B-GGUF", { repo: "Qwen/Qwen3-4B", relation: "quantized" })), "quantized");
+    assert.equal(origin(st("someone/Qwen3-4B-GGUF", { repo: "Qwen/Qwen3-4B", relation: "quantized" })), "quantized");
+    assert.equal(origin(st("unsloth/something", null)), "quantized");
+    assert.equal(origin(st("someone/Qwen3-4B-tuned", { repo: "Qwen/Qwen3-4B", relation: "finetune" })), "", "a fine-tune is neither");
+    assert.equal(origin(st("someone/their-own-model", null)), "");
+    assert.ok(matchesOrigin(st("someone/their-own-model", null), "any"));
 
     // Search results carry it, read from the tags of the search answer.
     const [a, b] = parseHfSearch([
