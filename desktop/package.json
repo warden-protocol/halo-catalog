@@ -109,6 +109,9 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "files": [
+        "dist/**/*",
+        "package.json",
+        "!**/node_modules/**/prebuilds/{linux,android,freebsd,openbsd,ios}*/**",
         "!**/node_modules/**/prebuilds/win32*/**"
       ]
     },
@@ -128,6 +131,9 @@
       "artifactName": "Halo-Catalog-${version}-win-${arch}.${ext}",
       "icon": "build/icon.png",
       "files": [
+        "dist/**/*",
+        "package.json",
+        "!**/node_modules/**/prebuilds/{linux,android,freebsd,openbsd,ios}*/**",
         "!**/node_modules/**/prebuilds/darwin*/**",
         "!**/node_modules/**/prebuilds/win32-{ia32,arm64}/**"
       ]

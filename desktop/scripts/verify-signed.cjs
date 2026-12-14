@@ -24,7 +24,23 @@ async function checkFuses(app) {
   if (wrong.length) throw new Error(wrong.join("; "));
 }
 
+/** What an app's archive may hold at its top level: the built app, its dependencies, its package.json. */
+const SHIPPED = new Set(["dist", "node_modules", "package.json"]);
+
+/**
+ * Throws when app.asar holds anything else (the source, tests, docs): a platform's "files" list that
+ * starts with an exclusion makes electron-builder take the whole folder, and 0.0.24 and 0.0.25 shipped so.
+ */
+function checkAppContents(asarPath) {
+  const asar = require("@electron/asar");
+  const top = Object.keys(asar.getRawHeader(asarPath).header.files ?? {});
+  const extra = top.filter((name) => !SHIPPED.has(name));
+  if (extra.length) throw new Error(`app.asar holds what shouldn't ship: ${extra.join(", ")}`);
+  if (!top.includes("dist")) throw new Error("app.asar has no dist folder");
+}
+
 exports.checkFuses = checkFuses;
+exports.checkAppContents = checkAppContents;
 if (require.main !== module) return;
 
 const args = process.argv.slice(2);
@@ -46,6 +62,13 @@ for (const app of apps) {
   } catch (e) {
     failed = true;
     console.error(`FAIL ${"fuses".padEnd(15)} ${app}\n${e.message}`);
+  }
+  try {
+    checkAppContents(`${app}/Contents/Resources/app.asar`);
+    console.log(`ok   ${"contents".padEnd(15)} ${app}`);
+  } catch (e) {
+    failed = true;
+    console.error(`FAIL ${"contents".padEnd(15)} ${app}\n${e.message}`);
   }
   if (fusesOnly) continue;
   for (const [what, cmd, args] of [
