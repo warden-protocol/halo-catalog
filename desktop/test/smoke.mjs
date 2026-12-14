@@ -601,7 +601,9 @@ async function run(win) {
   assert.ok((await js("window.haloModels.listModels()")).some((m) => m.id === fixture.name), "the model is still there");
   assert.match(await js("window.haloModels.removeModel('').then(() => 'removed', (e) => e.message)"), /Bad request/);
   await click(js, "[data-tab=models]");
-  await waitFor(() => js("document.querySelectorAll('#models [data-action=delete-model]').length > 0"), "a Delete link on each model");
+  await waitFor(() => js("document.querySelectorAll('#models [data-action=delete-model]').length > 0"), "a Delete button on each model");
+  assert.match(await js("document.querySelector('#models [data-action=delete-model]').getAttribute('aria-label')"), /^Delete /, "the icon has a name for screen readers");
+  await shot(wc, "my-models.png");
   process.env.HALO_MODELS_TEST_CONFIRM = "accept";
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, Empty, errorText, formatBytes, HashChip, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
+import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, StandingBadge, TxLink } from "./catalogParts.js";
@@ -176,13 +176,14 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
                 </label>
                 <button
                   type="button"
-                  className="link small row-delete"
+                  className={`row-delete${removing === m.id ? " busy" : ""}`}
                   data-action="delete-model"
+                  aria-label={`Delete ${m.name}`}
                   disabled={removing !== null || BUSY.has(m.shareState)}
-                  title={ON_SERVER ? "Stop sharing it and delete its files from this server. You are asked first." : "Stop sharing it and move its files to the Trash. You are asked first."}
+                  title={ON_SERVER ? "Delete: stop sharing it and delete its files from this server. You are asked first." : "Delete: stop sharing it and move its files to the Trash. You are asked first."}
                   onClick={() => void remove(m)}
                 >
-                  {removing === m.id ? "Deleting…" : "Delete…"}
+                  <Icon name="trash" />
                 </button>
               </div>
               {publishing === m.id && <PublishPanel model={m} wallet={wallet} onCancel={() => setPublishing(null)} onPublish={(lic) => void toggle(m, true, lic)} />}
