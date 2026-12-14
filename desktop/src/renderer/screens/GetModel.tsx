@@ -203,12 +203,20 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
   const [view, setView] = useState<HfSearchView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
-  const [active, setActive] = useState(0);
+  // The highlighted result: under the pointer, or reached with the arrow keys. None until then.
+  const [active, setActive] = useState(-1);
+  // Set by the arrow keys only: Enter opens a result when the person picked one from the keyboard, and searches otherwise.
+  const [picked, setPicked] = useState(false);
+  // Enter searches at once, without waiting for the pause after typing.
+  const [submitted, setSubmitted] = useState(0);
+  const lastSubmitted = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     let alive = true;
     setSearching(true);
+    const now = submitted !== lastSubmitted.current;
+    lastSubmitted.current = submitted;
     const t = window.setTimeout(() => {
       api()
         .hfSearch({ query, format, origin, sort, ...(family ? { family } : {}) })
@@ -216,7 +224,8 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
           (v) => {
             if (!alive) return;
             setError(null);
-            setActive(0);
+            setActive(-1);
+            setPicked(false);
             if (v.ref) {
               setView(null);
               onOpen(v.ref);
@@ -227,13 +236,13 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
           (e) => alive && setError(errorText(e)),
         )
         .finally(() => alive && setSearching(false));
-    }, 300);
+    }, now ? 0 : 300);
     return () => {
       alive = false;
       window.clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, format, origin, sort, family]);
+  }, [query, format, origin, sort, family, submitted]);
 
   const results = view?.results ?? [];
   const familyLabel = POPULAR_FAMILIES.find((f) => f.id === family)?.label ?? null;
@@ -255,22 +264,23 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       alive = false;
     };
   }, [resultIds]);
+  /**
+   * Keys in the search box. Enter searches: it opens a result only when one was picked with the
+   * arrow keys, and opens "org/model" when that is what was typed. It never opens whatever happens
+   * to be first in the list.
+   */
   const onKey = (e: KeyboardEvent) => {
-    if (!results.length) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && results.length) {
       e.preventDefault();
-      const next = Math.max(0, Math.min(results.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
+      const next = Math.max(0, Math.min(results.length - 1, (picked ? active : -1) + (e.key === "ArrowDown" ? 1 : picked ? -1 : 1)));
       setActive(next);
+      setPicked(true);
       listRef.current?.querySelectorAll<HTMLElement>("[data-hf-result]")[next]?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      onOpen(results[active]!.id);
-    }
-  };
-  const onEnterNoResults = (e: KeyboardEvent) => {
-    if (e.key === "Enter" && !results.length && view?.suggest) {
-      e.preventDefault();
-      onOpen(view.suggest);
+      if (picked && results[active]) onOpen(results[active]!.id);
+      else if (view?.suggest) onOpen(view.suggest);
+      else setSubmitted((n) => n + 1);
     }
   };
 
@@ -285,11 +295,11 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
           placeholder="Search Hugging Face — try “qwen”, “llama 3.2” or paste a link"
           aria-label="Search Hugging Face"
           id="hf-search"
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            onKey(e);
-            onEnterNoResults(e);
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPicked(false);
           }}
+          onKeyDown={onKey}
         />
       </div>
       <div className="filter-row" data-filters="hf">
