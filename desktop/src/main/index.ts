@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, type DownloadStatus, type VouchStatus } from "../shared/api.js";
@@ -9,6 +9,7 @@ import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
+import { panelPosition } from "./panel.js";
 import electronUpdater from "electron-updater";
 import { UpdateWatch } from "./updates.js";
 
@@ -49,6 +50,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   void main();
 }
+
+/** On Windows: passed by the start-at-login entry, so the app starts in the tray without a window. */
+const LOGIN_ARG = "--opened-at-login";
 
 let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -103,7 +107,7 @@ async function main() {
   void wallet.signer().catch((err: Error) => console.error(`wallet: ${err.message}`));
 
   createTray();
-  const openedAtLogin = process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin;
+  const openedAtLogin = process.platform === "darwin" ? app.getLoginItemSettings().wasOpenedAtLogin : process.argv.includes(LOGIN_ARG);
   if (!openedAtLogin) showWindow();
   else app.dock?.hide();
 
@@ -159,8 +163,11 @@ async function main() {
   }
 
   function createTray() {
-    const icon = nativeImage.createFromPath(join(here, "trayTemplate.png"));
-    icon.setTemplateImage(true);
+    // macOS: a monochrome template the menu bar tints. Windows: the coloured mark, since a black
+    // ring disappears on a dark taskbar.
+    const mac = process.platform === "darwin";
+    const icon = nativeImage.createFromPath(join(here, mac ? "trayTemplate.png" : "tray.png"));
+    if (mac) icon.setTemplateImage(true);
     tray = new Tray(icon);
     tray.on("click", () => togglePanel());
     tray.on("right-click", () => trayMenu && tray?.popUpContextMenu(trayMenu));
@@ -189,7 +196,11 @@ function showWindow() {
     show: false,
     title: PRODUCT_NAME,
     backgroundColor: "#ffffff",
-    titleBarStyle: "hiddenInset",
+    // No title bar: the page draws the strip the window is dragged by (body::before in styles.css).
+    // On Windows the minimise / maximise / close buttons are drawn over that strip's right end.
+    ...(process.platform === "win32"
+      ? { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#ffffff", symbolColor: "#08090f", height: 30 } }
+      : { titleBarStyle: "hiddenInset" as const }),
     webPreferences: {
       preload: preloadFile,
       contextIsolation: true,
@@ -217,6 +228,14 @@ function showWindow() {
   void window.loadFile(rendererFile);
 }
 
+const win = process.platform === "win32";
+let panelHiddenAt = 0;
+
+/** Windows 11's flyout colours, light or dark as the system is. */
+function panelColour(): string {
+  return nativeTheme.shouldUseDarkColors ? "#202020" : "#f3f3f3";
+}
+
 /** Show the menu bar panel under the icon, or hide it when it is showing. It hides by itself when you click elsewhere. */
 function togglePanel() {
   if (!tray) return;
@@ -224,6 +243,9 @@ function togglePanel() {
     panel.hide();
     return;
   }
+  // Windows: clicking the tray icon while the panel is open first takes focus from the panel, which
+  // hides it; the click itself must not then open it again.
+  if (win && Date.now() - panelHiddenAt < 300) return;
   if (!panel || panel.isDestroyed()) {
     panel = new BrowserWindow({
       ...PANEL_SIZE,
@@ -236,9 +258,9 @@ function togglePanel() {
       fullscreenable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
-      transparent: true,
-      vibrancy: "popover",
-      visualEffectState: "active",
+      // macOS draws its popover material behind a see-through page. Windows has no such material
+      // for a see-through window, so there the window paints a plain flyout colour instead.
+      ...(win ? { backgroundColor: panelColour() } : { transparent: true, vibrancy: "popover" as const, visualEffectState: "active" as const }),
       roundedCorners: true,
       title: PRODUCT_NAME,
       webPreferences: { preload: preloadFile, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false },
@@ -247,18 +269,20 @@ function togglePanel() {
     panel.webContents.on("will-navigate", (e, url) => {
       if (url !== PANEL_URL) e.preventDefault();
     });
-    panel.on("blur", () => panel?.hide());
+    panel.on("blur", () => {
+      panelHiddenAt = Date.now();
+      panel?.hide();
+    });
     panel.on("closed", () => {
       panel = null;
     });
     panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     void panel.loadFile(rendererFile, { hash: "tray" });
   }
-  // Centred under the icon, kept inside the screen it is on.
+  if (win) panel.setBackgroundColor(panelColour());
   const icon = tray.getBounds();
   const area = screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea;
-  const x = Math.round(Math.min(Math.max(icon.x + icon.width / 2 - PANEL_SIZE.width / 2, area.x + 8), area.x + area.width - PANEL_SIZE.width - 8));
-  const y = Math.round(Math.max(icon.y + icon.height + 6, area.y + 6));
+  const { x, y } = panelPosition(icon, area, PANEL_SIZE);
   panel.setPosition(x, y, false);
   if (hidden) return; // a test run: the page loads, nothing appears on screen
   panel.show();
@@ -324,7 +348,10 @@ function setAppMenu() {
 }
 
 function syncLoginItem(on: boolean) {
-  if (app.getLoginItemSettings().openAtLogin !== on) app.setLoginItemSettings({ openAtLogin: on });
+  // Windows can't tell the app it was started at login, so the login entry passes a flag
+  // (and the same args must be given to read the entry back).
+  const args = process.platform === "win32" ? [LOGIN_ARG] : [];
+  if (app.getLoginItemSettings({ args }).openAtLogin !== on) app.setLoginItemSettings({ openAtLogin: on, args });
 }
 
 function send(channel: string, payload: unknown) {

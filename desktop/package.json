@@ -17,7 +17,8 @@
     "test:e2e": "node scripts/build-e2e.cjs && node dist-test/unit.mjs && node dist-test/server.mjs && node dist-test/e2e-core.mjs",
     "test:server": "node scripts/build-e2e.cjs && node dist-test/server.mjs",
     "test:continuity": "node test/continuity.mjs",
-    "package:mac:unsigned": "npm run build && electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false -c.mac.hardenedRuntime=false"
+    "package:mac:unsigned": "npm run build && electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false -c.mac.hardenedRuntime=false",
+    "package:win:unsigned": "npm run build && electron-builder --win nsis --x64 --publish never && node scripts/check-windows-package.cjs"
   },
   "engines": {
     "node": ">=22.19.0"
@@ -34,6 +35,7 @@
     "webtorrent": "3.0.21"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@electron/fuses": "1.8.0",
     "@fontsource-variable/archivo": "5.3.1",
     "@fontsource-variable/azeret-mono": "5.3.1",
@@ -48,6 +50,7 @@
     "qrcode-generator": "2.0.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
+    "resedit": "1.7.2",
     "typescript": "5.9.3"
   },
   "overrides": {
@@ -64,7 +67,7 @@
     "files": [
       "dist/**/*",
       "package.json",
-      "!**/node_modules/**/prebuilds/{win32,linux,android,freebsd,openbsd}*/**"
+      "!**/node_modules/**/prebuilds/{linux,android,freebsd,openbsd,ios}*/**"
     ],
     "asar": true,
     "npmRebuild": false,
@@ -104,11 +107,41 @@
       },
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist"
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "files": [
+        "!**/node_modules/**/prebuilds/win32*/**"
+      ]
     },
     "dmg": {
       "title": "Halo Catalog ${version}",
       "writeUpdateInfo": false
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Halo-Catalog-${version}-win-${arch}.${ext}",
+      "icon": "build/icon.png",
+      "files": [
+        "!**/node_modules/**/prebuilds/darwin*/**",
+        "!**/node_modules/**/prebuilds/win32-{ia32,arm64}/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Halo Catalog",
+      "uninstallDisplayName": "Halo Catalog",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Halo-Catalog-${version}-win-${arch}-setup.${ext}"
     },
     "protocols": [
       {
@@ -118,6 +151,10 @@
         ]
       }
     ],
-    "afterPack": "scripts/fuses.cjs"
+    "afterPack": "scripts/fuses.cjs",
+    "toolsets": {
+      "nsis": "1.2.1",
+      "winCodeSign": "1.0.0"
+    }
   }
 }
