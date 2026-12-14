@@ -63,11 +63,14 @@ const LABELS: Record<string, string> = {
   llava: "LLaVA",
   lg: "LG AI Research",
   kolors: "Kolors",
+  ideogram: "Ideogram",
+  krea: "Krea",
+  xiaomimimo: "Xiaomi MiMo",
 };
 
 const brand = (id: string): Brand => ({ id, label: LABELS[id] ?? id });
 
-/** Model families, by a word in the model's name. The first that matches wins. */
+/** Model families, by a word in the model's name. When a name holds several, the one that comes first in the name wins. */
 const FAMILIES: Array<[RegExp, string]> = [
   [/qwen|qwq|qvq/, "qwen"],
   [/gemma/, "gemma"],
@@ -78,16 +81,17 @@ const FAMILIES: Array<[RegExp, string]> = [
   [/(^|[^a-z])(code)?llama/, "meta"],
   [/m[ia]xtral|mistral|codestral|devstral|magistral|ministral|pixtral|voxtral/, "mistral"],
   [/(^|[^a-z])phi[-_]?\d/, "microsoft"],
-  [/gpt-oss|whisper/, "openai"],
+  [/gpt-oss|whisper|(^|[^a-z])gpt-?2/, "openai"],
   [/kimi|moonshot/, "kimi"],
   [/minimax/, "minimax"],
   [/hunyuan/, "hunyuan"],
   [/(^|[^a-z])flux/, "flux"],
-  [/stable-?diffusion|sdxl|(^|[^a-z])sd3|stablelm|stable-?code/, "stability"],
+  // "sdxl" at the end of a community model's name is a format, not a family: only a name that starts with it counts.
+  [/stable-?diffusion|^sd(xl)?[-_.]|^sd-?\d|stablelm|stable-?(code|audio|video|cascade)/, "stability"],
   [/(^|[^a-z])grok/, "grok"],
-  [/nemotron/, "nvidia"],
+  [/nemotron|parakeet|(^|[^a-z])canary/, "nvidia"],
   [/granite/, "ibm"],
-  [/command-?r|(^|[^a-z])aya/, "cohere"],
+  [/command-?r|(^|[^a-z])aya|(^|[^a-z])cohere/, "cohere"],
   [/hermes/, "nousresearch"],
   [/(^|[^a-z])lfm\d/, "liquid"],
   [/internlm/, "internlm"],
@@ -99,7 +103,7 @@ const FAMILIES: Array<[RegExp, string]> = [
   [/dolphin/, "dolphin"],
   [/rwkv/, "rwkv"],
   [/(^|[^a-z])jina/, "jina"],
-  [/ernie/, "baidu"],
+  [/(^|[^a-z])ernie|paddleocr/, "baidu"],
   [/smollm|smolvlm/, "huggingface"],
   [/snowflake|arctic-embed/, "snowflake"],
   [/kolors/, "kolors"],
@@ -108,9 +112,16 @@ const FAMILIES: Array<[RegExp, string]> = [
   [/cogito/, "deepcogito"],
   [/exaone/, "lg"],
   [/(^|[^a-z])yi-/, "yi"],
+  [/(^|[^a-z])mimo/, "xiaomimimo"],
+  [/(^|[^a-z])wan-?\d|(^|[^a-z])z-image/, "alibaba"],
+  [/ideogram/, "ideogram"],
+  [/(^|[^a-z])krea/, "krea"],
 ];
 
-/** Accounts (Hugging Face and ModelScope organisations), in lower case. */
+/**
+ * Accounts (Hugging Face and ModelScope organisations), in lower case. Labs only: a converter's logo
+ * next to somebody else's model would say the wrong thing, so those get the plain initial.
+ */
 const ORGS: Record<string, string> = {
   qwen: "qwen",
   "alibaba-nlp": "alibaba",
@@ -149,11 +160,9 @@ const ORGS: Record<string, string> = {
   bytedance: "bytedance",
   "bytedance-seed": "bytedance",
   baai: "baai",
-  unsloth: "unsloth",
   huggingfacetb: "huggingface",
   huggingfaceh4: "huggingface",
   apple: "apple",
-  "lmstudio-community": "lmstudio",
   jinaai: "jina",
   allenai: "ai2",
   baidu: "baidu",
@@ -165,6 +174,15 @@ const ORGS: Record<string, string> = {
   cognitivecomputations: "dolphin",
   "lgai-exaone": "lg",
   "kwai-kolors": "kolors",
+  "tongyi-mai": "alibaba",
+  paddlepaddle: "baidu",
+  "ideogram-ai": "ideogram",
+  xiaomimimo: "xiaomimimo",
+  // Namespaces Hugging Face keeps for a lab's older models: the family is still that lab's.
+  "google-bert": "google",
+  "google-t5": "google",
+  "openai-community": "openai",
+  facebookai: "meta",
 };
 
 /** "org/name" out of "hf.co/org/name:Q4", "huggingface:org/name@rev", "ModelScope org/name" or a plain name. */
@@ -188,8 +206,13 @@ function split(name: string): { org: string | null; base: string } {
 export function modelBrand(...names: Array<string | null | undefined>): Brand | null {
   const parts = names.filter((n): n is string => typeof n === "string" && n.trim() !== "").map(split);
   for (const p of parts) {
-    // "library/" is the Ollama library's own namespace, not a family.
-    for (const [re, id] of FAMILIES) if (re.test(p.base)) return brand(id);
+    // The family named first in the name wins: "DeepSeek-R1-Distill-Qwen-7B" is a DeepSeek model built on Qwen.
+    let first: { at: number; id: string } | null = null;
+    for (const [re, id] of FAMILIES) {
+      const m = re.exec(p.base);
+      if (m && (!first || m.index < first.at)) first = { at: m.index, id };
+    }
+    if (first) return brand(first.id);
   }
   for (const p of parts) {
     const id = p.org ? ORGS[p.org] : undefined;
