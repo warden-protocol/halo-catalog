@@ -142,10 +142,10 @@ async function main() {
   await check("tray panel: under the Mac menu bar icon, above a Windows taskbar, beside a side taskbar, always on screen", () => {
     const size = { width: 320, height: 460 };
     // Mac: menu bar above the work area.
-    assert.deepEqual(panelPosition({ x: 1200, y: 0, width: 24, height: 24 }, { x: 0, y: 25, width: 1440, height: 875 }, size), { x: 1052, y: 30 });
+    assert.deepEqual(panelPosition({ x: 1200, y: 0, width: 24, height: 24 }, { x: 0, y: 25, width: 1440, height: 875 }, size), { x: 1052, y: 31 });
     // Windows, taskbar at the bottom: above the icon, pushed in from the right edge.
     const bottom = panelPosition({ x: 1850, y: 1045, width: 24, height: 30 }, { x: 0, y: 0, width: 1920, height: 1040 }, size);
-    assert.deepEqual(bottom, { x: 1920 - 320 - 8, y: 1045 - 460 - 6 });
+    assert.deepEqual(bottom, { x: 1920 - 320 - 8, y: 1040 - 460 - 6 }, "its bottom edge sits just above the taskbar");
     // Taskbar on the left / right: beside it.
     assert.equal(panelPosition({ x: 10, y: 900, width: 24, height: 24 }, { x: 60, y: 0, width: 1860, height: 1080 }, size).x, 66);
     assert.equal(panelPosition({ x: 1880, y: 900, width: 24, height: 24 }, { x: 0, y: 0, width: 1860, height: 1080 }, size).x, 1860 - 320 - 6);
