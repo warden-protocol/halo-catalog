@@ -2671,3 +2671,33 @@ details summary {
   font-weight: 400;
   color: var(--slate);
 }
+
+/* Settings: updates */
+.radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.update-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/*
+ * The Mac window has no title bar of its own, so the page provides the part you drag it by: a strip
+ * across the whole top of the window, not only the sidebar. It takes no clicks from the page
+ * (nothing clickable sits that high) and does nothing in a browser.
+ */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 30px;
+  z-index: 50;
+  pointer-events: none;
+  -webkit-app-region: drag;
+}

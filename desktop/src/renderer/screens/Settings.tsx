@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type WalletInfo } from "../../shared/api.js";
+import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type UpdateStatus, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, errorText, Notice, ON_SERVER } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 
@@ -144,10 +144,6 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           </div>
           <small className="hint">So people outside your home network can download from you and you count as a seeder, enter your public IP here and forward the listening port on your router.</small>
           <label className="check">
-            <input type="checkbox" checked={form.checkForUpdates !== false} onChange={(e) => set({ checkForUpdates: e.target.checked })} name="checkForUpdates" />
-            <span>{ON_SERVER ? "Look for a newer version once a day and tell me (asks GitHub; nothing about this server is sent)" : "Look for a newer version once a day and install it (asks GitHub; nothing about this Mac is sent)"}</span>
-          </label>
-          <label className="check">
             <input type="checkbox" checked={form.dht} onChange={(e) => set({ dht: e.target.checked })} name="dht" />
             <span>Also find people sharing through the BitTorrent network (DHT), so downloads keep working when indexers are down</span>
           </label>
@@ -167,6 +163,11 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
             </label>
           )}
         </fieldset>
+
+        <UpdatesSection
+          mode={form.checkForUpdates === false ? "off" : form.autoInstallUpdates === false || ON_SERVER ? "tell" : "auto"}
+          onMode={(m) => set({ checkForUpdates: m !== "off", ...(ON_SERVER ? {} : { autoInstallUpdates: m === "auto" || (m === "off" && form.autoInstallUpdates !== false) }) })}
+        />
 
         <fieldset data-section="speed">
           <legend>Speed limits</legend>
@@ -644,5 +645,70 @@ function ReplaceWallet() {
       </form>
       {error && error !== "Cancelled." && <Notice tone="error">{error}</Notice>}
     </details>
+  );
+}
+
+type UpdateMode = "auto" | "tell" | "off";
+
+/** How Halo Catalog hears about a newer version, and a look on request. The choice is saved with the rest of the form. */
+function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: UpdateMode) => void }) {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void api()
+      .updateStatus()
+      .then((s) => alive && setStatus(s), () => {});
+    const off = api().onUpdate((s) => setStatus(s));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  const check = () => {
+    setChecking(true);
+    void api()
+      .checkUpdate()
+      .then(setStatus, () => {})
+      .finally(() => setChecking(false));
+  };
+  const options: Array<{ id: UpdateMode; label: string }> = [
+    ...(ON_SERVER ? [] : [{ id: "auto" as const, label: "Install updates automatically (downloaded in the background, installed when you restart)" }]),
+    { id: "tell", label: ON_SERVER ? "Tell me when there is a newer version" : "Only tell me when there is a newer version; I decide when to install it" },
+    { id: "off", label: "Don't look for updates" },
+  ];
+  const found =
+    !status || status.state === "unknown" || status.state === "off"
+      ? null
+      : status.state === "current"
+        ? "This is the latest version."
+        : status.state === "ready"
+          ? `Version ${status.latest} is ready: restart to install it.`
+          : status.state === "downloading"
+            ? `Version ${status.latest} is downloading…`
+            : `Version ${status.latest} is available.`;
+  return (
+    <fieldset data-section="updates">
+      <legend>Updates</legend>
+      <div role="radiogroup" aria-label="Updates" className="radio-list">
+        {options.map((o) => (
+          <label key={o.id} className="check">
+            <input type="radio" name="updates" value={o.id} checked={mode === o.id} onChange={() => onMode(o.id)} />
+            <span>{o.label}</span>
+          </label>
+        ))}
+      </div>
+      <div className="update-check small" data-update-state={status?.state}>
+        <span className="muted">
+          {status?.current ? `This is version ${status.current}. ` : ""}
+          {found ?? (mode === "off" ? "Halo Catalog isn't looking for updates." : "Not checked yet.")}
+          {status?.checkedAt ? ` Checked ${new Date(status.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.` : ""}
+        </span>
+        <button type="button" className="btn btn-ghost btn-small" data-action="check-update" disabled={checking} onClick={check}>
+          {checking ? "Checking…" : "Check now"}
+        </button>
+      </div>
+      <small className="hint">Looking for a version asks GitHub once a day. Nothing about this Mac is sent.</small>
+    </fieldset>
   );
 }

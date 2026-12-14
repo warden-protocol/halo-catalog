@@ -682,6 +682,16 @@ async function main() {
     assert.equal((await w.check()).state, "off");
     assert.equal(asked, before);
     assert.equal(w.status().url, null);
+    // "Check now" still looks while the daily look is off, and its answer stands; the next daily look is off again.
+    answer = { tag_name: "v0.0.18", html_url: "https://github.com/warden-protocol/halo-catalog/releases/tag/v0.0.18" };
+    const byHand = await w.check(true);
+    assert.deepEqual([byHand.state, byHand.latest, asked], ["available", "0.0.18", before + 1]);
+    assert.equal(w.status().state, "available");
+    assert.equal((await w.check()).state, "off");
+    // Automatic updates: on unless switched off, and kept through a save.
+    assert.equal(DEFAULT_SETTINGS.autoInstallUpdates, true);
+    assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, autoInstallUpdates: false }).settings.autoInstallUpdates, false);
+    assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, autoInstallUpdates: "yes" as unknown as boolean }).settings.autoInstallUpdates, true);
   });
 
   await check("wallet: a pasted private key or recovery phrase is read, and a bad one is refused without repeating it", () => {

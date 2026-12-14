@@ -217,7 +217,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   registerHandlers((channel, fn) => handlers.set(channel, fn), core, settings, wallet, tokens, {
-    updates: { status: () => updates.status(), check: () => updates.check() },
+    updates: { status: () => updates.status(), check: () => updates.check(true) },
     version: () => VERSION,
     chooseFolder,
     confirm: (message, detail, button) => confirm(message, detail, button),
@@ -234,7 +234,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
   void core.applySpeedLimits();
   void wallet.signer().catch((err: Error) => log(`wallet: ${err.message}`));
-  core.restore(settings.get().shared);
+  void core.restore(settings.get().shared);
 
   const server = createServer((req, res) => {
     route(req, res).catch((err: unknown) => {

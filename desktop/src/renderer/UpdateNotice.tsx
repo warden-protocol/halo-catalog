@@ -5,8 +5,9 @@ import { api, errorText, ON_SERVER } from "./ui.js";
 const DISMISSED_KEY = "halo-models.update-dismissed";
 
 /**
- * A newer version, said once at the top of the app. The Mac app fetches it by itself and offers
- * to restart; the server build can only point at the release, because a container is replaced.
+ * A newer version, said once at the top of the app. The Mac app fetches it (by itself, or when
+ * "Install it" is pressed if automatic updates are off) and offers to restart; the server build
+ * can only point at the release, because a container is replaced.
  * Hiding it lasts until the next version.
  */
 export function UpdateNotice() {
@@ -65,9 +66,14 @@ export function UpdateNotice() {
               See the release
             </a>
           ) : (
-            <button type="button" className="btn btn-small" onClick={() => void api().openRelease().catch((e) => setError(errorText(e)))}>
-              Download
-            </button>
+            <>
+              <button type="button" className="btn btn-small" data-action="download-update" onClick={() => void api().downloadUpdate().catch((e) => setError(errorText(e)))}>
+                Install it
+              </button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void api().openRelease().catch((e) => setError(errorText(e)))}>
+                What's new
+              </button>
+            </>
           ))}
         {s.state !== "ready" && (
           <button type="button" className="btn btn-ghost btn-small" onClick={hide}>

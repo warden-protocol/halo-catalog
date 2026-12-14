@@ -65,6 +65,7 @@ export const DEFAULT_SETTINGS: Settings = {
   trusted: parseTrustedList(pick(process.env.HALO_MODELS_TRUSTED, built.trusted, "")),
   dht: process.env.HALO_MODELS_DHT !== "0",
   checkForUpdates: process.env.HALO_CATALOG_UPDATE_CHECK !== "0",
+  autoInstallUpdates: true,
   downloadLimit: 0,
   uploadLimit: 0,
 };
@@ -194,6 +195,7 @@ export function validateSettings(input: unknown): Settings {
     trusted: validateTrusted(s.trusted),
     dht: s.dht !== false,
     checkForUpdates: s.checkForUpdates !== false,
+    autoInstallUpdates: s.autoInstallUpdates !== false,
     downloadLimit: validLimit(s.downloadLimit, "download"),
     uploadLimit: validLimit(s.uploadLimit, "upload"),
     dismissedTrusted: Array.isArray(s.dismissedTrusted) ? s.dismissedTrusted.filter((a): a is string => typeof a === "string" && isAddress(a)).slice(0, MAX_TRUSTED).map((a) => getAddress(a)) : [],
@@ -233,6 +235,7 @@ const FIELD_LABELS: Record<keyof Settings, string> = {
   trusted: "trusted publishers",
   dht: "DHT",
   checkForUpdates: "update check",
+  autoInstallUpdates: "automatic updates",
   downloadLimit: "download limit",
   uploadLimit: "upload limit",
   dismissedTrusted: "removed built-in publishers",

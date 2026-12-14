@@ -35,6 +35,8 @@ export interface Settings {
   dht: boolean;
   /** Look for a newer version once a day. */
   checkForUpdates: boolean;
+  /** Mac app: download a newer version by itself and install it on the next restart. Off: only say there is one. */
+  autoInstallUpdates: boolean;
   /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
   downloadLimit: number;
   uploadLimit: number;
@@ -856,6 +858,8 @@ export interface HaloModelsApi {
   updateStatus(): Promise<UpdateStatus>;
   /** Look for a newer version now. */
   checkUpdate(): Promise<UpdateStatus>;
+  /** Mac app, when a newer version is known: fetch it now (it then offers to restart). */
+  downloadUpdate(): Promise<void>;
   /** Mac app, when an update is ready: restart into it. */
   installUpdate(): Promise<void>;
   /** Open the new version's release page. */
@@ -943,6 +947,7 @@ export const IPC = {
   clearDownloads: "hm:clear-downloads",
   updateStatus: "hm:update-status",
   checkUpdate: "hm:check-update",
+  downloadUpdate: "hm:download-update",
   installUpdate: "hm:install-update",
   openRelease: "hm:open-release",
   updateEvent: "hm:update-event",
