@@ -132,6 +132,13 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     return { address: r.to, keychainProtected: wallet.keychainProtected() };
   });
   handle(IPC.listModels, () => core.listModels());
+  handle(IPC.setSharingPaused, async (paused) => {
+    if (typeof paused !== "boolean") throw new Error("Bad request");
+    const current = settings.get();
+    if (current.sharingPaused !== paused) await settings.save({ ...current, sharingPaused: paused });
+    await core.applySharingPause();
+    return core.listModels();
+  });
   handle(IPC.storage, () => core.storage());
   handle(IPC.removeModel, async (id) => {
     if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Bad request");

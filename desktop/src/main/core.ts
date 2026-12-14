@@ -2282,6 +2282,12 @@ export class Core {
   private async startSharing(id: string, retry = false): Promise<void> {
     const real = this.indexer();
     if (!real) return;
+    // Paused: the model stays switched on and waits. Nothing is checked, linked or uploaded until sharing is resumed.
+    if (this.opts.settings().sharingPaused) {
+      this.cancelShareRetry(id);
+      this.setShareState(id, { state: "paused", message: null, infohashes: [], retrying: false });
+      return;
+    }
     // A try the person asked for starts the waiting times over; an automatic one keeps counting.
     if (!retry) this.cancelShareRetry(id);
     await this.ownListingsLoaded;
@@ -2602,9 +2608,34 @@ export class Core {
     return null;
   }
 
-  sharingSummary(): { models: number; peers: number } {
+  sharingSummary(): { models: number; peers: number; paused: boolean } {
     const models = [...this.shares.values()].filter((s) => s.state === "sharing").length;
-    return { models, peers: this.engineStats().peers };
+    return { models, peers: this.engineStats().peers, paused: this.opts.settings().sharingPaused === true };
+  }
+
+  /**
+   * Bring sharing in line with the pause switch (Settings.sharingPaused). Pausing takes every
+   * shared file out of the engine, so uploads stop at once and no seed claim is sent; the models
+   * stay switched on. Resuming starts them again, one at a time.
+   */
+  async applySharingPause(): Promise<void> {
+    if (this.opts.settings().sharingPaused) {
+      for (const [name, entry] of [...this.shares]) {
+        if (entry.state === "off" || entry.state === "paused" || entry.state === "publishing" || entry.state === "checking") continue;
+        this.cancelShareRetry(name);
+        if (this.engine) for (const h of entry.infohashes) await this.engine.remove(h).catch(() => {});
+        this.shares.set(name, { ...entry, state: "paused", message: null, infohashes: [], retrying: false });
+      }
+      this.opts.onModelsChanged();
+      return;
+    }
+    const waiting = [...this.shares].filter(([, e]) => e.state === "paused").map(([name]) => name);
+    if (!this.indexer()) {
+      // Nothing to start against: say so, don't leave them reading "paused".
+      for (const name of waiting) this.setShareState(name, { state: "error", message: "No indexer is set, so sharing can't start. Add one in Settings." });
+      return;
+    }
+    await this.restore(waiting);
   }
 
   /** Upload/peer counters, when the engine exposes them (duck-typed: not part of TorrentEngine yet). */
@@ -3515,6 +3546,7 @@ export class Core {
     const stats = this.engineStats();
     await this.samplePeers();
     const live = [...this.peerLog.values()].filter((p) => p.connected);
+    const sharingPaused = this.opts.settings().sharingPaused === true;
     const seeding = [...this.shares.entries()].map(([name, s]) => ({
       name,
       filesId: s.filesId,
@@ -3550,6 +3582,7 @@ export class Core {
         });
     }
     return {
+      sharingPaused,
       seeding,
       notCounted: this.notCountedReason(),
       peers: this.peerRows(),

@@ -33,6 +33,8 @@ export interface Settings {
   resetOnLoad?: string[];
   /** Find peers through the BitTorrent DHT too (built-in engine), so downloads work without indexers. */
   dht: boolean;
+  /** All sharing is paused: the models stay switched on, nothing is uploaded, and this app isn't counted as a seeder meanwhile. */
+  sharingPaused: boolean;
   /** Look for a newer version once a day. */
   checkForUpdates: boolean;
   /** Mac app: download a newer version by itself and install it on the next restart. Off: only say there is one. */
@@ -113,6 +115,8 @@ export type ShareState =
   | "publishing"
   | "starting"
   | "sharing"
+  /** Switched on, but all sharing is paused (Settings.sharingPaused): nothing is uploaded until it is resumed. */
+  | "paused"
   | "error";
 
 export type ModelSource = "ollama" | "folder" | "huggingface";
@@ -812,6 +816,8 @@ export interface Reachability {
 }
 
 export interface Activity {
+  /** All sharing is paused (see Settings.sharingPaused). */
+  sharingPaused: boolean;
   seeding: SeedingRow[];
   /** Why sharing from here isn't counted as a seeder in the catalog (files are still served), or null. */
   notCounted?: string | null;
@@ -852,6 +858,8 @@ export interface HaloModelsApi {
   /** Use a wallet the person already has (a private key or a recovery phrase) in place of this app's. Asks first. */
   replaceWallet(secret: string): Promise<WalletInfo>;
   listModels(): Promise<LocalModel[]>;
+  /** Pause or resume all sharing. Models stay switched on; while paused nothing is uploaded. Remembered across restarts. */
+  setSharingPaused(paused: boolean): Promise<LocalModel[]>;
   /** The size of the library and the room left on the disks it is on. */
   storage(): Promise<StorageView>;
   /**
@@ -972,6 +980,7 @@ export const IPC = {
   showBackup: "hm:show-backup",
   replaceWallet: "hm:replace-wallet",
   listModels: "hm:list-models",
+  setSharingPaused: "hm:set-sharing-paused",
   storage: "hm:storage",
   removeModel: "hm:remove-model",
   setShare: "hm:set-share",
