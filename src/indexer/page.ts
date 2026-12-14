@@ -55,6 +55,9 @@ header.top{border-bottom:1px solid var(--line)}
 .brand h1{margin:0;font:800 26px/1.1 var(--display);font-stretch:125%;letter-spacing:-.01em}
 .brand .subtitle{display:block;margin-top:3px;font:500 12px/1.2 var(--mono);color:var(--muted)}
 .intro[hidden]{display:none}
+.how summary{cursor:pointer;width:fit-content;color:var(--slate);font-size:13.5px}
+.how[open] summary{margin-bottom:8px}
+.how .about-indexer{margin-top:12px}
 .intro{display:grid;gap:12px;max-width:880px;padding:6px 0 20px}
 .intro h2{margin:0;font:700 19px/1.3 var(--display);font-stretch:110%;letter-spacing:-.005em;text-wrap:balance;color:var(--ink)}
 .lede{margin:0;color:var(--slate);max-width:72ch;font-size:15px;line-height:1.55}
@@ -1032,17 +1035,20 @@ const HTML = `<!doctype html>
 <div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Halo Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
 <section class="intro" aria-labelledby="intro-title">
 <h2 id="intro-title">An open catalog of open-weight models, kept by the people who use them</h2>
-<p class="lede">Halo Catalog records open-weight AI models on Base and shares the files peer to peer. A listing can't be quietly removed, every file can be checked byte for byte, and the files stay available while someone seeds them or the source a listing names is online.</p>
-<ul class="pillars">
-<li><b>Hard to take down.</b> The listings live on-chain: no company can delete one or switch the catalog off. Rebuilding the catalog from Base needs an RPC that serves its history, or a snapshot from another indexer. The files themselves stay available only while someone seeds them or the named source is online.</li>
-<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and, when a listing names a source on Hugging Face, ModelScope or the Ollama library, against that source. A match means identical to the named source. It is not a safety review.</li>
-<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
-</ul>
+<p class="lede">Open-weight AI models, recorded on Base and shared peer to peer. A listing can't be quietly removed, and every file can be checked byte for byte.</p>
 <div class="cta">
 <a class="btn-get" href="https://github.com/warden-protocol/halo-catalog" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
 <span class="cta-note">macOS app, and a Docker image for Linux servers. Linux and Windows apps are planned.</span>
 </div>
+<details class="how">
+<summary>How it works</summary>
+<ul class="pillars">
+<li><b>Hard to take down.</b> The listings live on-chain: no company can delete one or switch the catalog off. Rebuilding the catalog from Base needs an RPC that serves its history, or a snapshot from another indexer. The files themselves stay available only while someone seeds them or the source a listing names is online.</li>
+<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and, when a listing names a source on Hugging Face, ModelScope or the Ollama library, against that source. A match means identical to the named source. It is not a safety review.</li>
+<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
+</ul>
 <p class="about-indexer">Anyone can run an indexer; this is one. It reads the catalog from Base, checks signatures and the sources listings name, and lists what it finds. It hosts no model files: it provides magnet links and .torrent files, and downloads come from other people's apps or straight from the named source.</p>
+</details>
 </section>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>
