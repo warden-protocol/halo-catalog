@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
+import { matchesOrigin, type CatalogItem, type CatalogResult, type DownloadStatus, type OriginFilter } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
-import { api, Empty, errorText, HashChip, ModelLogo, Notice, Progress, thisDevice } from "../ui.js";
+import { api, BrandIcon, Empty, errorText, HashChip, ModelLogo, Notice, Progress, thisDevice } from "../ui.js";
 import { familyLabel, modelBrand } from "../../shared/brands.js";
 import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
@@ -46,6 +46,7 @@ export function DiscoverScreen({
   const [fitsOnly, setFitsOnly] = useState(false);
   const [terms, setTerms] = useState<CatalogItem["licenseTerms"] | "any">("any");
   const [family, setFamily] = useState("any");
+  const [origin, setOrigin] = useState<OriginFilter>("any");
   // Open by default: the Catalog hides nothing. Unverified models ask before they download.
   const [unverifiedOpen, setUnverifiedOpen] = useState(true);
   const [result, setResult] = useState<CatalogResult | null>(null);
@@ -148,6 +149,8 @@ export function DiscoverScreen({
 
   // The families that are actually in the catalog, most listings first.
   const familyOf = (i: CatalogItem) => modelBrand(i.name, i.upstream);
+  // Whose model: only said of a listing whose files were found identical to the source it names.
+  const originOf = (i: CatalogItem) => (i.trust.kind === "matches-source" ? (i.trust.standing ?? null) : null);
   const familyCount = new Map<string, { label: string; n: number }>();
   for (const i of result?.items ?? []) {
     const b = familyOf(i);
@@ -156,14 +159,15 @@ export function DiscoverScreen({
   const families = [...familyCount].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
   const shown = sortItems(
     (result?.items ?? []).filter(
-      (i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms) && (family === "any" || familyOf(i)?.id === family),
+      (i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms) && (family === "any" || familyOf(i)?.id === family) &&
+        (origin === "any" || (originOf(i) !== null && matchesOrigin(originOf(i)!, origin))),
     ),
     sort,
   );
   const verified = shown.filter((i) => i.verified);
   const others = shown.filter((i) => !i.verified);
   const hidden = (result?.items.length ?? 0) - shown.length;
-  const filtered = format !== "all" || fitsOnly || terms !== "any" || family !== "any";
+  const filtered = format !== "all" || fitsOnly || terms !== "any" || family !== "any" || origin !== "any";
 
   return (
     <section className="screen screen-wide" id="discover">
@@ -192,6 +196,43 @@ export function DiscoverScreen({
               </button>
             ))}
           </div>
+          <div
+            className="segmented"
+            role="radiogroup"
+            aria-label="Whose model"
+            data-filter="origin"
+            title="Said only of a listing whose files match the source it names. Originals: published under the lab's own account. Quantized: a smaller version of somebody else's model, as the source states it, or from a well-known converter."
+          >
+            {(["any", "original", "quantized"] as const).map((o) => (
+              <button key={o} type="button" role="radio" aria-checked={origin === o} data-origin={o} className={origin === o ? "on" : ""} onClick={() => setOrigin(o)}>
+                {o === "any" ? "From anyone" : o === "original" ? "Originals" : "Quantized"}
+              </button>
+            ))}
+          </div>
+        </div>
+        {families.length > 1 && (
+          <div className="segmented family-filter" role="radiogroup" aria-label="Model family" data-filter="family" title="Read from each model's name.">
+            <button type="button" role="radio" aria-checked={family === "any"} data-family="" className={family === "any" ? "on" : ""} onClick={() => setFamily("any")}>
+              All families
+            </button>
+            {families.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                role="radio"
+                aria-checked={family === f.id}
+                data-family={f.id}
+                className={family === f.id ? "on" : ""}
+                title={`${f.label}: ${f.n} listing${f.n === 1 ? "" : "s"}`}
+                onClick={() => setFamily(family === f.id ? "any" : f.id)}
+              >
+                <BrandIcon brand={{ id: f.id, label: f.label }} title={f.label} />
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="filter-row">
           <label className="check filter-check">
             <input type="checkbox" checked={verifiedOnly} data-filter="verified" onChange={(e) => setVerifiedOnly(e.target.checked)} />
             Verified only
@@ -210,19 +251,6 @@ export function DiscoverScreen({
               <option value="unknown">Not recognised</option>
             </select>
           </label>
-          {families.length > 1 && (
-            <label className="sort" title="Read from each model's name.">
-              <span className="muted small">Family</span>
-              <select value={families.some((f) => f.id === family) ? family : "any"} aria-label="Model family" data-filter="family" onChange={(e) => setFamily(e.target.value)}>
-                <option value="any">Any</option>
-                {families.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label} ({f.n})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
           <label className="sort">
             <span className="muted small">Sort</span>
             <select value={sort} aria-label="Sort" data-filter="sort" onChange={(e) => setSort(e.target.value as Sort)}>

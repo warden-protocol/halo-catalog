@@ -209,6 +209,18 @@ async function catalogScreens(wc, js) {
   await pickLicence("conditions");
   await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 1"), "licence filter keeps what matches");
   await pickLicence("any");
+  // Whose model, as in Get a model: said only of a listing that matches its source, which neither test listing does.
+  await click(js, "[data-origin=original]");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 0"), "Originals hides listings not checked against their source");
+  await click(js, "[data-origin=any]");
+  await waitFor(() => js("document.querySelectorAll('#discover .model-row').length === 1"), "From anyone shows them again");
+  // Families are buttons with logos, as in Get a model, when the catalog has more than one.
+  if (await js("!!document.querySelector('#discover [data-filter=family]')")) {
+    assert.ok(await js("document.querySelectorAll('#discover [data-filter=family] [data-family] .brand-icon').length >= 2"), "each family has its logo");
+    await js("document.querySelector('#discover [data-filter=family] [data-family]:not([data-family=\"\"])').click()");
+    await waitFor(() => js("document.querySelector('#discover [data-filter=family] [aria-checked=true]').dataset.family !== ''"), "a family picked");
+    await click(js, "#discover [data-filter=family] [data-family='']");
+  }
   await shot(wc, "catalog-list.png");
 
   // The model page: header, tabs, the use panel; back keeps the filters.
