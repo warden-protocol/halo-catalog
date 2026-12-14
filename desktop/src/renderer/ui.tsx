@@ -132,6 +132,8 @@ const ICON_PATHS = {
   play: ["M8.5 5.5v13l10-6.5z"],
   close: ["M6.5 6.5l11 11", "M17.5 6.5l-11 11"],
   trash: ["M4.5 7h15", "M9.5 7V4.5h5V7", "M6.5 7l1 12.5h9l1-12.5", "M10 11v5.5", "M14 11v5.5"],
+  check: ["M5 12.5l4.5 4.5L19 7.5"],
+  alert: ["M12 3.5l9 16h-18z", "M12 10v4", "M12 17v.01"],
 } as const;
 
 /** Small drawn icons, one stroke weight, coloured by the text around them. */
