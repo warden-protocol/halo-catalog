@@ -1,7 +1,7 @@
 import type { PeerRow } from "../../shared/api.js";
 import { ReachPanel } from "../reach.js";
 import { formatRate, isActive, useDownloads } from "../transfers.js";
-import { api, formatBytes, Icon, Notice, timeAgo, usePoll, thisDevice } from "../ui.js";
+import { api, formatBytes, Icon, Notice, PauseSharingButton, timeAgo, usePoll, thisDevice } from "../ui.js";
 import { DownloadRow, NetPanel } from "./Downloads.js";
 
 function peerDoing(p: PeerRow): string {
@@ -34,7 +34,7 @@ function ShareSpeeds({ up, down }: { up: number | null; down: number | null }) {
  * being shared, what finished, and how the spot checks went.
  */
 export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: () => void; onOpenModel?: (filesId: string) => void }) {
-  const { data, error } = usePoll(() => api().activity(), 5000);
+  const { data, error, reload } = usePoll(() => api().activity(), 5000);
   const { list, clear } = useDownloads();
   const active = list.filter(isActive);
   // Stopped before the end, with data on disk: listed apart until resumed or removed.
@@ -89,7 +89,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
           <h3 className="section-title" data-section="unfinished">
             Unfinished · {unfinished.length}
           </h3>
-          <p className="muted small">These stopped before the end. Resume carries on from what is already downloaded; Remove deletes it.</p>
+          <p className="muted small">These stopped before the end. Resume carries on from what is already downloaded; Cancel deletes it.</p>
           <ul className="list">
             {unfinished.map((d) => (
               <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} />
@@ -98,9 +98,13 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
         </>
       )}
 
-      <h3 className="section-title" data-section="sharing">
-        Sharing{sharing > 0 ? ` · ${sharing} model${sharing === 1 ? "" : "s"}` : ""}
-      </h3>
+      <div className="section-row">
+        <h3 className="section-title" data-section="sharing">
+          Sharing{data?.sharingPaused ? " · paused" : sharing > 0 ? ` · ${sharing} model${sharing === 1 ? "" : "s"}` : ""}
+        </h3>
+        {data && data.seeding.length > 0 && <PauseSharingButton paused={data.sharingPaused} onDone={reload} />}
+      </div>
+      {data?.sharingPaused && <p className="muted small">Nothing is being uploaded. Your models stay switched on and start again when you resume.</p>}
       {data && data.seeding.length === 0 && <p className="muted small">Not sharing anything yet. Switch on a model in My models.</p>}
       <ul className="list">
         {data?.seeding.map((s) => (
@@ -108,7 +112,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
             <div className="row-main">
               <div className="row-title">
                 <span className="model-name">{s.name}</span>
-                <span className={`pill ${s.state === "sharing" ? "pill-teal" : ""}`}>{s.state === "sharing" ? "Sharing" : s.state}</span>
+                <span className={`pill ${s.state === "sharing" ? "pill-teal" : ""}`}>{s.state === "sharing" ? "Sharing" : s.state === "paused" ? "Paused" : s.state}</span>
                 <ShareSpeeds up={s.state === "sharing" ? (s.uploadSpeed ?? 0) : null} down={downSpeed(s.filesId)} />
               </div>
               <div className="row-sub muted">

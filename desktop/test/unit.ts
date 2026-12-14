@@ -698,6 +698,46 @@ async function main() {
     }
   });
 
+  await check("pause sharing: switched-on models wait, nothing is uploaded or announced, and it is remembered", async () => {
+    const sp: Settings = { ...settings, sharingPaused: false, indexers: ["http://127.0.0.1:9"] };
+    let changes = 0;
+    const cp = new Core({ dataDir: join(work, "pause-data"), settings: () => sp, signer: async () => wallet, onModelsChanged: () => void changes++, onDownload: () => {}, log: () => {} });
+    type Entry = { state: string; message: string | null; filesId: string | null; infohashes: string[] };
+    const shares = (cp as unknown as { shares: Map<string, Entry> }).shares;
+    const removed: string[] = [];
+    (cp as unknown as { engine: unknown }).engine = { remove: async (h: string) => void removed.push(h), stats: () => [], stop: async () => {}, endpoint: () => null, peers: () => [] };
+    try {
+      shares.set("a:latest", { state: "sharing", message: null, filesId: "0x" + "1".repeat(64), infohashes: ["aa", "bb"] });
+      shares.set("b:latest", { state: "error", message: "try later", filesId: null, infohashes: [] });
+      shares.set("c:latest", { state: "off", message: null, filesId: null, infohashes: [] });
+      assert.deepEqual(cp.sharingSummary(), { models: 1, peers: 0, paused: false });
+      // Pause: every file leaves the engine at once; the models stay on, as "paused"; one switched off stays off.
+      sp.sharingPaused = true;
+      await cp.applySharingPause();
+      assert.deepEqual(removed, ["aa", "bb"]);
+      assert.deepEqual([...shares].map(([n, e]) => [n, e.state, e.infohashes.length]), [["a:latest", "paused", 0], ["b:latest", "paused", 0], ["c:latest", "off", 0]]);
+      assert.deepEqual(cp.sharingSummary(), { models: 0, peers: 0, paused: true });
+      assert.equal((await cp.activity(wallet.address)).sharingPaused, true);
+      assert.ok(changes > 0);
+      // Switching another model on while paused (or starting the app paused) doesn't start it: it waits too, without touching the network.
+      await cp.restore(["d:latest"]);
+      assert.equal(shares.get("d:latest")!.state, "paused");
+      // Resume with no indexer to start against: said plainly, not left reading "paused".
+      sp.sharingPaused = false;
+      sp.indexers = [];
+      await cp.applySharingPause();
+      assert.deepEqual([shares.get("a:latest")!.state, /No indexer is set/.test(shares.get("a:latest")!.message ?? "")], ["error", true]);
+      assert.equal(shares.get("c:latest")!.state, "off");
+      // The setting itself: off unless switched on, and kept through a save.
+      assert.equal(DEFAULT_SETTINGS.sharingPaused, false);
+      assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, sharingPaused: true }).settings.sharingPaused, true);
+      assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, sharingPaused: "yes" as unknown as boolean }).settings.sharingPaused, false);
+    } finally {
+      (cp as unknown as { engine: unknown }).engine = null;
+      await cp.stop();
+    }
+  });
+
   await check("unfinished downloads: partial data with no record is found, listed, and removed with its data", async () => {
     const { mkdirSync } = await import("node:fs");
     const data = join(work, "data-unfinished");

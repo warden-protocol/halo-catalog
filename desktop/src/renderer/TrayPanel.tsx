@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Activity, SeedingRow, TransferSample } from "../shared/api.js";
 import { HaloMark } from "./screens/Downloads.js";
 import { formatRate, HISTORY_SECONDS, useTransferStats } from "./transfers.js";
-import { api, formatBytes, Icon, ModelLogo } from "./ui.js";
+import { api, formatBytes, Icon, ModelLogo, PauseSharingButton } from "./ui.js";
 
 /**
  * The panel under the menu bar icon: what is going out and coming in right now, the last 90
@@ -34,9 +34,10 @@ export function TrayPanel() {
         <div className="tray-title">
           <strong>Halo Catalog</strong>
           <span className="tray-status" data-tray-status>
-            {activity === null ? "Starting…" : sharing.length === 0 ? "Not sharing" : `Sharing ${sharing.length} model${sharing.length === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`}
+            {activity === null ? "Starting…" : activity.sharingPaused ? "Sharing paused" : sharing.length === 0 ? "Not sharing" : `Sharing ${sharing.length} model${sharing.length === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`}
           </span>
         </div>
+        {activity && activity.seeding.length > 0 && <PauseSharingButton paused={activity.sharingPaused} iconOnly onDone={() => void api().activity().then(setActivity, () => {})} />}
       </header>
 
       <div className="tray-rates">
@@ -58,7 +59,7 @@ export function TrayPanel() {
           {activity && <span title="Sent to other people since the app started">{formatBytes(activity.uploadedTotal)} sent</span>}
         </div>
         {rows.length === 0 ? (
-          <p className="tray-empty">{activity === null ? "…" : "Nothing is being shared. Switch a model on in My models."}</p>
+          <p className="tray-empty">{activity === null ? "…" : activity.sharingPaused ? "Paused. Nothing is being uploaded." : "Nothing is being shared. Switch a model on in My models."}</p>
         ) : (
           <ul className="tray-list">
             {rows.map((r) => (

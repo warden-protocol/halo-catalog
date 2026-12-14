@@ -413,6 +413,24 @@ async function main() {
     if (!pts.seeding.some((s) => s.uploaded > 0)) throw new Error("no shared model shows what it uploaded");
     if (!(a.transferStats().uploadedTotal > 0)) throw new Error("the speed panel's shared total stayed at 0");
     console.log(`Core A activity: uploaded ${pts.uploadedTotal} bytes`);
+
+    // Pause sharing: every shared model waits, nothing is in the engine; resume brings them back to sharing.
+    const sharingBefore = pts.seeding.filter((x) => x.state === "sharing").map((x) => x.name).sort();
+    if (!sharingBefore.length) throw new Error("Core A should be sharing something before the pause");
+    settingsA.sharingPaused = true;
+    await a.applySharingPause();
+    const pausedAct = await a.activity(new Wallet(ANVIL_KEYS[1]!).address);
+    if (!pausedAct.sharingPaused || pausedAct.seeding.some((x) => x.state === "sharing") || pausedAct.seeding.some((x) => x.blobs > 0)) throw new Error(`paused, but still sharing: ${JSON.stringify(pausedAct.seeding)}`);
+    if (a.sharingSummary().models !== 0 || !a.sharingSummary().paused) throw new Error("the summary should say paused");
+    if ((await a.listModels()).filter((m) => m.shareState === "paused").length !== sharingBefore.length) throw new Error("the models should read paused, still switched on");
+    settingsA.sharingPaused = false;
+    await a.applySharingPause();
+    const resumed = await waitFor(async () => {
+      const act = await a.activity(new Wallet(ANVIL_KEYS[1]!).address);
+      return act.seeding.filter((x) => x.state === "sharing").length === sharingBefore.length ? act : null;
+    }, "sharing again after resume", 60_000);
+    if (resumed.sharingPaused || resumed.seeding.filter((x) => x.state === "sharing").some((x) => x.blobs === 0)) throw new Error("resumed, but nothing is back in the engine");
+    console.log(`Core A: paused and resumed sharing ${sharingBefore.length} model(s)`);
     await a.stop();
     console.log("E2E OK");
   } finally {

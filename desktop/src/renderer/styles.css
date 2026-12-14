@@ -3314,3 +3314,32 @@ code {
   gap: 6px;
   flex: none;
 }
+
+/* Pausing all sharing. */
+.btn.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn.with-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+.paused-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-control);
+  background: var(--mist);
+  font-size: 13.5px;
+}
+.tray-head .icon-btn {
+  margin-left: auto;
+  background: transparent;
+  border-color: var(--tray-line);
+  color: var(--tray-ink);
+}

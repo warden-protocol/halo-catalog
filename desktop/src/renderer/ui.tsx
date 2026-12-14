@@ -213,3 +213,32 @@ export function HashChip({ label, value, title }: { label: string; value: string
     </span>
   );
 }
+
+/**
+ * Pause or resume all sharing (uploads). The models stay switched on; while paused nothing is
+ * uploaded. The same button is on Activity, My models and the menu bar panel.
+ */
+export function PauseSharingButton({ paused, onDone, iconOnly }: { paused: boolean; onDone?: () => void; iconOnly?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const label = paused ? "Resume sharing" : "Pause sharing";
+  return (
+    <button
+      type="button"
+      className={iconOnly ? "icon-btn" : "btn btn-ghost btn-small with-icon"}
+      data-action={paused ? "resume-sharing" : "pause-sharing"}
+      aria-label={label}
+      title={paused ? "Start uploading again" : "Stop uploading for now. Your models stay switched on."}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void api()
+          .setSharingPaused(!paused)
+          .then(() => onDone?.(), () => {})
+          .finally(() => setBusy(false));
+      }}
+    >
+      <Icon name={paused ? "play" : "pause"} />
+      {!iconOnly && label}
+    </button>
+  );
+}

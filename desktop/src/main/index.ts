@@ -151,14 +151,18 @@ async function main() {
 
   function updateTray() {
     if (!tray) return;
-    const { models, peers } = core.sharingSummary();
-    const label = models === 0 ? "Not sharing" : `Sharing ${models} model${models === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`;
+    const { models, peers, paused } = core.sharingSummary();
+    const label = paused ? "Sharing paused" : models === 0 ? "Not sharing" : `Sharing ${models} model${models === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`;
     tray.setToolTip(`${PRODUCT_NAME} — ${label}`);
     // The plain menu stays on right-click; a click opens the panel.
     trayMenu = Menu.buildFromTemplate([
       { label, enabled: false },
       { type: "separator" },
       { label: `Open ${PRODUCT_NAME}`, click: () => showWindow() },
+      {
+        label: paused ? "Resume sharing" : "Pause sharing",
+        click: () => void settings.save({ ...settings.get(), sharingPaused: !paused }).then(() => core.applySharingPause()).then(updateTray, (e: Error) => console.error(`pause sharing: ${e.message}`)),
+      },
       { type: "separator" },
       { label: `Quit ${PRODUCT_NAME}`, click: () => app.quit() },
     ]);

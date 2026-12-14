@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // Comma-separated "0xaddress[:label]" (HALO_MODELS_TRUSTED at run time, HALO_MODELS_DEFAULT_TRUSTED at build time).
   trusted: parseTrustedList(pick(process.env.HALO_MODELS_TRUSTED, built.trusted, "")),
   dht: process.env.HALO_MODELS_DHT !== "0",
+  sharingPaused: false,
   checkForUpdates: process.env.HALO_CATALOG_UPDATE_CHECK !== "0",
   autoInstallUpdates: true,
   downloadLimit: 0,
@@ -194,6 +195,7 @@ export function validateSettings(input: unknown): Settings {
     downloadDir: validDownloadDir(s.downloadDir),
     trusted: validateTrusted(s.trusted),
     dht: s.dht !== false,
+    sharingPaused: s.sharingPaused === true,
     checkForUpdates: s.checkForUpdates !== false,
     autoInstallUpdates: s.autoInstallUpdates !== false,
     downloadLimit: validLimit(s.downloadLimit, "download"),
@@ -234,6 +236,7 @@ const FIELD_LABELS: Record<keyof Settings, string> = {
   downloadDir: "download folder",
   trusted: "trusted publishers",
   dht: "DHT",
+  sharingPaused: "paused sharing",
   checkForUpdates: "update check",
   autoInstallUpdates: "automatic updates",
   downloadLimit: "download limit",

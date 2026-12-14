@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type StorageView, type VerifyView, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle, ThisDevice, thisDevice, trayName } from "../ui.js";
+import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, PauseSharingButton, SourceLogo, Toggle, ThisDevice, thisDevice, trayName } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, StandingBadge, TxLink } from "./catalogParts.js";
@@ -126,6 +126,12 @@ export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: Ol
         )}
       </header>
       {error && <Notice tone="error">{error}</Notice>}
+      {models?.some((m) => m.shareState === "paused") && (
+        <div className="paused-bar" data-sharing-paused>
+          <span>Sharing is paused: nothing is being uploaded.</span>
+          <PauseSharingButton paused onDone={() => void api().listModels().then(setModels, () => {})} />
+        </div>
+      )}
       <ReachPanel reach={reach} compact />
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
@@ -476,6 +482,8 @@ function StatusLine({ m, onRetry }: { m: LocalModel; onRetry: () => void }) {
     case "off":
       if (m.inCatalog) return <span className="muted">Not shared. Already in the Catalog, so sharing it is free.</span>;
       return <span className="muted">{m.filesId ? "Not shared, and not in the Catalog yet. Sharing it publishes its listing first." : "Not shared. Switching it on checks the files first."}</span>;
+    case "paused":
+      return <span className="muted">Paused. It starts again when you resume sharing.</span>;
     case "sharing":
       return (
         <span className="ok">
