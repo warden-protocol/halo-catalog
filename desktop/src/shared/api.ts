@@ -166,6 +166,29 @@ export interface LocalModel {
   verifying?: string | null;
 }
 
+/**
+ * How much room the models take, disk by disk. A disk holds other things too, so each one says
+ * what the models use, what everything else uses, and what is free.
+ */
+export interface StorageView {
+  /** Bytes of model files on this machine, each file counted once (two models that share a file don't count it twice). */
+  libraryBytes: number;
+  disks: StorageDisk[];
+}
+
+export interface StorageDisk {
+  /** The volume's name when it has one ("Samsung T7"); null for the startup disk or when unknown. */
+  volume: string | null;
+  /** A model folder on it, for display ("~/Halo/Catalog"). */
+  path: string;
+  total: number;
+  free: number;
+  /** Bytes of model files on this disk. */
+  models: number;
+  /** Everything else on it: total minus free minus models. */
+  other: number;
+}
+
 /** What deleting a local model would do: shown to the person before anything is removed. */
 export interface ModelRemovalView {
   id: string;
@@ -825,6 +848,8 @@ export interface HaloModelsApi {
   /** Use a wallet the person already has (a private key or a recovery phrase) in place of this app's. Asks first. */
   replaceWallet(secret: string): Promise<WalletInfo>;
   listModels(): Promise<LocalModel[]>;
+  /** The size of the library and the room left on the disks it is on. */
+  storage(): Promise<StorageView>;
   /**
    * Delete a local model: stop sharing it and remove its files from this machine (to the Trash on
    * a Mac, for good on a server). Asks the person first, in the main process. Returns the models left.
@@ -940,6 +965,7 @@ export const IPC = {
   showBackup: "hm:show-backup",
   replaceWallet: "hm:replace-wallet",
   listModels: "hm:list-models",
+  storage: "hm:storage",
   removeModel: "hm:remove-model",
   setShare: "hm:set-share",
   catalog: "hm:catalog",

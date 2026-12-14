@@ -132,6 +132,7 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     return { address: r.to, keychainProtected: wallet.keychainProtected() };
   });
   handle(IPC.listModels, () => core.listModels());
+  handle(IPC.storage, () => core.storage());
   handle(IPC.removeModel, async (id) => {
     if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Bad request");
     // The page can ask; what goes is worked out here, shown here, and only a person can say yes.

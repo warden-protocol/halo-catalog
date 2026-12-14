@@ -880,6 +880,38 @@ async function main() {
     }
   });
 
+  await check("storage: the library's size counts each file once, and a disk is models, everything else and free", async () => {
+    const folder = join(work, "storage-models");
+    const hub = join(work, "storage-hub");
+    mkdirSync(join(folder, "a"), { recursive: true });
+    const one = ggufBytes({ arch: "llama", vocab: 21, dataBytes: 50_000 });
+    const two = ggufBytes({ arch: "llama", vocab: 22, dataBytes: 30_000 });
+    writeFileSync(join(folder, "a", "one-Q4_K_M.gguf"), one);
+    // The same blob reached through two Hugging Face snapshots is one file on disk.
+    const repo = join(hub, "models--lab--Two-GGUF");
+    const sha = createHash("sha256").update(two).digest("hex");
+    mkdirSync(join(repo, "blobs"), { recursive: true });
+    writeFileSync(join(repo, "blobs", sha), two);
+    for (const c of ["a".repeat(40), "b".repeat(40)]) {
+      mkdirSync(join(repo, "snapshots", c), { recursive: true });
+      symlinkSync(`../../blobs/${sha}`, join(repo, "snapshots", c, "two-Q4_K_M.gguf"));
+    }
+    const ss: Settings = { ...settings, modelFolders: [folder, hub], downloadDir: join(work, "storage-downloads", "not", "made", "yet"), indexers: [] };
+    const cs = new Core({ dataDir: join(work, "storage-data"), settings: () => ss, signer: async () => wallet, onModelsChanged: () => {}, onDownload: () => {}, log: () => {} });
+    try {
+      const st = await cs.storage();
+      assert.equal(st.libraryBytes, one.length + two.length, "the shared blob is counted once");
+      assert.equal(st.disks.length, 1, "everything here is on one disk");
+      const d = st.disks[0]!;
+      assert.equal(d.models, st.libraryBytes);
+      assert.ok(d.total > d.free && d.free > 0 && d.other > 0, "a real disk: some of it is used by other things, some is free");
+      assert.equal(d.models + d.other + d.free, d.total, "the three parts make the whole disk");
+      assert.ok(!existsSync(ss.downloadDir), "looking at the disk doesn't create the download folder");
+    } finally {
+      await cs.stop();
+    }
+  });
+
   await check("wallet: a pasted private key or recovery phrase is read, and a bad one is refused without repeating it", () => {
     const key = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
     assert.equal(walletFromSecret(`0x${key}`).address, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");

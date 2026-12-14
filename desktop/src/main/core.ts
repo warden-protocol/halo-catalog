@@ -8,7 +8,7 @@
  */
 import { constants, existsSync } from "node:fs";
 import { writeFileAtomic } from "../../../src/atomic.js";
-import { access, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
@@ -132,6 +132,8 @@ import type {
   HfListingView,
   LocalModel,
   ModelRemovalView,
+  StorageDisk,
+  StorageView,
   PeerRow,
   OllamaStatus,
   Reachability,
@@ -2426,6 +2428,54 @@ export class Core {
       for (const h of entry.infohashes) if (!stillUsed.has(h)) await this.engine.remove(h).catch(() => {});
     }
     this.opts.onModelsChanged();
+  }
+
+  /**
+   * The size of the library and the room on the disks it is on. Every model file is counted once,
+   * by where its bytes really are: an Ollama layer two models share, or a Hugging Face cache file
+   * two snapshots link to, is one file. The disk the download folder is on is always listed, so
+   * the free space shows before there is any model.
+   */
+  async storage(): Promise<StorageView> {
+    const files = new Map<string, number>(); // real path → bytes
+    for (const m of await listLocalModels(this.root).catch(() => [])) {
+      const man = await readOllamaManifest(this.root, m.ref).then((r) => r.manifest, () => null);
+      for (const l of man ? [man.config, ...man.layers] : []) files.set(blobPath(this.root, l.digest), l.size);
+    }
+    const scan = await this.folderModels().catch(() => ({ models: [], repos: [] }));
+    for (const fm of scan.models) for (const f of fm.files) files.set(f.realPath, f.size);
+    for (const rm of scan.repos) for (const f of rm.files) files.set(f.realPath, f.size);
+
+    const disks = new Map<number, StorageDisk>();
+    const diskOf = async (path: string): Promise<StorageDisk | null> => {
+      const st = await stat(path).catch(() => null);
+      if (!st) return null;
+      let d = disks.get(st.dev);
+      if (!d) {
+        const fsInfo = await statfs(path).catch(() => null);
+        if (!fsInfo) return null;
+        const total = fsInfo.blocks * fsInfo.bsize;
+        const free = fsInfo.bavail * fsInfo.bsize;
+        const real = await realpath(path).catch(() => path);
+        d = { volume: /^\/Volumes\/([^/]+)/.exec(real)?.[1] ?? null, path: tilde(st.isDirectory() ? path : dirname(path)), total, free, models: 0, other: 0 };
+        disks.set(st.dev, d);
+      }
+      return d;
+    };
+    // The download folder's disk first: it is where new models land.
+    // (The folder may not exist yet: its nearest folder that does is on the same disk.)
+    let home = this.downloadDir();
+    while (!(await stat(home).catch(() => null)) && dirname(home) !== home) home = dirname(home);
+    await diskOf(home);
+    let libraryBytes = 0;
+    for (const [path, size] of files) {
+      const d = await diskOf(path);
+      if (!d) continue; // the file is gone
+      d.models += size;
+      libraryBytes += size;
+    }
+    for (const d of disks.values()) d.other = Math.max(0, d.total - d.free - d.models);
+    return { libraryBytes, disks: [...disks.values()] };
   }
 
   /**
