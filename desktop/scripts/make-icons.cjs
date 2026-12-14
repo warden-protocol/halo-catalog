@@ -1,5 +1,5 @@
 // Draws the app icon and the menu-bar (template) icon as PNGs, with no image tooling:
-// the Halo mark on a white rounded square, and a monochrome ring for the menu bar.
+// the Halo mark on a white rounded square, and its silhouette for the menu bar.
 // Run by scripts/build.cjs.
 const { deflateSync } = require("node:zlib");
 const { mkdirSync, writeFileSync } = require("node:fs");
@@ -45,36 +45,44 @@ function png(size, pixel) {
 }
 const clamp = (v) => Math.max(0, Math.min(1, v));
 
-/** Anti-aliased ring coverage at (x,y): 1 inside the ring, 0 outside. */
-function ring(x, y, size, inner, outer) {
-  const d = Math.hypot(x - size / 2, y - size / 2) / (size / 2);
-  const px = 2 / size;
-  return clamp((d - inner) / px + 0.5) * clamp((outer - d) / px + 0.5);
-}
-
-// The Halo mark (website/assets/halo-mark.svg), in its own 512-unit grid: five columns of
-// colour bands under a dark sky, clipped to a circle, inside a cyan ring.
-const MARK_TOPS = [227.84, 198.66, 174.08, 198.66, 227.84];
+// The Halo mark (src/renderer/assets/halo-mark.svg), in its own 200-unit grid: five stepped
+// columns of colour bands under a dark sky, clipped to a circle. Each band starts a fixed
+// distance below its column's top, so the columns read as one arch in nine layers.
+const MARK_TOPS = [89, 78, 68, 78, 89];
 const MARK_BANDS = [
-  [25.6, [0xff, 0xff, 0xff]],
-  [15.36, [0xff, 0xe8, 0x78]],
-  ...[[0xff, 0xc8, 0x00], [0xff, 0x84, 0x00], [0xf0, 0x34, 0x28], [0xd6, 0x1f, 0x8a], [0x96, 0x2c, 0xcd], [0x3c, 0x40, 0xe1], [0x1c, 0x82, 0xf2], [0x00, 0xb4, 0xe6]].map((c) => [36.86, c]),
+  [0, [0xff, 0xff, 0xff]],
+  [9, [0xff, 0xe5, 0x97]],
+  [24.375, [0xff, 0xb4, 0x67]],
+  [39.75, [0xff, 0x76, 0x65]],
+  [55.125, [0xe3, 0x56, 0x96]],
+  [70.5, [0xa1, 0x59, 0xcf]],
+  [85.875, [0x69, 0x57, 0xdd]],
+  [101.25, [0x42, 0x7c, 0xf1]],
+  [116.625, [0x48, 0xb5, 0xed]],
 ];
 const SKY = [0x08, 0x09, 0x0f];
-const RING = [0x00, 0xb4, 0xe6];
 
-/** Colour of the mark at (u,v) in 0..512, or null outside its circle. */
+/** Colour of the mark at (u,v) in 0..512 (scaled to its 200 grid), or null outside its circle. */
 function markAt(u, v) {
-  const d = Math.hypot(u - 256, v - 256);
-  if (d > 256) return null;
-  if (d >= 240.13 - 31.74 / 2) return RING;
-  let y = MARK_TOPS[Math.min(4, Math.floor(u / 102.4))];
-  if (v < y) return SKY;
-  for (const [h, c] of MARK_BANDS) {
-    y += h;
-    if (v < y) return c;
-  }
-  return MARK_BANDS[MARK_BANDS.length - 1][1];
+  const x = (u * 200) / 512;
+  const y = (v * 200) / 512;
+  if (Math.hypot(x - 100, y - 100) > 100) return null;
+  const top = MARK_TOPS[Math.min(4, Math.max(0, Math.floor(x / 40)))];
+  let colour = SKY;
+  for (const [offset, c] of MARK_BANDS) if (y >= top + offset) colour = c;
+  return colour;
+}
+
+/** The mark's silhouette for the menu bar: a thin circle with the stepped arch filled in. */
+function markShape(u, v) {
+  const x = (u * 200) / 512;
+  const y = (v * 200) / 512;
+  const d = Math.hypot(x - 100, y - 100);
+  if (d > 100) return 0;
+  if (d > 86) return 1;
+  // At 18 px the mark's steps would vanish: deeper steps, and one cut that reads as the bands.
+  const top = [104, 84, 64, 84, 104][Math.min(4, Math.max(0, Math.floor(x / 40)))];
+  return y >= top && !(y >= top + 14 && y < top + 26) ? 1 : 0;
 }
 
 function appIcon(x, y, size) {
@@ -101,9 +109,10 @@ function appIcon(x, y, size) {
 }
 
 function trayIcon(x, y, size) {
-  const cov = ring(x, y, size, 0.5, 0.9);
-  const dot = clamp((size * 0.16 - Math.hypot(x - size / 2, y - size / 2)) / (2 / size) / (size / 2) + 0.5);
-  return [0, 0, 0, Math.round(255 * Math.max(cov, dot))];
+  const scale = 512 / size;
+  let cov = 0;
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) cov += markShape((x - 0.5 + (i + 0.5) / 4) * scale, (y - 0.5 + (j + 0.5) / 4) * scale);
+  return [0, 0, 0, Math.round((255 * cov) / 16)];
 }
 
 /** Windows tray: the coloured mark itself, edge to edge (a taskbar may be light or dark). */
@@ -124,7 +133,7 @@ function winTrayIcon(x, y, size) {
   return [Math.round(acc[0] / acc[3]), Math.round(acc[1] / acc[3]), Math.round(acc[2] / acc[3]), Math.round((255 * acc[3]) / 16)];
 }
 
-module.exports = function makeIcons(root) {
+module.exports = Object.assign(function makeIcons(root) {
   const build = path.join(root, "build");
   const main = path.join(root, "dist/main");
   mkdirSync(build, { recursive: true });
@@ -134,6 +143,6 @@ module.exports = function makeIcons(root) {
   writeFileSync(path.join(main, "trayTemplate@2x.png"), png(36, trayIcon));
   writeFileSync(path.join(main, "tray.png"), png(16, winTrayIcon));
   writeFileSync(path.join(main, "tray@2x.png"), png(32, winTrayIcon));
-};
+}, { favicon: (size) => png(size, winTrayIcon) });
 
 if (require.main === module) module.exports(path.resolve(__dirname, ".."));
