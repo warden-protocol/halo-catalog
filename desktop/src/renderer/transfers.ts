@@ -10,7 +10,16 @@ export function useDownloads(): { list: DownloadStatus[]; clear: () => void; res
     void api()
       .downloads()
       .then((all) => alive && setById((prev) => ({ ...Object.fromEntries(all.map((d) => [d.filesId, d])), ...prev })));
-    const off = api().onDownload((d) => setById((prev) => ({ ...prev, [d.filesId]: d })));
+    const off = api().onDownload((d) =>
+      setById((prev) => {
+        // A cancelled download says goodbye once: it leaves the list.
+        if (d.removed) {
+          const { [d.filesId]: _gone, ...rest } = prev;
+          return rest;
+        }
+        return { ...prev, [d.filesId]: d };
+      }),
+    );
     return () => {
       alive = false;
       off();

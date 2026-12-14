@@ -303,9 +303,13 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
   handle(IPC.takeOpenModel, () => host.takeOpenModel());
   handle(IPC.downloads, () => core.downloads());
   handle(IPC.transferStats, () => core.transferStats());
+  handle(IPC.pauseDownload, (id) => {
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    core.pauseDownload(id);
+  });
   handle(IPC.cancelDownload, (id) => {
-    if (typeof id !== "string") throw new Error("Bad request");
-    core.cancelDownload(id);
+    if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
+    return core.cancelDownload(id);
   });
   handle(IPC.clearDownloads, () => core.clearDownloads());
   handle(IPC.updateStatus, () => host.updates.status());

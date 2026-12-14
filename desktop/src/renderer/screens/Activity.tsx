@@ -35,7 +35,7 @@ function ShareSpeeds({ up, down }: { up: number | null; down: number | null }) {
  */
 export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: () => void; onOpenModel?: (filesId: string) => void }) {
   const { data, error } = usePoll(() => api().activity(), 5000);
-  const { list, clear, resume, remove } = useDownloads();
+  const { list, clear } = useDownloads();
   const active = list.filter(isActive);
   // Stopped before the end, with data on disk: listed apart until resumed or removed.
   const unfinished = list.filter((d) => !isActive(d) && d.resumable);
@@ -92,7 +92,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
           <p className="muted small">These stopped before the end. Resume carries on from what is already downloaded; Remove deletes it.</p>
           <ul className="list">
             {unfinished.map((d) => (
-              <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} onResume={resume} onRemove={remove} />
+              <DownloadRow key={d.filesId} d={d} onOpenModel={onOpenModel} />
             ))}
           </ul>
         </>

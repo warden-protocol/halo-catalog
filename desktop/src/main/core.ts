@@ -10,7 +10,7 @@ import { constants, existsSync } from "node:fs";
 import { writeFileAtomic } from "../../../src/atomic.js";
 import { access, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../../../src/api.js";
 import { IndexerClient, type IndexerApi } from "../../../src/client.js";
@@ -33,7 +33,7 @@ import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFol
 import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
 import { fetchFollow } from "../../../src/download.js";
 import { MODELSCOPE_ORIGIN, modelScopeLicense, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
-import { executeRemoval, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf, type RemovalPlan } from "./remove.js";
+import { executeRemoval, isInside, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf, type RemovalPlan } from "./remove.js";
 import { hfHubCache } from "../../../src/hfcache.js";
 import { repoFolderName, stagingDir, type InstallTarget } from "../../../src/install.js";
 import {
@@ -437,6 +437,8 @@ export class Core {
   private lookupByKey = new Map<string, SourceLookupRequest>();
   /** Downloads that started and haven't finished, kept on disk so they can carry on after a restart. */
   private unfinished = new Map<string, UnfinishedDownload>();
+  /** Downloads stopped with Pause (this session): they read "Paused", not "Not finished". */
+  private pausedIds = new Set<string>();
   private unfinishedFile: string;
   private unfinishedLoaded: Promise<void>;
   private unfinishedSaving: Promise<void> = Promise.resolve();
@@ -2767,6 +2769,7 @@ export class Core {
     await this.unfinishedLoaded;
     const r = this.unfinished.get(id);
     if (!r) throw new Error("This download can't be resumed. Start it again from where you found the model.");
+    this.pausedIds.delete(id);
     const current = this.downloadsById.get(id);
     if (current && current.phase !== "done" && current.phase !== "error") return this.downloads();
     if (r.how.kind === "peers") {
@@ -2820,7 +2823,15 @@ export class Core {
       await rm(p, { force: true }).catch(() => undefined);
       dirs.add(dirname(p));
     }
-    for (const d of dirs) await rmdir(d).catch(() => undefined); // only when empty
+    for (const d of dirs) {
+      await rmdir(d).catch(() => undefined); // only when empty
+      // The folders made for this model ("org/model") go too when nothing else is in them; never the download folder itself.
+      const root = resolve(this.downloadDir());
+      for (let up = dirname(d); isInside(resolve(up), root); up = dirname(up)) {
+        if ((await readdir(up).catch(() => ["?"])).length > 0) break;
+        await rmdir(up).catch(() => undefined);
+      }
+    }
     this.forgetUnfinished(id);
     this.downloadsById.delete(id);
     this.catalogKeyById.delete(id);
@@ -3028,6 +3039,8 @@ export class Core {
       cancellable: !finished && this.abortById.has(s.filesId),
       ...(this.catalogById.has(s.filesId) ? { catalog: this.catalogById.get(s.filesId)! } : {}),
       resumable: s.phase === "error" && this.unfinished.has(s.filesId),
+      // Stopped with Pause, and there is something on disk to carry on from.
+      ...(s.phase === "error" && this.unfinished.has(s.filesId) && this.pausedIds.has(s.filesId) ? { paused: true, message: "Paused" } : { paused: false }),
       ...(finished ? { finishedAt: s.finishedAt ?? prev?.finishedAt ?? now } : { finishedAt: undefined }),
     };
     if (finished) {
@@ -3132,10 +3145,44 @@ export class Core {
     };
   }
 
-  cancelDownload(id: string): void {
+  /** Stop a running download and keep what it has on disk: it shows as paused and Resume carries on from there. */
+  pauseDownload(id: string): void {
     const ctl = this.abortById.get(id);
-    if (!ctl) throw new Error("This download can't be stopped.");
+    if (!ctl) throw new Error("This download can't be paused.");
+    this.pausedIds.add(id);
     ctl.abort();
+  }
+
+  /**
+   * Cancel a download: stop it if it is running, delete what it downloaded so far, and drop it
+   * from the list. Works on a running, a paused and an unfinished download alike.
+   */
+  async cancelDownload(id: string): Promise<DownloadStatus[]> {
+    await this.unfinishedLoaded;
+    if (!this.downloadsById.has(id) && !this.unfinished.has(id)) throw new Error("This download can't be stopped.");
+    const ctl = this.abortById.get(id);
+    if (ctl) {
+      ctl.abort();
+      // Wait for it to let go of its files before they are deleted.
+      for (let i = 0; i < 150; i++) {
+        const d = this.downloadsById.get(id);
+        if (!d || d.phase === "done" || d.phase === "error") break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    const last = this.downloadsById.get(id);
+    if (last?.phase === "done") return this.downloads(); // it finished before it could be stopped
+    if (last && last.phase !== "error") throw new Error("The download didn't stop. Try again in a moment.");
+    this.pausedIds.delete(id);
+    if (this.unfinished.has(id)) await this.removeDownload(id);
+    else {
+      this.downloadsById.delete(id);
+      this.catalogKeyById.delete(id);
+      this.catalogById.delete(id);
+    }
+    // Every screen that was showing it hears that it is gone.
+    this.opts.onDownload({ ...(last ?? { filesId: id, name: "", downloaded: 0, total: 0, peers: 0 }), phase: "error", message: "Cancelled", cancellable: false, resumable: false, paused: false, removed: true });
+    return this.downloads();
   }
 
   /** Drop finished and failed downloads from the list; running ones stay. */

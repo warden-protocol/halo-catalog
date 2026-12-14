@@ -1,12 +1,12 @@
 // One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
+import { DownloadControls } from "./Downloads.js";
 import { useEffect, useState } from "react";
 import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, standingLabel, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo, ThisDevice, thisDevice } from "../ui.js";
 import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, StandingBadge, TrustNote } from "./catalogParts.js";
-import { StopButton } from "./Downloads.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -443,13 +443,11 @@ function DownloadProgress({ d, onError }: { d: DownloadStatus; onError: (message
       <div className="download-bar">
         <Progress value={d.downloaded} total={d.total || 1} />
         <span className="download-pct">{d.total > 0 ? `${pct.toFixed(pct < 10 ? 1 : 0)}%` : ""}</span>
+        <DownloadControls d={d} />
       </div>
       <div className="small muted">
         {bits.join(" · ")}
         {d.destination ? ` · to ${d.destination}` : ""}
-      </div>
-      <div>
-        <StopButton d={d} onError={onError} />
       </div>
     </div>
   );

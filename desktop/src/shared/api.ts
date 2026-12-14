@@ -516,8 +516,12 @@ export interface DownloadStatus {
   speed?: number;
   /** Estimated seconds left, when the speed and total are known. */
   etaSeconds?: number | null;
-  /** True when the download can be stopped from the Activity screen. */
+  /** True while the download is running and can be paused or cancelled. */
   cancellable?: boolean;
+  /** Stopped with Pause: what was downloaded is kept, and Resume carries on from it. */
+  paused?: boolean;
+  /** The last word about a download that was cancelled: it is gone from the list, and so is what it had downloaded. */
+  removed?: boolean;
   /** A download that stopped before the end and can carry on from the data already on disk (after a restart too). */
   resumable?: boolean;
   /** Whether these files are in the catalog, and whether anyone is sharing them now. Absent until asked. */
@@ -935,7 +939,10 @@ export interface HaloModelsApi {
   /** Network totals (cheap; poll about once a second). */
   transferStats(): Promise<TransferStats>;
   /** Stop a running download (Get a model downloads). */
-  cancelDownload(id: string): Promise<void>;
+  /** Stop a running download and keep what it has, to carry on later with resumeDownload. */
+  pauseDownload(id: string): Promise<void>;
+  /** Stop a download (running, paused or unfinished), delete what it downloaded so far, and drop it from the list. */
+  cancelDownload(id: string): Promise<DownloadStatus[]>;
   /** Remove finished and failed downloads from the list. */
   clearDownloads(): Promise<DownloadStatus[]>;
   /** Whether a newer version is known, and how far along it is. */
@@ -1035,6 +1042,7 @@ export const IPC = {
   takeOpenModel: "hm:take-open-model",
   transferStats: "hm:transfer-stats",
   cancelDownload: "hm:cancel-download",
+  pauseDownload: "hm:pause-download",
   clearDownloads: "hm:clear-downloads",
   updateStatus: "hm:update-status",
   trayAction: "hm:tray-action",

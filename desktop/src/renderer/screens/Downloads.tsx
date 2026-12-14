@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { DownloadStatus } from "../../shared/api.js";
 import { formatEta, formatRate, HISTORY_SECONDS, isActive, type TransferSample, useTransferStats } from "../transfers.js";
-import { api, CopyButton, Empty, errorText, formatBytes, Notice, Progress, timeAgo } from "../ui.js";
+import { api, CopyButton, Empty, errorText, formatBytes, Icon, Notice, Progress, timeAgo } from "../ui.js";
 
 const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
   peers: "From other people",
@@ -69,28 +69,58 @@ export function NetPanel({ active, totalLeft }: { active: number; totalLeft: num
   );
 }
 
+/**
+ * Pause, resume and cancel for one download, as icons. Pause keeps what was downloaded; Cancel
+ * stops it, deletes that and drops it from the list. Nothing shows for a download that is finished
+ * or can't be stopped.
+ */
+export function DownloadControls({ d, onError }: { d: DownloadStatus; onError?: (message: string | null) => void }) {
+  const [busy, setBusy] = useState<"pause" | "resume" | "cancel" | null>(null);
+  const run = (what: "pause" | "resume" | "cancel", call: () => Promise<unknown>) => {
+    setBusy(what);
+    onError?.(null);
+    call()
+      .catch((e) => onError?.(errorText(e)))
+      .finally(() => setBusy(null));
+  };
+  const running = isActive(d) && d.cancellable;
+  if (!running && !d.resumable) return null;
+  return (
+    <span className="dl-controls" data-download-controls={d.filesId}>
+      {running && (
+        <button type="button" className="icon-btn" data-action="pause-download" aria-label={`Pause ${d.name}`} title="Pause: keeps what was downloaded" disabled={busy !== null} onClick={() => run("pause", () => api().pauseDownload(d.filesId))}>
+          <Icon name="pause" />
+        </button>
+      )}
+      {d.resumable && (
+        <button type="button" className="icon-btn" data-action="resume" aria-label={`Resume ${d.name}`} title="Resume from where it stopped" disabled={busy !== null} onClick={() => run("resume", () => api().resumeDownload(d.filesId))}>
+          <Icon name="play" />
+        </button>
+      )}
+      <button
+        type="button"
+        className="icon-btn icon-btn-danger"
+        data-action="cancel-download"
+        aria-label={`Cancel ${d.name}`}
+        title="Cancel: stops it and deletes what was downloaded so far"
+        disabled={busy !== null}
+        onClick={() => run("cancel", () => api().cancelDownload(d.filesId))}
+      >
+        <Icon name="close" />
+      </button>
+    </span>
+  );
+}
+
 export function DownloadRow({
   d,
   onOpenModels,
   onOpenModel,
-  onResume,
-  onRemove,
 }: {
   d: DownloadStatus;
   onOpenModels?: () => void;
   onOpenModel?: (filesId: string) => void;
-  /** For an unfinished download: carry on, or delete its partial data. */
-  onResume?: (id: string) => Promise<void>;
-  onRemove?: (id: string) => Promise<void>;
 }) {
-  const [busy, setBusy] = useState<"resume" | "remove" | null>(null);
-  const act = (what: "resume" | "remove", run: (id: string) => Promise<void>) => {
-    setBusy(what);
-    setError(null);
-    run(d.filesId)
-      .catch((e) => setError(errorText(e)))
-      .finally(() => setBusy(null));
-  };
   const [error, setError] = useState<string | null>(null);
   const running = isActive(d);
   const pct = d.total > 0 ? Math.min(100, (d.downloaded / d.total) * 100) : 0;
@@ -116,7 +146,7 @@ export function DownloadRow({
         <div className="row-title">
           <span className="model-name">{d.name}</span>
           {d.source && <span className="pill">{SOURCE_LABEL[d.source]}</span>}
-          <span className={`pill ${d.phase === "done" ? "pill-teal" : ""} ${d.phase === "error" && !d.resumable ? "pill-err" : ""}`}>{d.resumable ? "Not finished" : PHASE_LABEL[d.phase]}</span>
+          <span className={`pill ${d.phase === "done" ? "pill-teal" : ""} ${d.phase === "error" && !d.resumable ? "pill-err" : ""}`}>{d.paused ? "Paused" : d.resumable ? "Not finished" : PHASE_LABEL[d.phase]}</span>
         </div>
         {running && (
           <div className="download-bar">
@@ -129,24 +159,14 @@ export function DownloadRow({
           {d.destination ? ` · to ${d.destination}` : ""}
         </div>
         <CatalogLine d={d} onOpenModel={onOpenModel} />
-        {d.phase === "error" && d.message && d.message !== "Cancelled" && <div className={d.resumable ? "small muted" : "small err"}>{d.message}</div>}
+        {d.phase === "error" && d.message && d.message !== "Cancelled" && d.message !== "Paused" && <div className={d.resumable ? "small muted" : "small err"}>{d.message}</div>}
         {d.phase === "done" && d.message && <div className="small muted">{d.message}</div>}
         {d.warning && <Notice tone="warn">{d.warning}</Notice>}
         {d.note && d.phase !== "error" && <Notice tone="info">{d.note}</Notice>}
         {error && <Notice tone="error">{error}</Notice>}
       </div>
       <div className="row-actions">
-        {running && <StopButton d={d} onError={setError} />}
-        {d.resumable && onResume && (
-          <button type="button" className="btn btn-small" data-action="resume" disabled={busy !== null} onClick={() => act("resume", onResume)}>
-            {busy === "resume" ? "Resuming…" : "Resume"}
-          </button>
-        )}
-        {d.resumable && onRemove && (
-          <button type="button" className="btn btn-ghost btn-small" data-action="remove" disabled={busy !== null} title="Deletes what was downloaded so far" onClick={() => act("remove", onRemove)}>
-            {busy === "remove" ? "Removing…" : "Remove"}
-          </button>
-        )}
+        <DownloadControls d={d} onError={setError} />
         {d.phase === "done" && d.runCommand && <CopyButton text={d.runCommand} label="Copy run command" />}
         {d.phase === "done" && d.shareId && onOpenModels && (
           <button type="button" className="btn btn-ghost btn-small" onClick={onOpenModels}>
@@ -266,31 +286,3 @@ function linePath(run: number[], history: TransferSample[], key: "down" | "up", 
   return run.map((i, n) => `${n === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(history[i]![key]).toFixed(1)}`).join(" ");
 }
 
-/**
- * Stops a running download. What came in so far stays on disk, so it is listed under Unfinished in
- * Activity with Resume (carries on from there) and Remove (deletes it).
- */
-export function StopButton({ d, onError }: { d: DownloadStatus; onError: (message: string) => void }) {
-  const [stopping, setStopping] = useState(false);
-  if (!d.cancellable) return null;
-  return (
-    <button
-      type="button"
-      className="btn btn-ghost btn-small"
-      data-action="stop"
-      disabled={stopping}
-      title="Stop downloading. What's downloaded so far is kept, so you can resume it from Activity."
-      onClick={() => {
-        setStopping(true);
-        api()
-          .cancelDownload(d.filesId)
-          .catch((e) => {
-            onError(errorText(e));
-            setStopping(false);
-          });
-      }}
-    >
-      {stopping ? "Stopping…" : "Stop"}
-    </button>
-  );
-}

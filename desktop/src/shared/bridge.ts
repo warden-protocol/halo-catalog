@@ -60,6 +60,7 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   takeOpenModel: () => invoke(IPC.takeOpenModel),
   transferStats: () => invoke(IPC.transferStats),
   cancelDownload: (id) => invoke(IPC.cancelDownload, String(id)),
+  pauseDownload: (id) => invoke(IPC.pauseDownload, String(id)),
   clearDownloads: () => invoke(IPC.clearDownloads),
   updateStatus: () => invoke(IPC.updateStatus),
   trayAction: (action) => invoke(IPC.trayAction, String(action)),
