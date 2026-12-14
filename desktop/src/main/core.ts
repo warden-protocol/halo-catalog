@@ -3360,6 +3360,7 @@ export class Core {
       state: s.state,
       seeds: live.filter((p) => s.infohashes.includes(p.infohash) && p.progress === 1).length,
       downloaders: live.filter((p) => s.infohashes.includes(p.infohash) && p.progress !== 1).length,
+      uploadSpeed: Math.round(live.filter((p) => s.infohashes.includes(p.infohash)).reduce((n, p) => n + p.uploadSpeed, 0)),
       ...(s.infohashes.some((h) => stats.byInfohash.get(h)?.known !== undefined) ? { known: Math.max(...s.infohashes.map((h) => stats.byInfohash.get(h)?.known ?? 0)) } : {}),
     }));
     const indexer = this.indexer();

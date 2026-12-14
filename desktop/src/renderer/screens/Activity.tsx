@@ -1,13 +1,32 @@
 import type { PeerRow } from "../../shared/api.js";
 import { ReachPanel } from "../reach.js";
-import { isActive, useDownloads } from "../transfers.js";
-import { api, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
+import { formatRate, isActive, useDownloads } from "../transfers.js";
+import { api, formatBytes, Icon, Notice, timeAgo, usePoll } from "../ui.js";
 import { DownloadRow, NetPanel } from "./Downloads.js";
 
 function peerDoing(p: PeerRow): string {
   if (p.progress === 1) return "has the whole file";
   if (p.progress === null) return p.connected ? "connected" : "was connected";
   return `${p.connected ? "downloading" : "downloaded"}, has ${Math.floor(p.progress * 100)}%`;
+}
+
+/** Upload and download speed for one shared model, the same marks as the sidebar meter. Null hides a direction. */
+function ShareSpeeds({ up, down }: { up: number | null; down: number | null }) {
+  if (up === null && down === null) return null;
+  return (
+    <span className="share-speeds" title="Speed for this model right now">
+      {down !== null && (
+        <span className={down > 0 ? "" : "muted"}>
+          <span className="net-dot net-dot-down" aria-hidden="true" /><Icon name="down" label="Download" /> {formatRate(down)}
+        </span>
+      )}
+      {up !== null && (
+        <span className={up > 0 ? "" : "muted"}>
+          <span className="net-dot net-dot-up" aria-hidden="true" /><Icon name="up" label="Upload" /> {formatRate(up)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -25,6 +44,11 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
   const sharing = data?.seeding.filter((s) => s.state === "sharing").length ?? 0;
   const peers = data?.peers ?? [];
   const connected = peers.filter((p) => p.connected);
+  // A shared model can also be downloading (another file of it, or a resume): its speed comes from the download list.
+  const downSpeed = (filesId: string | null) => {
+    const ds = filesId ? active.filter((d) => d.filesId === filesId && d.phase === "downloading") : [];
+    return ds.length > 0 ? ds.reduce((n, d) => n + (d.speed ?? 0), 0) : null;
+  };
   const checks = data?.spotChecks;
   const checked = checks ? checks.passed + checks.missed : 0;
   return (
@@ -85,6 +109,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
               <div className="row-title">
                 <span className="model-name">{s.name}</span>
                 <span className={`pill ${s.state === "sharing" ? "pill-teal" : ""}`}>{s.state === "sharing" ? "Sharing" : s.state}</span>
+                <ShareSpeeds up={s.state === "sharing" ? (s.uploadSpeed ?? 0) : null} down={downSpeed(s.filesId)} />
               </div>
               <div className="row-sub muted">
                 {s.blobs} file{s.blobs === 1 ? "" : "s"} · {formatBytes(s.uploaded)} uploaded · {s.peers} peer{s.peers === 1 ? "" : "s"} connected

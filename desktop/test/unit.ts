@@ -318,6 +318,7 @@ async function main() {
       ], "only peers of models shared from here, and never a whole address");
       assert.ok(!JSON.stringify(act).includes("203.0.113.77") && !JSON.stringify(act).includes("51413"));
       assert.deepEqual([act.seeding[0]!.peers, act.seeding[0]!.seeds, act.seeding[0]!.downloaders], [2, 1, 1]);
+      assert.equal(act.seeding[0]!.uploadSpeed, 1000, "the model's upload speed is what its connected peers are getting");
       // an engine with no per-peer count: what was sent is worked out from the speed it reports
       await new Promise((r) => setTimeout(r, 1100));
       act = await cp.activity(wallet.address);
