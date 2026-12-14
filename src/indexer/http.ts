@@ -17,8 +17,8 @@ function logoFile(name: string): Buffer | null {
   if (!logos.has(name)) {
     let file: Buffer | null = null;
     try {
-      // One-colour logos take the text colour in the app; an image can't, so they get a grey that reads on a dark and on a light page.
-      file = Buffer.from(readFileSync(new URL(name, LOGO_DIR), "utf8").replaceAll("currentColor", "#8f97ab"));
+      // One-colour logos take the text colour in the app; an image can't, so they get the page's ink.
+      file = Buffer.from(readFileSync(new URL(name, LOGO_DIR), "utf8").replaceAll("currentColor", "#08090f"));
     } catch {
       // Not one of ours.
     }
