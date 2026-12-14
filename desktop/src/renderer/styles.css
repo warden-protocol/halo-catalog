@@ -2975,3 +2975,31 @@ html.tray body::before {
   background: var(--tray-ink);
   opacity: 0.88;
 }
+
+/*
+ * Drop-down menus. Left to the system, macOS draws its own arrow over the right-hand border of a
+ * styled menu, so the box looks open on one side. The arrow is drawn here instead, inside the box.
+ */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 30px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%235b6474%22 stroke-width=%222.2%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6.5 9.5l5.5 5.5 5.5-5.5%22/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 9px center !important;
+  background-size: 14px 14px !important;
+}
+
+/* In a row of filters only the last menu is pushed to the right edge; the others stay with the filters, not adrift in the middle. */
+.filter-row .sort {
+  margin-left: 0;
+}
+.filter-row .sort:last-child {
+  margin-left: auto;
+}
+
+/* A path or hash that wraps onto a second line keeps a closed box on each line, not one box cut in two. */
+code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}

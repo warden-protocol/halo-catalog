@@ -528,7 +528,9 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
             if (token.trim()) save(token.trim());
           }}
         >
-          <input type="password" value={token} placeholder="hf_…" aria-label="Hugging Face token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
+          <label className="field">
+            <input type="password" value={token} placeholder="hf_…" aria-label="Hugging Face token" autoComplete="off" spellCheck={false} onChange={(e) => setToken(e.target.value)} />
+          </label>
           <button type="submit" className="btn btn-ghost" disabled={!token.trim()}>
             Save token
           </button>

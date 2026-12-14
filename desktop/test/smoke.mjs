@@ -340,7 +340,9 @@ const EVIL_README = [
 ].join("\n\n");
 
 async function run(win) {
-  if (process.env.SMOKE_SHOT_DIR) win.setSize(1240, 900);
+  // Pictures are taken at a roomy size, or at SMOKE_SIZE ("1080x740" is the window's size on first start).
+  const [shotW, shotH] = (process.env.SMOKE_SIZE ?? "1240x900").split("x").map(Number);
+  if (process.env.SMOKE_SHOT_DIR) win.setSize(shotW || 1240, shotH || 900);
   const wc = win.webContents;
   const js = (code) => wc.executeJavaScript(code);
 
@@ -486,6 +488,7 @@ async function run(win) {
   // Get a model offers Hugging Face search and the other sources; bad input gets a plain answer without any network call.
   await js("document.querySelector('[data-tab=get]').click()");
   await waitFor(() => js("!!document.querySelector('#hf-search')"), "Hugging Face search");
+  await shot(wc, "get-hugging-face.png");
   // Halo Catalog is a source here too: the same listings, and picking one opens its page (where the peer-to-peer download starts).
   await click(js, "[data-source=halo]");
   await waitFor(() => js(`!!document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"]')`), "Get a model lists what is on Halo");
