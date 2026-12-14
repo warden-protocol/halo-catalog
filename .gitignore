@@ -2,6 +2,9 @@ node_modules/
 dist/
 *.manifest.json
 .env
+# Local values for a release (keys' locations, IDs, build defaults) never belong here, under any name.
+*.env
+.env.*
 contracts/lib/
 contracts/out/
 contracts/cache/
