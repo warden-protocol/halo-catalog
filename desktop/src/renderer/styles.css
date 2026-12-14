@@ -223,9 +223,20 @@ p {
 }
 .wallet-chip {
   width: 100%;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--slate);
+  cursor: pointer;
+}
+.wallet-chip:hover {
+  color: var(--ink);
+  background: var(--wash);
 }
 .content {
   overflow-y: auto;
@@ -3002,4 +3013,43 @@ select {
 code {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+/* The wallet: QR code, address, balance (Settings and the dialog from the sidebar). */
+.wallet-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 20px;
+}
+.qr {
+  flex: none;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-tag);
+}
+.wallet-card-main {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wallet-card-main p {
+  margin: 0;
+}
+.wallet-balance {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-dialog {
+  width: min(680px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wallet-dialog h2 {
+  margin: 0;
+}
+.wallet-dialog .actions {
+  justify-content: flex-end;
 }
