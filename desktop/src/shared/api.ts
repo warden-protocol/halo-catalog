@@ -253,7 +253,7 @@ export type TrustLevel =
   | { kind: "revoked" };
 
 export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE } from "../../../src/license.js";
-export { standingLabel, type OriginFilter, type SourceStanding } from "../../../src/standing.js";
+export { matchesOrigin, standingLabel, type OriginFilter, type SourceStanding } from "../../../src/standing.js";
 import type { OriginFilter, SourceStanding } from "../../../src/standing.js";
 
 /** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
