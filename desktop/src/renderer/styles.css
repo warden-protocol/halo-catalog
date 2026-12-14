@@ -2701,3 +2701,26 @@ body::before {
   pointer-events: none;
   -webkit-app-region: drag;
 }
+
+/* Search results: a long "Quantized from …" label is cut short before it runs under the size. */
+.result-main {
+  flex: 1;
+}
+.result-main .row-title {
+  min-width: 0;
+}
+.result-main .row-title > .badge {
+  display: block;
+  position: relative;
+  padding-left: 20px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.result-main .row-title > .badge::before {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}

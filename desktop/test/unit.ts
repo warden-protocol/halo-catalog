@@ -21,7 +21,7 @@ import { shouldClaimLinks } from "../src/main/identity.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
-import { modelBrand, sourceBrand } from "../src/shared/brands.js";
+import { isPopularFamily, modelBrand, POPULAR_FAMILIES, sourceBrand } from "../src/shared/brands.js";
 import { cardLicenseOf, licenseFromText, licenseTerms } from "../../src/license.js";
 import { baseModelOf, matchesOrigin, sourceStanding, standingText } from "../../src/standing.js";
 import { CONVERTER_ORGS, isKnownOrg, isLabOrg, LAB_ORGS, LAB_SOURCES } from "../../src/lookalike.js";
@@ -547,6 +547,12 @@ async function main() {
     for (const b of [modelBrand("qwen3"), sourceBrand("ollama"), sourceBrand("huggingface"), sourceBrand("modelscope"), sourceBrand("~/.lmstudio/models"), modelBrand("x/glm-4"), modelBrand("openai/whisper-large")]) {
       assert.ok(b && existsSync(join(desktop, "src/renderer/assets/brands", `${b.id}.svg`)), `logo file for ${b?.id}`);
     }
+    // The family filter: every family offered has a logo, and its search word finds names of that family.
+    for (const f of POPULAR_FAMILIES) {
+      assert.ok(existsSync(join(desktop, "src/renderer/assets/brands", `${f.id}.svg`)), `logo for ${f.label}`);
+      assert.equal(modelBrand(`someone/${f.search}-4-8b-GGUF`)?.id, f.id, `"${f.search}" is read as ${f.label}`);
+    }
+    assert.ok(isPopularFamily("qwen") && !isPopularFamily("nope") && !isPopularFamily(3));
     assert.equal(sourceBrand("Identical to huggingface.co/org/repo @ abc1234")?.id, "huggingface");
     assert.equal(sourceBrand("ollama.com/library/llama3.1:8b")?.id, "ollama");
     assert.equal(sourceBrand("~/.cache/huggingface/hub")?.id, "huggingface");

@@ -1,3 +1,4 @@
+import { isPopularFamily } from "../shared/brands.js";
 import { mkdir } from "node:fs/promises";
 import { IPC, OLLAMA_DOWNLOAD_URL, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
 import { type Core, explorerLink, hubLink } from "./core.js";
@@ -39,11 +40,12 @@ const GET_TARGETS = new Set<GetTarget>(["halo", "hf-cache", "ollama", "folder"])
 
 export function registerHandlers(handle: HandleFn, core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore, host: Host): void {
   handle(IPC.hfSearch, (raw) => {
-    const r = raw as { query?: unknown; format?: unknown; origin?: unknown };
+    const r = raw as { query?: unknown; format?: unknown; origin?: unknown; sort?: unknown; family?: unknown };
     const query = typeof r?.query === "string" ? r.query.slice(0, 300) : "";
     const format = r?.format === "gguf" || r?.format === "safetensors" ? r.format : "any";
     const origin = r?.origin === "original" || r?.origin === "quantized" ? r.origin : "any";
-    return core.hfSearch({ query, format, origin });
+    const sort = (["trending", "downloads", "likes", "newest", "updated"] as const).find((s) => s === r?.sort) ?? "auto";
+    return core.hfSearch({ query, format, origin, sort, ...(isPopularFamily(r?.family) ? { family: r.family } : {}) });
   });
   handle(IPC.sourceLookup, (raw) => {
     const r = raw as { source?: unknown; input?: unknown; sha256?: unknown };

@@ -231,3 +231,27 @@ export function sourceBrand(where: string | null | undefined): Brand | null {
   if (/ollama/.test(w)) return brand("ollama");
   return null;
 }
+
+/**
+ * The model families offered as a filter, most asked-for first. `search` is the word sent to a
+ * source's search to find them; results are then kept only when modelBrand() says the same family.
+ */
+export const POPULAR_FAMILIES: Array<{ id: string; label: string; search: string }> = [
+  { id: "qwen", label: "Qwen", search: "qwen" },
+  { id: "meta", label: "Llama", search: "llama" },
+  { id: "gemma", label: "Gemma", search: "gemma" },
+  { id: "deepseek", label: "DeepSeek", search: "deepseek" },
+  { id: "mistral", label: "Mistral", search: "mistral" },
+  { id: "microsoft", label: "Phi", search: "phi" },
+  { id: "zai", label: "GLM", search: "glm" },
+  { id: "openai", label: "OpenAI", search: "gpt-oss" },
+  { id: "kimi", label: "Kimi", search: "kimi" },
+  { id: "minimax", label: "MiniMax", search: "minimax" },
+  { id: "nvidia", label: "Nemotron", search: "nemotron" },
+  { id: "ibm", label: "Granite", search: "granite" },
+  { id: "flux", label: "FLUX", search: "flux" },
+];
+
+export function isPopularFamily(id: unknown): id is string {
+  return typeof id === "string" && POPULAR_FAMILIES.some((f) => f.id === id);
+}

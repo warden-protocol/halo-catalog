@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { OriginFilter } from "../../shared/api.js";
+import type { HfSort, OriginFilter } from "../../shared/api.js";
+import { POPULAR_FAMILIES } from "../../shared/brands.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
 import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
@@ -197,6 +198,8 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
   const [query, setQuery] = useState("");
   const [format, setFormat] = useState<"any" | "gguf" | "safetensors">("gguf");
   const [origin, setOrigin] = useState<OriginFilter>("any");
+  const [sort, setSort] = useState<HfSort>("auto");
+  const [family, setFamily] = useState<string | null>(null);
   const [view, setView] = useState<HfSearchView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
@@ -208,7 +211,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
     setSearching(true);
     const t = window.setTimeout(() => {
       api()
-        .hfSearch({ query, format, origin })
+        .hfSearch({ query, format, origin, sort, ...(family ? { family } : {}) })
         .then(
           (v) => {
             if (!alive) return;
@@ -230,9 +233,10 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       window.clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, format, origin]);
+  }, [query, format, origin, sort, family]);
 
   const results = view?.results ?? [];
+  const familyLabel = POPULAR_FAMILIES.find((f) => f.id === family)?.label ?? null;
   // Which of these repositories already have listings in the catalog. Asked after the results show, so it never delays them.
   const [onHalo, setOnHalo] = useState<Record<string, RepoOnHalo>>({});
   const resultIds = results.map((r) => r.id).join("\n");
@@ -303,6 +307,27 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
             </button>
           ))}
         </div>
+        <label className="sort">
+          <span className="muted small">Sort</span>
+          <select value={sort} aria-label="Sort" data-filter="hf-sort" onChange={(e) => setSort(e.target.value as HfSort)}>
+            {HF_SORTS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="segmented family-filter" role="radiogroup" aria-label="Model family" data-filters="hf-family">
+        <button type="button" role="radio" aria-checked={family === null} data-family="" className={family === null ? "on" : ""} onClick={() => setFamily(null)}>
+          All families
+        </button>
+        {POPULAR_FAMILIES.map((f) => (
+          <button key={f.id} type="button" role="radio" aria-checked={family === f.id} data-family={f.id} className={family === f.id ? "on" : ""} onClick={() => setFamily(family === f.id ? null : f.id)}>
+            <BrandIcon brand={{ id: f.id, label: f.label }} title={f.label} />
+            {f.label}
+          </button>
+        ))}
       </div>
       <p className="small muted">
         {format === "gguf"
@@ -318,13 +343,23 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
           {busy === view.suggest ? "Opening…" : <>Open {view.suggest} <Icon name="forward" /></>}
         </button>
       )}
-      <h3 className="section-title">{view?.popular ? "Popular right now" : query.trim() ? (searching ? "Searching…" : `Results for “${query.trim()}”`) : "Loading…"}</h3>
+      <h3 className="section-title">
+        {view?.popular
+          ? "Popular right now"
+          : searching && !view
+            ? "Loading…"
+            : query.trim()
+              ? searching
+                ? "Searching…"
+                : `Results for “${query.trim()}”`
+              : `${familyLabel ? `${familyLabel} · ` : ""}${HF_SORTS.find((s) => s.id === (sort === "auto" ? "trending" : sort))!.label.toLowerCase()}`}
+      </h3>
       {view && results.length === 0 && !searching && !view.suggest && origin === "any" && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any format”.</Notice>}
       {view && results.length === 0 && !searching && origin !== "any" && (
         <Notice tone="warn">
           <span data-origin-empty>
             {view.lookedAt
-              ? `None of the first ${view.lookedAt} results is ${origin === "original" ? "an original" : "a quantized version"}.`
+              ? `None of the first ${view.lookedAt}${familyLabel ? ` ${familyLabel}` : ""} results is ${origin === "original" ? "an original" : "a quantized version"}.`
               : "Nothing on Hugging Face matches that."}{" "}
             {origin === "original" && format === "gguf" ? "Labs rarely publish GGUF themselves: try “Safetensors” or “Any format”, or add the lab's name to the search." : "Try other words, or “From anyone”."}
           </span>
@@ -343,6 +378,15 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
     </div>
   );
 }
+
+const HF_SORTS: Array<{ id: HfSort; label: string }> = [
+  { id: "auto", label: "Best match" },
+  { id: "trending", label: "Trending" },
+  { id: "downloads", label: "Most downloaded" },
+  { id: "likes", label: "Most liked" },
+  { id: "newest", label: "Newest" },
+  { id: "updated", label: "Recently updated" },
+];
 
 function paramsLabel(n: number): string {
   if (n >= 1e12) return `${(n / 1e12).toFixed(n >= 1e13 ? 0 : 1)}T`;
