@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, NO_WARRANTY_NOTE } from "../license.js";
+import { BRANDS_PAGE_JS } from "./brands-page.js";
 import { LOOKALIKE_PAGE_JS } from "./lookalike-page.js";
 
 /**
@@ -33,11 +34,7 @@ const STYLE = String.raw`
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   color-scheme:light;
 }
-@media (prefers-color-scheme:dark){:root{
-  --paper:#0b0d13;--paper-2:#11141c;--line:#232835;--ink:#eef0f5;--slate:#a3aabb;--muted:#7a8193;
-  --blue:#5b8ff7;--blue-soft:#14203a;--ok:#3fbf86;--ok-soft:#0f2a1f;--warn:#e0a24a;--warn-soft:#2b2010;
-  --err:#f06a5f;--err-soft:#331614;color-scheme:dark;
-}}
+/* One appearance, the same white page as the app, whatever the system is set to. */
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-text-size-adjust:100%;overflow-x:hidden}
@@ -54,6 +51,9 @@ header.top{border-bottom:1px solid var(--line)}
 .brand h1{margin:0;font:800 26px/1.1 var(--display);font-stretch:125%;letter-spacing:-.01em}
 .brand .subtitle{display:block;margin-top:3px;font:500 12px/1.2 var(--mono);color:var(--muted)}
 .intro[hidden]{display:none}
+.how summary{cursor:pointer;width:fit-content;color:var(--slate);font-size:13.5px}
+.how[open] summary{margin-bottom:8px}
+.how .about-indexer{margin-top:12px}
 .intro{display:grid;gap:12px;max-width:880px;padding:6px 0 20px}
 .intro h2{margin:0;font:700 19px/1.3 var(--display);font-stretch:110%;letter-spacing:-.005em;text-wrap:balance;color:var(--ink)}
 .lede{margin:0;color:var(--slate);max-width:72ch;font-size:15px;line-height:1.55}
@@ -111,6 +111,17 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .row .meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font:12px/1.4 var(--mono);color:var(--slate)}
 .row .meta span{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .badges{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;min-width:0}
+.logo{flex:none;width:18px;height:18px;object-fit:contain}
+.logo.initial{display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:5px;font:600 10.5px/1 var(--mono);color:var(--slate)}
+.row .name{display:flex;align-items:center;gap:8px}
+.row .name>span{min-width:0}
+.badge .logo{width:15px;height:15px}
+.badge .by{font-weight:400;color:var(--slate)}
+.b-variant{color:var(--ink);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M7 4v16%22/%3E%3Cpath d=%22M17 4v3a6 6 0 0 1-6 6H7%22/%3E%3Ccircle cx=%227%22 cy=%224%22 r=%221.5%22/%3E%3Ccircle cx=%2217%22 cy=%224%22 r=%221.5%22/%3E%3Ccircle cx=%227%22 cy=%2220%22 r=%221.5%22/%3E%3C/svg%3E")}
+.b-unofficial{color:var(--slate);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9.6 9.4a2.5 2.5 0 0 1 4.7 1.1c0 1.6-2.3 2.1-2.3 3.5%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}
+.b-muted{color:var(--slate)}
+.row .meta .fid{display:inline-flex;align-items:center}
+.row .meta .fid .copy{width:20px;height:20px;margin-left:4px}
 .badge{display:inline-flex;align-items:flex-start;gap:5px;min-width:0;max-width:100%;font:500 12.5px/1.2 var(--sans);overflow-wrap:anywhere;color:var(--slate)}.badge::before{content:"";flex:none;width:15px;height:15px;background:currentColor;-webkit-mask:var(--badge-icon) center/contain no-repeat;mask:var(--badge-icon) center/contain no-repeat}.b-ok{color:var(--ok);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z%22/%3E%3Cpath d=%22M9 12l2 2 4-4%22/%3E%3C/svg%3E")}.b-warn{color:var(--warn);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9.6 9.4a2.5 2.5 0 0 1 4.7 1.1c0 1.6-2.3 2.1-2.3 3.5%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}.b-alert{color:var(--warn);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 4l9 16H3z%22/%3E%3Cpath d=%22M12 10v4%22/%3E%3Cpath d=%22M12 17.4h.01%22/%3E%3C/svg%3E")}.b-err{color:var(--err);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18%22/%3E%3Cpath d=%22M9 9l6 6%22/%3E%3Cpath d=%22M15 9l-6 6%22/%3E%3C/svg%3E")}.b-plain{color:var(--muted);font-weight:400}.b-plain::before{display:none}
 .b-official{color:var(--blue);--badge-icon:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22black%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M4 20V9l8-5 8 5v11%22/%3E%3Cpath d=%22M9 20v-6h6v6%22/%3E%3C/svg%3E")}
 .row-note{margin-top:6px;font:12.5px/1.45 var(--sans);color:var(--slate);overflow-wrap:anywhere}
@@ -311,7 +322,8 @@ function otherStatements(e) {
 /**
  * Everything the page states about a listing:
  *   status   { cls, text, title }   the main badge
- *   official bool                   show the "Official org" mark
+ *   official bool                   the source is a lab's own account or the Ollama library
+ *   standing { kind, … } | null     whose model it is: original, a variant, or unofficial (brands-page.ts); null unless it matches its source
  *   extra    [{ cls, text, title }] more badges (gated, licence differs, publishers disagree, look-alike)
  *   notes    [{ cls, text }]        full sentences shown under the badges
  */
@@ -319,11 +331,13 @@ function describe(e) {
   const w = witnessOf(e); const up = w ? parseUp(w.upstream) : null; const when = w ? day(w.witnessedAt) : null;
   const ref = up ? sourceRef(up) : "";
   const extra = []; const notes = [];
-  let status; let official = false;
+  let status; let official = false; let standing = null;
   if (e.revoked) status = { cls: "b-err", text: "Revoked", title: "Every manifest was withdrawn by its publisher" };
   else if (w && w.state === "matched") {
     status = { cls: "b-ok", text: ref ? "Matches " + ref : "Matches source", title: MATCH_NOTE };
     official = officialSource(up);
+    // Whose model the source is. The base model is the source's own statement, when this indexer has read it.
+    if (up) standing = sourceStanding(up, w.sourceBase);
     notes.push({ cls: "", text: MATCH_NOTE + (when ? " Checked by this indexer on " + when + "." : "") });
   } else if (w && w.state === "source-gone") {
     status = { cls: "b-warn", text: "Source no longer available" + (when ? " \u2014 matched on " + when : ""), title: "The source this listing names has been removed, renamed or made private since it was checked" };
@@ -347,7 +361,7 @@ function describe(e) {
   }
   const look = lookalikeWarning(e.name, (w && w.upstream ? String(w.upstream).replace(/@.*$/, "") : e.upstream) || null);
   if (look) { extra.push({ cls: "b-alert", text: "Check the name", title: look }); notes.push({ cls: "alert", text: look }); }
-  return { status, official, extra, notes, ref, when, sourceLicense: w && w.sourceLicense ? String(w.sourceLicense) : null };
+  return { status, official, standing, source: up ? up.source : null, extra, notes, ref, when, sourceLicense: w && w.sourceLicense ? String(w.sourceLicense) : null };
 }
 `;
 
@@ -355,6 +369,7 @@ const SCRIPT = String.raw`(() => {
 "use strict";
 ${CHAIN_LINKS}
 ${LOOKALIKE_PAGE_JS}
+${BRANDS_PAGE_JS}
 ${TRUST_HELPERS}
 ${MAGNET_HELPERS}
 const $app = document.getElementById("app");
@@ -363,7 +378,7 @@ const KIND = { files: "GGUF", repo: "Repo snapshot", ollama: "Ollama" };
 // The page may sit under a path prefix; derive the API base from where it was served.
 const BASE = location.pathname.replace(/\/m\/[^/]*\/?$/, "/").replace(/[^/]*$/, "");
 const ORIGIN_BASE = location.origin + BASE.replace(/\/$/, "");
-const state = { health: null, catalog: null, q: "", sort: "seeded", kind: "all", verified: false, terms: "any" };
+const state = { health: null, catalog: null, q: "", sort: "seeded", kind: "all", verified: false, terms: "any", family: "any", from: "any" };
 
 // ── DOM helpers: text only, never HTML from data ────────────────────────────
 function h(tag, attrs, ...kids) {
@@ -527,18 +542,35 @@ function hybridNode(t) {
   return h("span", { class: "muted hybrid", title: "Hybrid torrent (BitTorrent v1 and v2). SHA-256 infohash: " + t.infohashV2 + "\nSHA-256 pieces root: " + t.piecesRoot }, " SHA-256 tree", copyButton(t.piecesRoot, "SHA-256 pieces root"));
 }
 function badgeNode(b) { return h("span", { class: "badge " + b.cls, title: b.title || null }, b.text); }
+/** A logo that ships with this indexer (/logo/<id>.svg). Decorative: the text next to it names the thing. */
+function logoNode(id, title) { return h("img", { class: "logo", src: BASE + "logo/" + id + ".svg", alt: "", width: "18", height: "18", loading: "lazy", title: title || null }); }
+/** The logo of a model's family, read from its name; a plain initial when nothing is recognised, so names line up. */
+function modelLogo(e) {
+  const b = modelBrand(e.name, e.upstream);
+  if (b) return logoNode(b.id, b.label + " (read from the name)");
+  const m = /[a-z0-9]/i.exec(String(e.name || "").replace(/^.*\//, ""));
+  return h("span", { class: "logo initial", "aria-hidden": "true", text: m ? m[0].toUpperCase() : "?" });
+}
+/** Whose model it is, in words: "Original · Qwen", "Quantized from Qwen/Qwen3-4B (stated) · known converter", "Unofficial". */
+function standingNode(s) {
+  const l = standingLabel(s);
+  return h("span", { class: "badge " + (l.tone === "official" ? "b-official" : s.kind === "unofficial" ? "b-unofficial" : "b-variant" + (l.tone === "unknown" ? " b-muted" : "")), "data-standing": s.kind, title: l.note },
+    l.text, l.by ? h("span", { class: "by", text: " · " + l.by }) : null);
+}
 function badges(e, info) {
   const d = info || describe(e);
+  const src = d.status.cls === "b-ok" ? sourceBrandId(d.source) : null;
   return h("span", { class: "badges" },
-    badgeNode(d.status),
-    d.official ? h("span", { class: "badge b-official", title: "The source's account is on the list of labs' own accounts, or is the Ollama library itself. It says who runs the source, nothing about the files." }, "Official org") : null,
+    h("span", { class: "badge " + d.status.cls, title: d.status.title || null }, src ? logoNode(src, "") : null, d.status.text),
+    d.standing ? standingNode(d.standing) : null,
     d.extra.map(badgeNode));
 }
 /** "Licence (publisher's statement): X", and what the source's model card says when this indexer could read it. */
 function licenceNode(e, info) {
-  return h("span", { title: "The publisher's own signed statement of the licence. Nobody checks it." },
-    h("span", { class: "muted" }, "licence (publisher's statement) "), h("b", { text: e.license }),
-    info.sourceLicense ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null);
+  const differs = !!(e.witness && e.witness.licenseDiffers);
+  return h("span", { title: "The publisher's own signed statement of the licence. Nobody checks it." + (info.sourceLicense ? " The source says: " + info.sourceLicense + "." : "") },
+    h("span", { class: "muted" }, "licence "), h("b", { text: e.license }),
+    info.sourceLicense && differs ? [h("span", { class: "muted" }, " \u00b7 source says: "), h("span", { text: info.sourceLicense })] : null);
 }
 /** The licence text a listing pins by hash, and whether this indexer found that exact text at the source. */
 function licenceTextNode(e) {
@@ -579,7 +611,9 @@ function renderStats() {
 function readQuery() {
   const p = new URLSearchParams(location.search);
   state.q = (p.get("q") || "").slice(0, 200);
-  state.sort = ["seeded", "recent", "name", "size"].includes(p.get("sort")) ? p.get("sort") : "seeded";
+  state.sort = ["seeded", "recent", "name", "size", "small"].includes(p.get("sort")) ? p.get("sort") : "seeded";
+  state.family = /^[a-z0-9]{1,32}$/.test(p.get("family") || "") ? p.get("family") : "any";
+  state.from = ["original", "quantized"].includes(p.get("from")) ? p.get("from") : "any";
   state.kind = ["files", "repo", "ollama"].includes(p.get("format")) ? p.get("format") : "all";
   state.verified = p.get("verified") === "1";
   state.terms = ["open", "conditions", "noncommercial", "unknown"].includes(p.get("licence")) ? p.get("licence") : "any";
@@ -591,6 +625,8 @@ function writeQuery() {
   if (state.kind !== "all") p.set("format", state.kind);
   if (state.verified) p.set("verified", "1");
   if (state.terms !== "any") p.set("licence", state.terms);
+  if (state.family !== "any") p.set("family", state.family);
+  if (state.from !== "any") p.set("from", state.from);
   const s = p.toString();
   history.replaceState(null, "", BASE + (s ? "?" + s : ""));
 }
@@ -600,6 +636,9 @@ function filtered() {
     if (state.kind !== "all" && (e.kind || "ollama") !== state.kind) return false;
     if (state.verified && !(e.upstreamVerified === true && !e.revoked)) return false; // matches its source
     if (state.terms !== "any" && (e.licenseTerms || "unknown") !== state.terms) return false;
+    if (state.family !== "any" && (modelBrand(e.name, e.upstream) || {}).id !== state.family) return false;
+    // Whose model: only said of a listing that matches the source it names.
+    if (state.from !== "any" && !matchesOrigin(e.revoked ? null : describe(e).standing, state.from)) return false;
     if (!q) return true;
     const hay = [e.name, e.filesId, e.license, e.upstream || "", ...(e.publishers || []), ...((e.manifests || []).map((m) => m.name))];
     return hay.some((s) => String(s).toLowerCase().includes(q));
@@ -610,6 +649,7 @@ function filtered() {
   else if (state.sort === "recent") list.sort((a, b) => firstBlock(b) - firstBlock(a) || byName(a, b));
   else if (state.sort === "name") list.sort(byName);
   else if (state.sort === "size") list.sort((a, b) => b.totalSize - a.totalSize || byName(a, b));
+  else if (state.sort === "small") list.sort((a, b) => a.totalSize - b.totalSize || byName(a, b));
   return list;
 }
 function modelHref(filesId) { return BASE + "m/" + filesId; }
@@ -617,15 +657,17 @@ function modelHref(filesId) { return BASE + "m/" + filesId; }
 function rowFor(e) {
   const info = describe(e);
   const a = h("a", { class: "row", href: modelHref(e.filesId) },
-    h("div", { class: "name" }, nameNode(e.name)),
+    h("div", { class: "name" }, modelLogo(e), h("span", null, nameNode(e.name))),
     badges(e, info),
-    info.notes.slice(0, 3).map((n) => h("div", { class: "row-note" + (n.cls ? " alert" : ""), text: n.text })),
+    // Only a finding that the files are wrong is written out in the list; everything else is a mark with a tooltip, and in full on the model's page.
+    info.notes.filter((n) => n.cls === "bad").slice(0, 1).map((n) => h("div", { class: "row-note alert", text: n.text })),
     h("div", { class: "meta" },
       h("span", { class: "pill", text: KIND[e.kind || "ollama"] || e.kind }),
       h("span", { text: size(e.totalSize) }),
       licenceNode(e, info),
       termsNode(e),
       h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
+      h("span", { class: "fid", title: "Files ID: one fingerprint for the whole set of files. " + e.filesId }, "Files ID " + short(e.filesId, 8, 6), copyButton(e.filesId, "Files ID")),
       h("span", { text: "published " + publishedText(firstBlock(e), firstTime(e)), title: (exactTime(firstTime(e)) ? "First published " + exactTime(firstTime(e)) + ", block " : "First published at block ") + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
     ),
   );
@@ -636,14 +678,26 @@ function rowFor(e) {
   return a;
 }
 
-let $grid = null, $count = null;
+let $grid = null, $count = null, $family = null, familiesFor = null;
+/** The family menu lists the families that are in this catalog, most listings first. Filled when the catalog arrives. */
+function paintFamilies() {
+  if (!$family || !state.catalog || familiesFor === state.catalog) return;
+  familiesFor = state.catalog;
+  const count = new Map();
+  for (const e of state.catalog) { const b = modelBrand(e.name, e.upstream); if (b) count.set(b.id, { label: b.label, n: ((count.get(b.id) || {}).n || 0) + 1 }); }
+  const fams = [...count].map(([id, v]) => ({ id, label: BRAND_FAMILY_LABELS[id] || v.label, n: v.n })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+  if (state.family !== "any" && !count.has(state.family)) state.family = "any";
+  clear($family);
+  $family.append(h("option", { value: "any", selected: state.family === "any" }, "Any family"), ...fams.map((f) => h("option", { value: f.id, selected: state.family === f.id }, f.label + " (" + f.n + ")")));
+  $family.hidden = fams.length < 2;
+}
 function renderList() {
   document.title = "Halo Catalog";
   clear($app);
   const search = h("input", { class: "search", type: "search", placeholder: "Search models, licences, publishers, filesId…", value: state.q, "aria-label": "Search models", autocomplete: "off", spellcheck: "false" });
   search.addEventListener("input", () => { state.q = search.value.slice(0, 200); writeQuery(); paintRows(); });
   const sort = h("select", { "aria-label": "Sort" },
-    [["seeded", "Most seeded"], ["recent", "Recently published"], ["name", "Name"], ["size", "Largest first"]].map(([v, t]) => h("option", { value: v, selected: state.sort === v }, t)));
+    [["seeded", "Most seeded"], ["recent", "Recently published"], ["name", "Name"], ["small", "Smallest first"], ["size", "Largest first"]].map(([v, t]) => h("option", { value: v, selected: state.sort === v }, t)));
   sort.addEventListener("change", () => { state.sort = sort.value; writeQuery(); paintRows(); });
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Format" });
   for (const [v, t] of [["all", "All"], ["files", "GGUF"], ["repo", "Repo snapshot"], ["ollama", "Ollama"]]) {
@@ -654,19 +708,26 @@ function renderList() {
   const terms = h("select", { "aria-label": "Licence terms", title: "Read from the publisher's licence statement alone. Nobody checks it." },
     [["any", "Any licence"], ["open", "Permissive"], ["conditions", "Has use conditions"], ["noncommercial", "Non-commercial only"], ["unknown", "Terms not recognised"]].map(([v, t]) => h("option", { value: v, selected: state.terms === v }, t)));
   terms.addEventListener("change", () => { state.terms = terms.value; writeQuery(); paintRows(); });
+  const family = h("select", { "aria-label": "Model family", "data-filter": "family", title: "Read from each model's name." });
+  family.addEventListener("change", () => { state.family = family.value; writeQuery(); paintRows(); });
+  $family = family; familiesFor = null;
+  const from = h("select", { "aria-label": "Whose model", "data-filter": "from", title: "Originals: a listing that matches a source under the lab's own account. Quantized: one that matches a source which says it is a quantization of another account's model, or a well-known converter's upload." },
+    [["any", "From anyone"], ["original", "Originals"], ["quantized", "Quantized"]].map(([v, t]) => h("option", { value: v, selected: state.from === v }, t)));
+  from.addEventListener("change", () => { state.from = from.value; writeQuery(); paintRows(); });
   const ver = h("input", { type: "checkbox", checked: state.verified });
   ver.addEventListener("change", () => { state.verified = ver.checked; writeQuery(); paintRows(); });
   $count = h("span", { class: "count" });
   $grid = h("div", { class: "grid" });
   $app.append(
     h("div", { class: "toolbar" }, search, sort),
-    h("div", { class: "filters" }, seg, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), terms, $count),
+    h("div", { class: "filters" }, seg, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), family, from, terms, $count),
     $grid,
   );
   paintRows();
 }
 function paintRows() {
   if (!$grid) return;
+  paintFamilies();
   clear($grid);
   if (!state.catalog) {
     if (state.catalogError) { $grid.append(h("div", { class: "empty err" }, "Could not load the catalog: " + state.catalogError)); $count.textContent = ""; return; }
@@ -885,7 +946,7 @@ async function renderModel(filesId) {
       w && typeof w.sourceGated === "boolean" ? [h("dt", null, "access"), h("dd", { text: w.sourceGated ? GATED_NOTE : "open at the source" })] : null,
     ) : null,
     h("div", { class: "verdict" }, h("span", { class: "badge " + verdict[0] }, verdict[1]), h("span", { text: verdict[2] })),
-    info.official ? h("div", { class: "verdict" }, h("span", { class: "badge b-official" }, "Official org"), h("span", { text: "This source's account is on the list of labs' own accounts. That says who runs it, not that these files are safe." })) : null,
+    info.standing ? h("div", { class: "verdict", "data-standing-note": info.standing.kind }, standingNode(info.standing), h("span", { text: standingLabel(info.standing).note })) : null,
   ));
   // Counts and freshness only: no wallet addresses or endpoints on the page.
   const seeders = d.seeders || [];
@@ -957,7 +1018,7 @@ const HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="description" content="Halo Catalog: an open, on-chain catalog of open-weight AI models, shared peer to peer and checked byte for byte.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Halo Catalog</title>
@@ -970,17 +1031,20 @@ const HTML = `<!doctype html>
 <div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Halo Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
 <section class="intro" aria-labelledby="intro-title">
 <h2 id="intro-title">An open catalog of open-weight models, kept by the people who use them</h2>
-<p class="lede">Halo Catalog records open-weight AI models on Base and shares the files peer to peer. A listing can't be quietly removed, every file can be checked byte for byte, and the files stay available while someone seeds them or the source a listing names is online.</p>
-<ul class="pillars">
-<li><b>Hard to take down.</b> The listings live on-chain: no company can delete one or switch the catalog off. Rebuilding the catalog from Base needs an RPC that serves its history, or a snapshot from another indexer. The files themselves stay available only while someone seeds them or the named source is online.</li>
-<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and, when a listing names a source on Hugging Face, ModelScope or the Ollama library, against that source. A match means identical to the named source. It is not a safety review.</li>
-<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
-</ul>
+<p class="lede">Open-weight AI models, recorded on Base and shared peer to peer. A listing can't be quietly removed, and every file can be checked byte for byte.</p>
 <div class="cta">
 <a class="btn-get" href="https://github.com/warden-protocol/halo-catalog" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
 <span class="cta-note">macOS app, and a Docker image for Linux servers. Linux and Windows apps are planned.</span>
 </div>
+<details class="how">
+<summary>How it works</summary>
+<ul class="pillars">
+<li><b>Hard to take down.</b> The listings live on-chain: no company can delete one or switch the catalog off. Rebuilding the catalog from Base needs an RPC that serves its history, or a snapshot from another indexer. The files themselves stay available only while someone seeds them or the source a listing names is online.</li>
+<li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and, when a listing names a source on Hugging Face, ModelScope or the Ollama library, against that source. A match means identical to the named source. It is not a safety review.</li>
+<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
+</ul>
 <p class="about-indexer">Anyone can run an indexer; this is one. It reads the catalog from Base, checks signatures and the sources listings name, and lists what it finds. It hosts no model files: it provides magnet links and .torrent files, and downloads come from other people's apps or straight from the named source.</p>
+</details>
 </section>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>

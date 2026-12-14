@@ -87,7 +87,7 @@ esbuild
     copyFileSync(path.join(root, "src/renderer/assets/favicon-32.png"), path.join(out, "web/favicon.ico"));
     copyFileSync(path.join(root, "src/renderer/styles.css"), path.join(out, "web/styles.css"));
     copyFileSync(path.join(root, "src/renderer/assets/halo-mark.svg"), path.join(out, "web/assets/halo-mark.svg"));
-    for (const f of readdirSync(path.join(root, "src/renderer/assets/brands"))) copyFileSync(path.join(root, "src/renderer/assets/brands", f), path.join(out, "web/assets", `brand-${f}`));
+    for (const f of readdirSync(path.join(root, "../src/logos"))) copyFileSync(path.join(root, "../src/logos", f), path.join(out, "web/assets", `brand-${f}`));
     const fonts = {
       "archivo.woff2": "@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2",
       "azeret-mono.woff2": "@fontsource-variable/azeret-mono/files/azeret-mono-latin-wght-normal.woff2",

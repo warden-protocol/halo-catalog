@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
 import { api, Empty, errorText, HashChip, ModelLogo, Notice, Progress } from "../ui.js";
-import { modelBrand } from "../../shared/brands.js";
+import { familyLabel, modelBrand } from "../../shared/brands.js";
 import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
@@ -151,7 +151,7 @@ export function DiscoverScreen({
   const familyCount = new Map<string, { label: string; n: number }>();
   for (const i of result?.items ?? []) {
     const b = familyOf(i);
-    if (b) familyCount.set(b.id, { label: b.label, n: (familyCount.get(b.id)?.n ?? 0) + 1 });
+    if (b) familyCount.set(b.id, { label: familyLabel(b.id), n: (familyCount.get(b.id)?.n ?? 0) + 1 });
   }
   const families = [...familyCount].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
   const shown = sortItems(

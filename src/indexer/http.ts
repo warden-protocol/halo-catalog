@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, isIP, type AddressInfo } from "node:net";
 import { TORRENT_CONTENT_TYPE } from "../api.js";
@@ -7,6 +8,24 @@ import { HttpError } from "./errors.js";
 import type { Indexer } from "./index.js";
 import { CATALOG_PAGE, wantsHtml } from "./page.js";
 import { catalog, filesBySha, modelDetail } from "./views.js";
+
+const LOGO_DIR = new URL("../logos/", import.meta.url);
+const logos = new Map<string, Buffer | null>();
+/** "qwen.svg" from the logos that ship with the indexer (src/logos), or null. Only names of that exact shape are looked up. */
+function logoFile(name: string): Buffer | null {
+  if (!/^[a-z0-9]{1,32}\.svg$/.test(name)) return null;
+  if (!logos.has(name)) {
+    let file: Buffer | null = null;
+    try {
+      // One-colour logos take the text colour in the app; an image can't, so they get the page's ink.
+      file = Buffer.from(readFileSync(new URL(name, LOGO_DIR), "utf8").replaceAll("currentColor", "#08090f"));
+    } catch {
+      // Not one of ours.
+    }
+    logos.set(name, file);
+  }
+  return logos.get(name) ?? null;
+}
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_TORRENT_BYTES = 2 * 1024 * 1024;
@@ -267,6 +286,12 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
       return send(res, 200, { name: "halo-models indexer", catalogPage: "/", endpoints: ix.config.points ? [...API_INDEX, "/points"] : API_INDEX }, "application/json", { vary: "Accept" });
     }
     return sendPage(req, res, head);
+  }
+  // Logos for the catalog page: a fixed set of files that ship with the indexer, never anything from the catalog.
+  if (method === "GET" && parts[0] === "logo" && parts.length === 2) {
+    const logo = logoFile(parts[1]!);
+    if (!logo) throw new HttpError(404, "no such logo");
+    return send(res, 200, logo, "image/svg+xml", { "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
   }
   if (method === "GET" && url.pathname === "/snapshot") {
     return sendSnapshot(ix, req, res, head);

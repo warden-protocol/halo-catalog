@@ -5,6 +5,7 @@ import vm from "node:vm";
 import type { CatalogEntry, Health, ModelDetail } from "../src/api.js";
 import { startHttp } from "../src/indexer/http.js";
 import { Indexer } from "../src/indexer/index.js";
+import { BRANDS_PAGE_JS } from "../src/indexer/brands-page.js";
 import { LOOKALIKE_PAGE_JS } from "../src/indexer/lookalike-page.js";
 import { CATALOG_PAGE, CHAIN_LINKS, MAGNET_HELPERS, TRUST_HELPERS, wantsHtml } from "../src/indexer/page.js";
 import { lookalikeWarning } from "../src/lookalike.js";
@@ -226,7 +227,7 @@ test("wantsHtml: only an explicit text/html preference", () => {
   assert.equal(wantsHtml("text/html"), true);
 });
 
-test("catalog page wording: 'Matches <source>', a separate Official org mark, the publisher's licence statement, and no claims it can't back", () => {
+test("catalog page wording: 'Matches <source>', a separate mark for whose model it is, the publisher's licence statement, and no claims it can't back", () => {
   const html = CATALOG_PAGE.body.toString("utf8");
   for (const gone of [/official release/i, /permits redistribution/i, /redistributable/i, /Every file matches/i, /Verified \u00b7/, /For Mac, Linux, Windows and Docker/, /never to a download/i]) {
     assert.ok(!gone.test(html), `the page no longer says ${gone}`);
@@ -239,7 +240,9 @@ test("catalog page wording: 'Matches <source>', a separate Official org mark, th
     "needs an RPC that serves its history, or a snapshot",
     "magnet link and a .torrent file",
     "provided as is, without warranty",
-    "licence (publisher's statement)",
+    // Written out on a model's page; the list says "licence" and keeps the rest in the tooltip.
+    "Licence (publisher's statement)",
+    "The publisher's own signed statement of the licence. Nobody checks it.",
     "Gated at the source: you need to accept its terms there",
   ]) {
     assert.ok(html.includes(there), `the page says: ${there}`);
@@ -248,7 +251,7 @@ test("catalog page wording: 'Matches <source>', a separate Official org mark, th
 
 test("catalog page: what it says about a listing's source, and the look-alike guard, run in the page exactly as in the app", () => {
   type Info = { status: { cls: string; text: string }; official: boolean; extra: Array<{ text: string; title: string }>; notes: Array<{ cls: string; text: string }>; sourceLicense: string | null };
-  const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, lookalikeWarning, sourceRef, parseUp, officialSource })`) as {
+  const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${BRANDS_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, lookalikeWarning, sourceRef, parseUp, officialSource, modelBrand, sourceStanding, standingText, matchesOrigin })`) as {
     describe(e: unknown): Info;
     lookalikeWarning(name: string, up?: string | null): string | null;
     sourceRef(up: unknown): string;
@@ -397,4 +400,73 @@ test("magnet links carry a web seed only when the file's address at the source i
   assert.ok(!magnetFor({ path: "../x.safetensors", size: 10, sha256: sha, torrent }, hf, "repo")!.includes("ws="));
   assert.ok(!magnetFor({ path: "m.safetensors", size: 10, sha256: sha, torrent }, { ...hf, revision: "main" }, "repo")!.includes("ws="), "an unpinned source has no exact address");
   assert.equal(magnetFor({ path: "m.gguf", size: 10, sha256: sha }, hf, "files"), null);
+});
+
+test("catalog page: logos and whose-model labels are worked out in the page exactly as in the app", async () => {
+  const { modelBrand } = await import("../src/brands.js");
+  const { matchesOrigin, sourceStanding, standingText } = await import("../src/standing.js");
+  const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${BRANDS_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, modelBrand, sourceStanding, standingText, matchesOrigin })`) as {
+    describe(e: unknown): { standing: { kind: string } | null; official: boolean };
+    modelBrand(...names: Array<string | null>): { id: string; label: string } | null;
+    sourceStanding(up: unknown, base?: unknown): never;
+    standingText(s: unknown): string;
+    matchesOrigin(s: unknown, want: string): boolean;
+  };
+  // The family logo, name by name.
+  const names: Array<[string, string | null]> = [
+    ["unsloth/Qwen4-35B-A3B-GGUF", null],
+    ["hf.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF:Q4_K_M", null],
+    ["mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF", null],
+    ["llama3.1:8b", "ollama:library/llama3.1@8b"],
+    ["gemma-4-31b-persona-voice-iq4_xs:latest", "huggingface:ego-ai/Gemma-4-31B-Persona-Voice-GGUF@" + "a".repeat(40)],
+    ["my-model", "huggingface:google/some-repo@" + "a".repeat(40)],
+    ["peasantsmith/GLM-5.3-Flash-Maya-GGUF", null],
+    ["xinsir/controlnet-union-sdxl-1.0", null],
+    ["unsloth/Inkling-2-Mini-GGUF", null],
+    ["tinyllama:latest", null],
+    ["someone/bernie-7b", null],
+    ["", null],
+  ];
+  for (const [name, up] of names) assert.deepEqual(page.modelBrand(name, up) && { ...page.modelBrand(name, up)! }, modelBrand(name, up), `logo for ${JSON.stringify(name)}`);
+
+  // Whose model it is, and the search filter built on it.
+  const hf = (repo: string) => ({ source: "huggingface" as const, repo });
+  const cases: Array<[{ source: "huggingface" | "ollama"; repo: string }, { repo: string; relation: "quantized" | "finetune" | "merge" | "adapter" | null } | null | undefined]> = [
+    [hf("Qwen/Qwen3-4B"), null],
+    [hf("Qwen/Qwen3-4B"), undefined],
+    [hf("Qwen/Qwen3-4B-GGUF"), { repo: "Qwen/Qwen3-4B", relation: "quantized" }],
+    [hf("unsloth/Qwen3-4B-GGUF"), { repo: "Qwen/Qwen3-4B", relation: "quantized" }],
+    [hf("someone/Qwen3-4B-tuned"), { repo: "Qwen/Qwen3-4B", relation: "finetune" }],
+    [hf("NousResearch/Hermes-4"), { repo: "meta-llama/Llama-4", relation: null }],
+    [hf("unsloth/something"), null],
+    [hf("someone/their-own-model"), null],
+    [{ source: "ollama", repo: "library/llama3.2" }, undefined],
+    [{ source: "ollama", repo: "someone/llama3.2" }, undefined],
+  ];
+  for (const [up, base] of cases) {
+    const here = sourceStanding(up, base);
+    const there = base === undefined ? page.sourceStanding(up) : page.sourceStanding(up, base);
+    assert.equal(page.standingText(there), standingText(here), `label for ${up.repo}`);
+    for (const want of ["any", "original", "quantized"] as const) assert.equal(page.matchesOrigin(there, want), matchesOrigin(here, want), `${want} for ${up.repo}`);
+  }
+
+  // A listing's label comes from the base model this indexer read at the source; without it, from the account alone.
+  const commit = "81a0b3d826fcfb27cdc3a04ee91df94218a451d7";
+  const entry = (upstream: string, more: object = {}) => ({ name: "x:1", license: "mit", manifests: [], upstreamVerified: true, witness: { state: "matched", upstream: `${upstream}@${commit}`, witnessedAt: 1_765_500_000, ...more } });
+  const variant = page.describe(entry("huggingface:unsloth/Tiny-GGUF", { sourceBase: { repo: "Qwen/Tiny", relation: "quantized" } }));
+  assert.equal(page.standingText(variant.standing), "Quantized from Qwen/Tiny (stated) · known converter");
+  assert.equal(variant.official, false);
+  assert.equal(page.standingText(page.describe(entry("huggingface:unsloth/Tiny-GGUF")).standing), "Known converter", "base model not read yet");
+  assert.equal(page.standingText(page.describe(entry("huggingface:Qwen/Tiny", { sourceBase: null })).standing), "Original · Qwen");
+  assert.equal(page.standingText(page.describe(entry("huggingface:Qwen/Tiny")).standing), "Lab account · Qwen");
+  assert.equal(page.describe({ name: "x:1", license: "mit", manifests: [], upstreamVerified: null }).standing, null, "nothing is said of a listing that doesn't match a source");
+});
+
+test("the indexer serves the logos that ship with it, and nothing else, at /logo/<id>.svg", async () => {
+  const ok = await fetch(`${base}/logo/qwen.svg`);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("content-type"), "image/svg+xml");
+  assert.match(ok.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+  assert.match(await ok.text(), /^<svg /);
+  for (const bad of ["/logo/nope.svg", "/logo/..%2Fbrands.ts", "/logo/NOTICE.md", "/logo/qwen.svg/x", "/logo/"]) assert.equal((await fetch(`${base}${bad}`)).status, 404, bad);
 });

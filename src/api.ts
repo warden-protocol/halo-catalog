@@ -112,6 +112,11 @@ export interface EntryWitness {
   sourceGated?: boolean;
   /** The listing pins a licence text by hash, and that exact text is (true) or is not (false) a licence file of the source at the pinned revision. */
   licenseTextAtSource?: boolean;
+  /**
+   * The model the source says it was made from ("quantized from Qwen/Qwen3-4B"): the uploader's own statement, which
+   * nothing can check. null when the source names none; absent when this indexer hasn't read it.
+   */
+  sourceBase?: { repo: string; relation: "quantized" | "finetune" | "merge" | "adapter" | null } | null;
 }
 
 export interface CatalogEntry {
