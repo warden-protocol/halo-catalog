@@ -102,6 +102,7 @@ process.env.HALO_MODELS_INDEXERS = indexerUrl;
 process.env.HALO_MODELS_PLAIN_PASSPHRASE = "1"; // keep the test out of the login keychain
 process.env.HALO_MODELS_TEST_CONFIRM = "accept"; // native confirmations (backup, spending) can't be clicked here; honoured only when not packaged
 process.env.HALO_MODELS_HIDDEN = "1";
+process.env.HALO_MODELS_TEST_PANEL = "1"; // the menu bar panel can't be clicked open here; honoured only when not packaged
 
 // A saved settings file with one value that no longer validates (a port below 1024): only that
 // field may be reset, and Settings says which.
@@ -133,6 +134,14 @@ function finish(err) {
   else console.log("SMOKE OK");
   app.exit(err ? 1 : 0);
 }
+
+// The menu bar panel is a window too (made a moment after start, by the test switch above).
+let panelWindow = null;
+app.on("browser-window-created", (_e, win) => {
+  win.webContents.once("did-finish-load", () => {
+    if (win.webContents.getURL().endsWith("#tray")) panelWindow = win;
+  });
+});
 
 app.once("browser-window-created", (_e, win) => {
   win.webContents.on("console-message", (e) => pageConsole.push(String(e.message ?? "")));
@@ -331,7 +340,9 @@ const EVIL_README = [
 ].join("\n\n");
 
 async function run(win) {
-  if (process.env.SMOKE_SHOT_DIR) win.setSize(1240, 900);
+  // Pictures are taken at a roomy size, or at SMOKE_SIZE ("1080x740" is the window's size on first start).
+  const [shotW, shotH] = (process.env.SMOKE_SIZE ?? "1240x900").split("x").map(Number);
+  if (process.env.SMOKE_SHOT_DIR) win.setSize(shotW || 1240, shotH || 900);
   const wc = win.webContents;
   const js = (code) => wc.executeJavaScript(code);
 
@@ -477,6 +488,7 @@ async function run(win) {
   // Get a model offers Hugging Face search and the other sources; bad input gets a plain answer without any network call.
   await js("document.querySelector('[data-tab=get]').click()");
   await waitFor(() => js("!!document.querySelector('#hf-search')"), "Hugging Face search");
+  await shot(wc, "get-hugging-face.png");
   // Halo Catalog is a source here too: the same listings, and picking one opens its page (where the peer-to-peer download starts).
   await click(js, "[data-source=halo]");
   await waitFor(() => js(`!!document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"]')`), "Get a model lists what is on Halo");
@@ -570,6 +582,17 @@ async function run(win) {
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);
   assert.equal(backup.mnemonic.split(" ").length, 12);
+
+  // The menu bar panel: the same page in its own small window, with the same numbers as Activity, and it may call the app.
+  await waitFor(() => panelWindow, "the menu bar panel's window");
+  const pjs = (code) => panelWindow.webContents.executeJavaScript(code);
+  await waitFor(() => pjs("!!document.querySelector('[data-panel=tray] [data-tray-status]') && document.querySelector('[data-tray-status]').textContent !== 'Starting…'"), "panel status");
+  assert.match(await pjs("document.querySelector('[data-tray-status]').textContent"), /^(Not sharing|Sharing \d+ models? · \d+ peers?)$/);
+  assert.equal(await pjs("document.documentElement.classList.contains('tray') && !document.querySelector('.sidebar')"), true, "the panel, not the whole app");
+  assert.equal(await pjs("!!document.querySelector('.tray-graph svg') && document.querySelectorAll('[data-action=tray-open],[data-action=tray-quit]').length"), 2);
+  assert.equal(panelWindow.webContents.getLastWebPreferences().sandbox, true);
+  assert.match(await pjs("window.haloModels.trayAction('nope').then(() => 'ok', (e) => e.message)"), /Bad request/);
+  await shot(panelWindow.webContents, "menu-bar-panel.png");
 
   // Not packaged: the generic Electron binary never claimed halo-catalog:// links.
   assert.deepEqual(linkClaims, [], "a dev/test run must not register a protocol handler");

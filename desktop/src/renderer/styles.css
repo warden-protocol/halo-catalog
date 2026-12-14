@@ -2724,3 +2724,282 @@ body::before {
   top: 50%;
   transform: translateY(-50%);
 }
+
+/*
+ * The panel under the menu bar icon (TrayPanel.tsx). The window is see-through with the system's
+ * popover material behind it, so the page paints no background of its own and follows the
+ * system's light or dark appearance.
+ */
+html.tray {
+  color-scheme: light dark;
+  --tray-ink: #14161c;
+  --tray-soft: rgba(20, 22, 28, 0.62);
+  --tray-line: rgba(20, 22, 28, 0.12);
+  --tray-well: rgba(20, 22, 28, 0.06);
+  --tray-up: #2f8f5b;
+  --tray-down: #3a5bff;
+}
+@media (prefers-color-scheme: dark) {
+  html.tray {
+    --tray-ink: #f3f4f7;
+    --tray-soft: rgba(243, 244, 247, 0.62);
+    --tray-line: rgba(243, 244, 247, 0.14);
+    --tray-well: rgba(243, 244, 247, 0.08);
+    --tray-up: #5fd494;
+    --tray-down: #8ea2ff;
+  }
+}
+html.tray,
+html.tray body,
+html.tray #root {
+  background: transparent;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+html.tray body::before {
+  display: none;
+}
+.tray-panel {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 14px;
+  color: var(--tray-ink);
+  font-size: 13px;
+  user-select: none;
+  cursor: default;
+  /* The Halo colours, as one thin line along the top. */
+  background: linear-gradient(90deg, #f6a23c, #ef5d6b 35%, #8a5cf6 70%, #3a7bff) top / 100% 3px no-repeat;
+}
+.tray-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tray-head .halo-inline {
+  width: 28px;
+  height: 28px;
+}
+.tray-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.tray-title strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+.tray-status {
+  color: var(--tray-soft);
+  font-size: 12px;
+}
+.tray-rates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.tray-rate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--tray-well);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tray-rate .icon {
+  width: 14px;
+  height: 14px;
+}
+.tray-up .icon {
+  color: var(--tray-up);
+}
+.tray-down .icon {
+  color: var(--tray-down);
+}
+.tray-graph {
+  position: relative;
+  border-radius: 9px;
+  background: var(--tray-well);
+  padding: 8px 8px 4px;
+}
+.tray-graph svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+}
+.tray-bar-up {
+  fill: var(--tray-up);
+}
+.tray-bar-down {
+  fill: var(--tray-down);
+}
+.tray-mid {
+  stroke: var(--tray-line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.tray-scale {
+  position: absolute;
+  left: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--tray-well);
+  color: var(--tray-soft);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+.tray-scale-up {
+  top: 10px;
+}
+.tray-scale-down {
+  bottom: 24px;
+}
+.tray-graph-idle {
+  position: absolute;
+  inset: 0 0 18px;
+  display: grid;
+  place-items: center;
+  color: var(--tray-soft);
+  font-size: 12px;
+}
+.tray-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  color: var(--tray-soft);
+  font-size: 10.5px;
+}
+.tray-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tray-section-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--tray-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.tray-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tray-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tray-row .brand-icon {
+  width: 16px;
+  height: 16px;
+}
+.tray-row .brand-initial {
+  border-color: var(--tray-line);
+  color: var(--tray-soft);
+}
+.tray-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.tray-row-meta {
+  flex: none;
+  color: var(--tray-soft);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.tray-empty {
+  margin: 0;
+  color: var(--tray-soft);
+  font-size: 12px;
+}
+.tray-more {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--tray-soft);
+  font: inherit;
+  font-size: 11.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tray-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tray-line);
+}
+.tray-btn {
+  border: 1px solid var(--tray-line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--tray-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.tray-btn:hover {
+  background: var(--tray-well);
+}
+.tray-btn-primary {
+  flex: 1;
+  border-color: transparent;
+  background: var(--tray-ink);
+  color: Canvas;
+}
+.tray-btn-primary:hover {
+  background: var(--tray-ink);
+  opacity: 0.88;
+}
+
+/*
+ * Drop-down menus. Left to the system, macOS draws its own arrow over the right-hand border of a
+ * styled menu, so the box looks open on one side. The arrow is drawn here instead, inside the box.
+ */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 30px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%235b6474%22 stroke-width=%222.2%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6.5 9.5l5.5 5.5 5.5-5.5%22/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 9px center !important;
+  background-size: 14px 14px !important;
+}
+
+/* In a row of filters only the last menu is pushed to the right edge; the others stay with the filters, not adrift in the middle. */
+.filter-row .sort {
+  margin-left: 0;
+}
+.filter-row .sort:last-child {
+  margin-left: auto;
+}
+
+/* A path or hash that wraps onto a second line keeps a closed box on each line, not one box cut in two. */
+code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
