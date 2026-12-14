@@ -9,7 +9,7 @@ import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
-import { panelPosition } from "./panel.js";
+import { panelPosition, windowsPanelPosition } from "./panel.js";
 import electronUpdater from "electron-updater";
 import { UpdateWatch } from "./updates.js";
 
@@ -280,9 +280,15 @@ function togglePanel() {
     void panel.loadFile(rendererFile, { hash: "tray" });
   }
   if (win) panel.setBackgroundColor(panelColour());
-  const icon = tray.getBounds();
-  const area = screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea;
-  const { x, y } = panelPosition(icon, area, PANEL_SIZE);
+  let x: number, y: number;
+  if (win) {
+    // The screen the pointer is on: it just clicked the icon.
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    ({ x, y } = windowsPanelPosition(display.bounds, display.workArea, PANEL_SIZE));
+  } else {
+    const icon = tray.getBounds();
+    ({ x, y } = panelPosition(icon, screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea, PANEL_SIZE));
+  }
   panel.setPosition(x, y, false);
   if (hidden) return; // a test run: the page loads, nothing appears on screen
   panel.show();

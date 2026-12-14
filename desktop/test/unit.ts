@@ -18,7 +18,7 @@ import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
-import { panelPosition } from "../src/main/panel.js";
+import { panelPosition, windowsPanelPosition } from "../src/main/panel.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
@@ -152,6 +152,22 @@ async function main() {
     // A second screen to the left (negative coordinates) still lands on it.
     const left = panelPosition({ x: -100, y: 1045, width: 24, height: 30 }, { x: -1920, y: 0, width: 1920, height: 1040 }, size);
     assert.ok(left.x >= -1920 && left.x + 320 <= 0 && left.y + 460 <= 1040);
+  });
+
+  await check("tray panel on Windows: in the clock's corner, clear of the taskbar wherever it is", () => {
+    const size = { width: 320, height: 460 };
+    const screen = { x: 0, y: 0, width: 1920, height: 1080 };
+    // Taskbar at the bottom (48 px): bottom-right, 12 px above it.
+    const bottom = windowsPanelPosition(screen, { x: 0, y: 0, width: 1920, height: 1032 }, size);
+    assert.deepEqual(bottom, { x: 1920 - 320 - 12, y: 1032 - 460 - 12 });
+    assert.ok(bottom.y + 460 <= 1032, "never over the taskbar");
+    // At the top: top-right, under it. On the left: bottom-left, beside it. On the right: bottom-right, beside it.
+    assert.deepEqual(windowsPanelPosition(screen, { x: 0, y: 48, width: 1920, height: 1032 }, size), { x: 1588, y: 60 });
+    assert.deepEqual(windowsPanelPosition(screen, { x: 64, y: 0, width: 1856, height: 1080 }, size), { x: 76, y: 608 });
+    assert.deepEqual(windowsPanelPosition(screen, { x: 0, y: 0, width: 1856, height: 1080 }, size), { x: 1524, y: 608 });
+    // A second screen to the left (negative coordinates), scaled to 1280 × 720 DIP.
+    const second = windowsPanelPosition({ x: -1280, y: 0, width: 1280, height: 720 }, { x: -1280, y: 0, width: 1280, height: 688 }, size);
+    assert.deepEqual(second, { x: -320 - 12, y: 688 - 460 - 12 });
   });
 
   await check("link handler: only a packaged app registers halo-catalog://", () => {

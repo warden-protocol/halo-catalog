@@ -19,3 +19,19 @@ export function panelPosition(icon: Rect, area: Rect, size: { width: number; hei
   if (cx >= area.x + area.width) return { x: Math.round(area.x + area.width - size.width - gap), y: centredY };
   return { x: centredX, y: Math.round(Math.max(icon.y + icon.height + gap, area.y + 6)) };
 }
+
+/**
+ * Windows: where its own flyouts open (the clock, quick settings), in the corner by the clock,
+ * just clear of the taskbar on whichever edge it is. The icon's own position isn't used: on a
+ * scaled display Windows can report it in physical pixels, and in the hidden-icons pop-up it is
+ * above the taskbar, both of which put the panel on top of the taskbar.
+ */
+export function windowsPanelPosition(screenBounds: Rect, area: Rect, size: { width: number; height: number }): { x: number; y: number } {
+  const margin = 12;
+  const right = area.x + area.width - size.width - margin;
+  const bottom = area.y + area.height - size.height - margin;
+  // The taskbar is on the edge where the work area stops short of the screen. Bottom when it can't be told (auto-hide).
+  if (area.y > screenBounds.y) return { x: right, y: area.y + margin };
+  if (area.x > screenBounds.x) return { x: area.x + margin, y: bottom };
+  return { x: right, y: bottom };
+}
