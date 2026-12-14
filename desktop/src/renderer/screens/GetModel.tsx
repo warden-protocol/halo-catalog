@@ -6,7 +6,7 @@ import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, No
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
 import { StandingBadge } from "./catalogParts.js";
-import { HaloMark } from "./Downloads.js";
+import { DownloadControls, HaloMark } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -36,7 +36,13 @@ export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings
     void api()
       .downloads()
       .then((list) => setDownloads(Object.fromEntries(list.map((d) => [d.filesId, d]))));
-    return api().onDownload((d) => setDownloads((prev) => ({ ...prev, [d.filesId]: d })));
+    return api().onDownload((d) =>
+      setDownloads((prev) => {
+        if (!d.removed) return { ...prev, [d.filesId]: d };
+        const { [d.filesId]: _gone, ...rest } = prev;
+        return rest;
+      }),
+    );
   }, []);
 
   const open = async (src: GetSource, input: string, sha256?: string) => {
@@ -787,7 +793,10 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
       {error && <Notice tone="error">{error}</Notice>}
       {active && (
         <div className="dl">
-          <Progress value={download.downloaded} total={download.total} />
+          <div className="download-bar">
+            <Progress value={download.downloaded} total={download.total} />
+            <DownloadControls d={download} />
+          </div>
           <div className="small muted">
             {download.phase === "installing" ? "Checking and installing…" : `Downloading ${formatBytes(download.downloaded)}${download.total ? ` of ${formatBytes(download.total)}` : ""}`}
           </div>

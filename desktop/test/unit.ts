@@ -647,6 +647,37 @@ async function main() {
     assert.equal(cameFromText(0, 0, "huggingface"), "");
   });
 
+  await check("downloads: Cancel deletes what was downloaded and drops it from the list, on every screen; nothing unknown can be paused or cancelled", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const data = join(work, "data-cancel");
+    const dl = join(work, "downloads-cancel");
+    const staging = join(dl, "some-org", "Other-Model-GGUF", ".halo-downloads");
+    mkdirSync(staging, { recursive: true });
+    mkdirSync(data, { recursive: true });
+    const part = join(staging, `sha256-${"cd".repeat(32)}.part`);
+    writeFileSync(part, Buffer.alloc(2048));
+    const s3: Settings = { ...settings, downloadDir: dl };
+    const rows: DownloadStatus[] = [];
+    const c3 = new Core({ dataDir: data, settings: () => s3, signer: async () => wallet, onModelsChanged: () => {}, onDownload: (d) => rows.push(d), log: () => {} });
+    try {
+      await (c3 as unknown as { unfinishedLoaded: Promise<void> }).unfinishedLoaded;
+      const [found] = c3.downloads();
+      assert.deepEqual([found!.resumable, !!found!.paused, !!found!.cancellable], [true, false, false], "found after a restart: not finished, not 'paused', not running");
+      assert.throws(() => c3.pauseDownload(found!.filesId), /can't be paused/, "only a running download can be paused");
+      assert.throws(() => c3.pauseDownload("nope"), /can't be paused/);
+      await assert.rejects(c3.cancelDownload("nope"), /can't be stopped/);
+      assert.deepEqual(await c3.cancelDownload(found!.filesId), []);
+      assert.ok(!existsSync(part) && !existsSync(staging), "what it had downloaded is deleted");
+      assert.ok(!existsSync(join(dl, "some-org")) && existsSync(dl), "the folders made for it go when they are empty; the download folder stays");
+      const last = rows.at(-1)!;
+      assert.deepEqual([last.filesId, last.removed, last.resumable, last.cancellable], [found!.filesId, true, false, false], "every screen showing it hears it is gone");
+      await assert.rejects(c3.resumeDownload(found!.filesId), /can't be resumed/);
+      await assert.rejects(c3.cancelDownload(found!.filesId), /can't be stopped/, "a second cancel has nothing to act on");
+    } finally {
+      await c3.stop();
+    }
+  });
+
   await check("unfinished downloads: partial data with no record is found, listed, and removed with its data", async () => {
     const { mkdirSync } = await import("node:fs");
     const data = join(work, "data-unfinished");

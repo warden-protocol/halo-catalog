@@ -1,5 +1,6 @@
 // One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
+import { DownloadControls } from "./Downloads.js";
 import { useEffect, useState } from "react";
 import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, standingLabel, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
@@ -440,6 +441,7 @@ function DownloadProgress({ d }: { d: DownloadStatus }) {
       <div className="download-bar">
         <Progress value={d.downloaded} total={d.total || 1} />
         <span className="download-pct">{d.total > 0 ? `${pct.toFixed(pct < 10 ? 1 : 0)}%` : ""}</span>
+        <DownloadControls d={d} />
       </div>
       <div className="small muted">
         {bits.join(" · ")}
