@@ -83,6 +83,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
           ...(shown.witness_reason ? { reason: shown.witness_reason } : {}),
           ...(shown.upstream_license ? { sourceLicense: shown.upstream_license, licenseDiffers: !sameLicense(shown.upstream_license, named.license) } : {}),
           ...(shown.upstream_gated != null ? { sourceGated: shown.upstream_gated === 1 } : {}),
+          ...(shown.upstream_base != null ? { sourceBase: readBase(shown.upstream_base) } : {}),
           // The entry shows the naming manifest's pinned text: the finding is reported only when it is about that manifest.
           ...(shown.license_text_ok != null && shown.manifest_hash === named.manifest_hash ? { licenseTextAtSource: shown.license_text_ok === 1 } : {}),
         }
@@ -258,4 +259,17 @@ export function filesBySha(db: IndexerDb, sha256: string): FileMatch[] {
     });
   }
   return out;
+}
+
+/** The stored base model of a source ("-" for none), read back defensively: it came from somebody's model card. */
+function readBase(stored: string): NonNullable<EntryWitness["sourceBase"]> | null {
+  if (stored === "-") return null;
+  try {
+    const v = JSON.parse(stored) as { repo?: unknown; relation?: unknown };
+    if (typeof v.repo !== "string" || !/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(v.repo)) return null;
+    const relation = (["quantized", "finetune", "merge", "adapter"] as const).find((r) => r === v.relation) ?? null;
+    return { repo: v.repo, relation };
+  } catch {
+    return null;
+  }
 }

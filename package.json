@@ -9,7 +9,7 @@
     "halo-share": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc && cp src/ModelRegistry.abi.json src/ModelRegistry.bytecode.txt dist/",
+    "build": "tsc && cp src/ModelRegistry.abi.json src/ModelRegistry.bytecode.txt dist/ && rm -rf dist/logos && cp -R src/logos dist/logos",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "tsx --import ./test/setup.ts --test test/*.test.ts",
     "cli": "tsx src/cli.ts",

@@ -545,11 +545,11 @@ async function main() {
     assert.equal(id("some-finetune-7b"), null);
     assert.equal(id(null, ""), null);
     for (const b of [modelBrand("qwen3"), sourceBrand("ollama"), sourceBrand("huggingface"), sourceBrand("modelscope"), sourceBrand("~/.lmstudio/models"), modelBrand("x/glm-4"), modelBrand("openai/whisper-large")]) {
-      assert.ok(b && existsSync(join(desktop, "src/renderer/assets/brands", `${b.id}.svg`)), `logo file for ${b?.id}`);
+      assert.ok(b && existsSync(join(desktop, "../src/logos", `${b.id}.svg`)), `logo file for ${b?.id}`);
     }
     // The family filter: every family offered has a logo, and its search word finds names of that family.
     for (const f of POPULAR_FAMILIES) {
-      assert.ok(existsSync(join(desktop, "src/renderer/assets/brands", `${f.id}.svg`)), `logo for ${f.label}`);
+      assert.ok(existsSync(join(desktop, "../src/logos", `${f.id}.svg`)), `logo for ${f.label}`);
       assert.equal(modelBrand(`someone/${f.search}-4-8b-GGUF`)?.id, f.id, `"${f.search}" is read as ${f.label}`);
     }
     assert.ok(isPopularFamily("qwen") && !isPopularFamily("nope") && !isPopularFamily(3));

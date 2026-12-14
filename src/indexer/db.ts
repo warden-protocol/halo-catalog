@@ -145,6 +145,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["manifests", "witness_reason", "TEXT"], // why it is undecided or a mismatch, in plain words
   ["manifests", "source_gone_at", "INTEGER"], // a verified manifest whose source has since disappeared: when that was first seen
   ["manifests", "upstream_license", "TEXT"], // the licence the source's model card states
+  ["manifests", "upstream_base", "TEXT"], // the model the source says it was made from, as JSON; "-" when it names none; NULL when not read
   ["manifests", "upstream_gated", "INTEGER"], // 1 = the source is gated, 0 = it isn't, NULL = unknown
   // The secret a seeder issued to this indexer with its claim (schema 4): presented in the halo_proof request.
   ["seed_claims", "proof_token", "TEXT"],
@@ -187,6 +188,7 @@ export interface ManifestRow {
   witness_reason?: string | null;
   source_gone_at?: number | null;
   upstream_license?: string | null;
+  upstream_base?: string | null;
   upstream_gated?: number | null;
   license_text_ok?: number | null;
 }
@@ -199,6 +201,8 @@ export interface WitnessUpdate {
   gated?: boolean;
   license?: string;
   licenseText?: boolean;
+  /** The model the source says it was made from: null when it names none, absent when that wasn't read. */
+  base?: { repo: string; relation: string | null } | null;
 }
 
 export interface TorrentRefRow {
@@ -479,6 +483,7 @@ export class IndexerDb {
     if (!prev) return;
     const card = (set: string[], args: Array<string | number | null>) => {
       if (w.license !== undefined) (set.push("upstream_license = ?"), args.push(w.license));
+      if (w.base !== undefined) (set.push("upstream_base = ?"), args.push(w.base ? JSON.stringify({ repo: w.base.repo, relation: w.base.relation }) : "-"));
       if (w.gated !== undefined) (set.push("upstream_gated = ?"), args.push(w.gated ? 1 : 0));
       if (w.licenseText !== undefined) (set.push("license_text_ok = ?"), args.push(w.licenseText ? 1 : 0));
     };
