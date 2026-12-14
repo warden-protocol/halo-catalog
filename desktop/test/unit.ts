@@ -519,12 +519,27 @@ async function main() {
     const id = (...n: Array<string | null>) => modelBrand(...n)?.id ?? null;
     assert.equal(id("unsloth/Qwen4-35B-A3B-GGUF"), "qwen", "the family wins over the account");
     assert.equal(id("llama3.1:8b"), "meta");
-    assert.equal(id("hf.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF:Q4_K_M"), "qwen", "the first family in the list that the name contains");
+    // Several families in one name: the one named first is the model, the rest say what it was built on or distilled from.
+    assert.equal(id("hf.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF:Q4_K_M"), "deepseek");
+    assert.equal(id("mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF"), "deepseek");
+    assert.equal(id("mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF"), "qwen");
+    assert.equal(id("bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF"), "xiaomimimo");
+    assert.equal(id("dphn/dolphin-2.9.1-yi-1.5-34b"), "dolphin");
+    // A word inside another word is not a family, and "sdxl" as a suffix is a format.
+    assert.equal(id("peasantsmith/GLM-5.3-Flash-Maya-GGUF"), "zai", "'Maya' is not Aya");
+    assert.equal(id("someone/bernie-7b"), null, "'bernie' is not ERNIE");
+    assert.equal(id("xinsir/controlnet-union-sdxl-1.0"), null);
+    assert.equal(id("stabilityai/sdxl-turbo"), "stability");
+    assert.equal(id("distilbert/distilgpt2"), null);
+    assert.equal(id("openai-community/gpt2"), "openai");
+    assert.equal(id("handy-computer/parakeet-tdt-0.6b-v3-gguf"), "nvidia");
+    assert.equal(id("QuantStack/Wan2.2-I2V-A14B-GGUF"), "alibaba");
     assert.equal(id("gemma-4-31b-persona-voice-iq4_xs:latest"), "gemma");
     assert.equal(id("zai-org/GLM-5"), "zai");
     assert.equal(id("mistralai/Devstral-Small"), "mistral");
     assert.equal(id("microsoft/phi-4"), "microsoft");
-    assert.equal(id("my-model", "huggingface:unsloth/some-repo@" + "a".repeat(40)), "unsloth", "the account of the source, when the name says nothing");
+    assert.equal(id("my-model", "huggingface:google/some-repo@" + "a".repeat(40)), "google", "the account of the source, when the name says nothing");
+    assert.equal(id("unsloth/Inkling-2-Mini-GGUF"), null, "a converter's logo never stands in for the model's");
     assert.equal(id("ollama-helper-7b"), null, "'ollama' is not a Llama model");
     assert.equal(id("tinyllama:latest"), null);
     assert.equal(id("some-finetune-7b"), null);
