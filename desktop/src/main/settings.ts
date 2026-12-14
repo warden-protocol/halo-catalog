@@ -7,13 +7,16 @@ import { getAddress, isAddress } from "ethers";
 import { parseTrustedList } from "../../../src/trust.js";
 import type { EngineChoice, Settings, TrustedPublisher } from "../shared/api.js";
 
-// Build-time defaults for a tester round, injected by scripts/build.cjs (esbuild `define`)
-// from HALO_MODELS_DEFAULT_{INDEXERS,REGISTRY,RPC} present when the app is built. They are
-// undefined in unbundled runs (tests, tsx), hence the typeof guards.
+// Build-time defaults, injected by scripts/known-defaults.cjs (esbuild `define`): the known
+// publishers and indexers in the repository's known/*.json joined with HALO_MODELS_DEFAULT_*
+// present when the app is built. They are undefined in unbundled runs (tests, tsx), hence the
+// typeof guards.
 declare const __HALO_DEFAULT_INDEXERS__: string | undefined;
 declare const __HALO_DEFAULT_REGISTRY__: string | undefined;
 declare const __HALO_DEFAULT_RPC__: string | undefined;
 declare const __HALO_DEFAULT_TRUSTED__: string | undefined;
+/** JSON {publishers: string[], indexers: string[]}: known entries withdrawn from the lists. */
+declare const __HALO_WITHDRAWN__: string | undefined;
 
 const built = {
   indexers: typeof __HALO_DEFAULT_INDEXERS__ === "string" ? __HALO_DEFAULT_INDEXERS__ : "",
@@ -21,6 +24,26 @@ const built = {
   rpc: typeof __HALO_DEFAULT_RPC__ === "string" ? __HALO_DEFAULT_RPC__ : "",
   trusted: typeof __HALO_DEFAULT_TRUSTED__ === "string" ? __HALO_DEFAULT_TRUSTED__ : "",
 };
+
+export interface Withdrawn {
+  publishers: string[];
+  indexers: string[];
+}
+
+function readWithdrawn(text: string): Withdrawn {
+  try {
+    const w = JSON.parse(text) as Partial<Withdrawn>;
+    return {
+      publishers: Array.isArray(w.publishers) ? w.publishers.filter((a): a is string => typeof a === "string" && isAddress(a)) : [],
+      indexers: Array.isArray(w.indexers) ? w.indexers.filter((u): u is string => typeof u === "string") : [],
+    };
+  } catch {
+    return { publishers: [], indexers: [] };
+  }
+}
+
+/** Known publishers and indexers withdrawn from the repository's lists (a lost key, a shut-down indexer): taken off installs. */
+export const WITHDRAWN: Withdrawn = readWithdrawn(typeof __HALO_WITHDRAWN__ === "string" ? __HALO_WITHDRAWN__ : "{}");
 
 /** mainnet.base.org rate-limits eth_getLogs ("request limit reached"), so default to a public node that doesn't. */
 export const FALLBACK_RPC = "https://base-rpc.publicnode.com";
@@ -85,17 +108,19 @@ export const MAX_TRUSTED = 100;
 /**
  * Keep the built-in trusted publishers (this build's defaults) on the list: add the ones a saved
  * settings file from an earlier build doesn't have yet, unless the user removed them, fill in a
- * missing label from the default, and mark them built in (for Settings).
+ * missing label from the default, and mark them built in (for Settings). Addresses withdrawn from
+ * the known list come off, whoever added them.
  */
-export function withDefaultTrusted(s: Settings, defaults: TrustedPublisher[] = DEFAULT_SETTINGS.trusted): Settings {
+export function withDefaultTrusted(s: Settings, defaults: TrustedPublisher[] = DEFAULT_SETTINGS.trusted, withdrawn: string[] = WITHDRAWN.publishers): Settings {
   const dismissed = new Set((s.dismissedTrusted ?? []).map((a) => a.toLowerCase()));
+  const gone = new Set(withdrawn.map((a) => a.toLowerCase()));
   const byAddr = new Map(defaults.map((d) => [d.address.toLowerCase(), d]));
-  const trusted = s.trusted.map((t) => {
+  const trusted = s.trusted.filter((t) => !gone.has(t.address.toLowerCase())).map((t) => {
     const d = byAddr.get(t.address.toLowerCase());
     return d ? { address: t.address, label: t.label || d.label, builtIn: true } : { address: t.address, label: t.label };
   });
   for (const d of defaults) {
-    if (dismissed.has(d.address.toLowerCase()) || trusted.some((t) => t.address.toLowerCase() === d.address.toLowerCase())) continue;
+    if (gone.has(d.address.toLowerCase()) || dismissed.has(d.address.toLowerCase()) || trusted.some((t) => t.address.toLowerCase() === d.address.toLowerCase())) continue;
     trusted.push({ address: d.address, label: d.label, builtIn: true });
   }
   return { ...s, trusted };
@@ -110,6 +135,38 @@ export function dismissedDefaults(prev: Settings, next: Settings, defaults: Trus
     else out.add(d.address.toLowerCase());
   }
   return [...out].map((a) => getAddress(a));
+}
+
+function sameUrl(a: string, b: string): boolean {
+  return a.replace(/\/+$/, "").toLowerCase() === b.replace(/\/+$/, "").toLowerCase();
+}
+
+/**
+ * The same for indexers: add the built-in ones (known/indexers.json and the release's own) that a
+ * saved list doesn't have yet, unless the user removed them, and take withdrawn ones off.
+ */
+export function withDefaultIndexers(s: Settings, defaults: string[] = DEFAULT_SETTINGS.indexers, withdrawn: string[] = WITHDRAWN.indexers): Settings {
+  const dismissed = s.dismissedIndexers ?? [];
+  const indexers = s.indexers.filter((u) => !withdrawn.some((w) => sameUrl(u, w)));
+  for (const d of defaults) {
+    if (withdrawn.some((w) => sameUrl(d, w)) || dismissed.some((x) => sameUrl(x, d)) || indexers.some((u) => sameUrl(u, d))) continue;
+    indexers.push(d);
+  }
+  return { ...s, indexers };
+}
+
+/** Built-in indexers missing from a saved list were removed by the user: remember that. */
+export function dismissedIndexerDefaults(prev: Settings, next: Settings, defaults: string[] = DEFAULT_SETTINGS.indexers): string[] {
+  const out = (prev.dismissedIndexers ?? []).filter((x) => !next.indexers.some((u) => sameUrl(u, x)));
+  for (const d of defaults) {
+    if (!next.indexers.some((u) => sameUrl(u, d)) && !out.some((x) => sameUrl(x, d))) out.push(d);
+  }
+  return out;
+}
+
+/** Built-in publishers and indexers on, withdrawn ones off. */
+export function withDefaults(s: Settings): Settings {
+  return withDefaultIndexers(withDefaultTrusted(s));
 }
 
 function validateTrusted(input: unknown): TrustedPublisher[] {
@@ -201,6 +258,7 @@ export function validateSettings(input: unknown): Settings {
     downloadLimit: validLimit(s.downloadLimit, "download"),
     uploadLimit: validLimit(s.uploadLimit, "upload"),
     dismissedTrusted: Array.isArray(s.dismissedTrusted) ? s.dismissedTrusted.filter((a): a is string => typeof a === "string" && isAddress(a)).slice(0, MAX_TRUSTED).map((a) => getAddress(a)) : [],
+    dismissedIndexers: Array.isArray(s.dismissedIndexers) ? [...new Set(s.dismissedIndexers.filter(isHttpUrl).map((u) => u.replace(/\/+$/, "")))].slice(0, 100) : [],
   };
 }
 
@@ -242,6 +300,7 @@ const FIELD_LABELS: Record<keyof Settings, string> = {
   downloadLimit: "download limit",
   uploadLimit: "upload limit",
   dismissedTrusted: "removed built-in publishers",
+  dismissedIndexers: "removed built-in indexers",
   resetOnLoad: "",
 };
 /** Lists where one bad entry costs only that entry, not the list. */
@@ -303,7 +362,7 @@ export class SettingsStore {
     const text = await readFile(this.file, "utf8").catch(() => null);
     if (text === null) {
       // No settings yet: a first run.
-      this.current = withDefaultTrusted({ ...DEFAULT_SETTINGS });
+      this.current = withDefaults({ ...DEFAULT_SETTINGS });
       return this.get();
     }
     let raw: unknown = null;
@@ -313,7 +372,7 @@ export class SettingsStore {
       // Not JSON at all: recoverSettings reports it.
     }
     const { settings, reset } = recoverSettings(raw);
-    this.current = withDefaultTrusted(migrateIndexers(settings));
+    this.current = withDefaults(migrateIndexers(settings));
     this.reset = reset;
     if (reset.length) {
       // Keep what was there, so nothing is lost when the next save overwrites the file.
@@ -336,7 +395,7 @@ export class SettingsStore {
   async save(next: Settings): Promise<Settings> {
     const valid = validateSettings(next);
     this.reset = [];
-    this.current = withDefaultTrusted({ ...valid, dismissedTrusted: dismissedDefaults(this.current, valid) });
+    this.current = withDefaults({ ...valid, dismissedTrusted: dismissedDefaults(this.current, valid), dismissedIndexers: dismissedIndexerDefaults(this.current, valid) });
     await mkdir(dirname(this.file), { recursive: true });
     await writeFileAtomic(this.file, JSON.stringify(this.current, null, 2), { mode: 0o600 });
     return this.get();

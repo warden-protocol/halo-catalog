@@ -20,8 +20,10 @@ COPY desktop/vendor desktop/vendor
 RUN cd desktop && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
 COPY src src
 COPY desktop/src desktop/src
-COPY desktop/scripts/build-server.cjs desktop/scripts/build-server.cjs
-# Optional defaults baked into the image (never committed); the same variables at run time win.
+COPY desktop/scripts/build-server.cjs desktop/scripts/known-defaults.cjs desktop/scripts/
+# The known publishers and indexers every build carries (see CONTRIBUTING.md).
+COPY known known
+# Optional release defaults baked into the image on top of known/ (never committed); the same variables at run time win.
 ARG HALO_MODELS_DEFAULT_INDEXERS=""
 ARG HALO_MODELS_DEFAULT_REGISTRY=""
 ARG HALO_MODELS_DEFAULT_RPC=""

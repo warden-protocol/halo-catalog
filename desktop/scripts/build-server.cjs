@@ -5,6 +5,7 @@
 const { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { buildDefines } = require("./known-defaults.cjs");
 const pkg = require("../package.json");
 
 const root = path.resolve(__dirname, "..");
@@ -14,14 +15,9 @@ const out = path.join(root, "dist-server");
 rmSync(out, { recursive: true, force: true });
 for (const d of ["server", "web/assets"]) mkdirSync(path.join(out, d), { recursive: true });
 
-// The same optional build-time defaults as the Mac app (never committed); the HALO_MODELS_* runtime
-// environment wins over them, and saved settings over both.
-const buildDefaults = {
-  __HALO_DEFAULT_INDEXERS__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_INDEXERS ?? ""),
-  __HALO_DEFAULT_REGISTRY__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_REGISTRY ?? ""),
-  __HALO_DEFAULT_RPC__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_RPC ?? ""),
-  __HALO_DEFAULT_TRUSTED__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_TRUSTED ?? ""),
-};
+// The same build-time defaults as the Mac app (known/*.json plus HALO_MODELS_DEFAULT_*); the
+// HALO_MODELS_* runtime environment wins over them, and saved settings over both.
+const buildDefaults = buildDefines();
 
 esbuild.buildSync({
   absWorkingDir: root,

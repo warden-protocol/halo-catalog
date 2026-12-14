@@ -26,6 +26,8 @@ export interface Settings {
   trusted: TrustedPublisher[];
   /** Built-in trusted publishers the user removed (so they aren't added back on the next start). */
   dismissedTrusted?: string[];
+  /** Built-in indexers the user removed (so they aren't added back on the next start). */
+  dismissedIndexers?: string[];
   /**
    * Saved settings that couldn't be read at start-up and were reset to their defaults, in plain
    * words ("listening port"). Set by the app, never saved; gone after the next save.
@@ -47,7 +49,7 @@ export interface Settings {
 export interface TrustedPublisher {
   address: string;
   label: string;
-  /** Comes with this build of the app (HALO_MODELS_DEFAULT_TRUSTED); set by the main process. */
+  /** Comes with this build of the app (known/publishers.json or HALO_MODELS_DEFAULT_TRUSTED); set by the main process. */
   builtIn?: boolean;
 }
 
