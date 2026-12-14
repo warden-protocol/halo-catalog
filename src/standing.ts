@@ -122,3 +122,16 @@ export function standingText(s: SourceStanding): string {
   const l = standingLabel(s);
   return l.by ? `${l.text} · ${l.by}` : l.text;
 }
+
+/** A search filter by whose model it is. */
+export type OriginFilter = "any" | "original" | "quantized";
+
+/**
+ * "original": a lab's own repository. "quantized": a repository that says it is a quantization of
+ * another account's model, or sits under a well-known converter's account.
+ */
+export function matchesOrigin(s: SourceStanding, want: OriginFilter): boolean {
+  if (want === "original") return s.kind === "original" || s.kind === "lab";
+  if (want === "quantized") return s.kind === "converter" || (s.kind === "variant" && s.relation === "quantized");
+  return true;
+}

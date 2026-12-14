@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { OriginFilter } from "../../shared/api.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
 import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
@@ -195,6 +196,7 @@ function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: 
 function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: string) => void }) {
   const [query, setQuery] = useState("");
   const [format, setFormat] = useState<"any" | "gguf" | "safetensors">("gguf");
+  const [origin, setOrigin] = useState<OriginFilter>("any");
   const [view, setView] = useState<HfSearchView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
@@ -206,7 +208,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
     setSearching(true);
     const t = window.setTimeout(() => {
       api()
-        .hfSearch({ query, format })
+        .hfSearch({ query, format, origin })
         .then(
           (v) => {
             if (!alive) return;
@@ -228,7 +230,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       window.clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, format]);
+  }, [query, format, origin]);
 
   const results = view?.results ?? [];
   // Which of these repositories already have listings in the catalog. Asked after the results show, so it never delays them.
@@ -285,10 +287,19 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
             onEnterNoResults(e);
           }}
         />
+      </div>
+      <div className="filter-row" data-filters="hf">
         <div className="segmented" role="radiogroup" aria-label="Format">
           {(["gguf", "safetensors", "any"] as const).map((f) => (
-            <button key={f} type="button" role="radio" aria-checked={format === f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>
-              {f === "gguf" ? "GGUF" : f === "safetensors" ? "Safetensors" : "Any"}
+            <button key={f} type="button" role="radio" aria-checked={format === f} data-format={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>
+              {f === "gguf" ? "GGUF" : f === "safetensors" ? "Safetensors" : "Any format"}
+            </button>
+          ))}
+        </div>
+        <div className="segmented" role="radiogroup" aria-label="Whose model" title="Originals: published under the lab's own account. Quantized: a smaller version of somebody else's model, as the repository states it, or from a well-known converter.">
+          {(["any", "original", "quantized"] as const).map((o) => (
+            <button key={o} type="button" role="radio" aria-checked={origin === o} data-origin={o} className={origin === o ? "on" : ""} onClick={() => setOrigin(o)}>
+              {o === "any" ? "From anyone" : o === "original" ? "Originals" : "Quantized"}
             </button>
           ))}
         </div>
@@ -308,7 +319,22 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
         </button>
       )}
       <h3 className="section-title">{view?.popular ? "Popular right now" : query.trim() ? (searching ? "Searching…" : `Results for “${query.trim()}”`) : "Loading…"}</h3>
-      {view && results.length === 0 && !searching && !view.suggest && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any”.</Notice>}
+      {view && results.length === 0 && !searching && !view.suggest && origin === "any" && <Notice tone="warn">Nothing on Hugging Face matches that{format !== "any" ? ` in ${format === "gguf" ? "GGUF" : "safetensors"}` : ""}. Try other words, or “Any format”.</Notice>}
+      {view && results.length === 0 && !searching && origin !== "any" && (
+        <Notice tone="warn">
+          <span data-origin-empty>
+            {view.lookedAt
+              ? `None of the first ${view.lookedAt} results is ${origin === "original" ? "an original" : "a quantized version"}.`
+              : "Nothing on Hugging Face matches that."}{" "}
+            {origin === "original" && format === "gguf" ? "Labs rarely publish GGUF themselves: try “Safetensors” or “Any format”, or add the lab's name to the search." : "Try other words, or “From anyone”."}
+          </span>
+        </Notice>
+      )}
+      {view && origin !== "any" && results.length > 0 && view.lookedAt && (
+        <p className="small muted" data-origin-note>
+          Showing {results.length} {origin === "original" ? (results.length === 1 ? "original" : "originals") : results.length === 1 ? "quantized version" : "quantized versions"} from the first {view.lookedAt} results.
+        </p>
+      )}
       <ul className="results" ref={listRef} role="listbox" aria-label="Models on Hugging Face" data-testid="hf-results">
         {results.map((r, i) => (
           <ResultRow key={r.id} item={r} onHalo={onHalo[r.id]} active={i === active} busy={busy === r.id} onHover={() => setActive(i)} onOpen={() => onOpen(r.id)} />
