@@ -25,7 +25,7 @@ const LOGO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcv
 
 const STYLE = String.raw`
 :root{
-  --paper:#ffffff;--paper-2:#f7f8fa;--line:#e3e7ee;--ink:#08090f;--slate:#4a5162;--muted:#7a8193;
+  --paper:#ffffff;--paper-2:#f7f8fa;--wash:#f0f3f8;--line:#e3e7ee;--edge-soft:#d5dae3;--edge:#c9cfda;--ink:#08090f;--slate:#4a5162;--muted:#7a8193;
   --blue:#1c64f2;--blue-soft:#e8effe;--ok:#0a7a4b;--ok-soft:#e6f4ed;--warn:#9a5b00;--warn-soft:#fbf1e1;
   --err:#c4261c;--err-soft:#fbe9e7;
   --ease-out:cubic-bezier(.23,1,.32,1);
@@ -86,15 +86,24 @@ header.top{border-bottom:1px solid var(--line)}
 .stat .v.ok{color:var(--ok)}
 .stat .v a .icon{width:12px;height:12px;vertical-align:-1px}
 main{padding:20px 0 64px}
-.toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:12px}
-.search{width:100%;height:38px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:0 12px;outline:none}
+.toolbar{margin-bottom:12px}
+.search{width:100%;height:46px;border:1px solid var(--edge);border-radius:10px;background:var(--paper);padding:0 14px;font-size:15px;outline:none}
 .search:focus,select:focus,button:focus-visible,a:focus-visible,.seg button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
-select{height:38px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:0 8px}
-.filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:16px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-.seg button{border:0;background:var(--paper);padding:6px 11px;cursor:pointer;color:var(--slate);border-right:1px solid var(--line);transition:background-color 150ms ease,color 150ms ease}
-.seg button:last-child{border-right:0}
-.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+/* The arrow is drawn inside the box: left to the system, macOS draws its own over the right-hand border. */
+select{height:34px;border:1px solid var(--edge);border-radius:10px;background:var(--paper) url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%235b6474%22 stroke-width=%222.2%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M6.5 9.5l5.5 5.5 5.5-5.5%22/%3E%3C/svg%3E") right 9px center/14px 14px no-repeat;padding:0 30px 0 10px;-webkit-appearance:none;appearance:none;font-size:13px;color:var(--ink)}
+.filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:12px}
+.filters:last-of-type{margin-bottom:16px}
+/* A row of choices on a soft ground, the chosen one raised: the same control as in the app. */
+.seg{display:inline-flex;flex-wrap:wrap;max-width:100%;gap:2px;padding:4px;border:1px solid var(--edge-soft);border-radius:10px;background:var(--wash)}
+.seg.wide{display:flex}
+.seg button{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:7px;background:transparent;padding:5px 12px;font-size:13px;white-space:nowrap;cursor:pointer;color:var(--slate);transition:background-color 150ms ease,color 150ms ease}
+.seg button[aria-checked=true]{background:var(--paper);border-color:var(--edge-soft);color:var(--ink);font-weight:600}
+.seg button .logo{width:15px;height:15px}
+.seg button .n{font:500 11px/1 var(--mono);color:var(--muted)}
+.families{margin-bottom:12px}
+.families[hidden]{display:none}
+.sortby{display:inline-flex;align-items:center;gap:8px;margin-left:auto;color:var(--slate);font-size:13px}
+.filters .count{margin-left:auto}
 .check{display:inline-flex;gap:7px;align-items:center;color:var(--slate);cursor:pointer;user-select:none}
 .check input{accent-color:var(--blue);width:15px;height:15px;margin:0}
 .count{margin-left:auto;font:500 12px/1 var(--mono);color:var(--muted)}
@@ -134,7 +143,7 @@ select{height:38px;border:1px solid var(--line);border-radius:6px;background:var
 .pill{font:500 11px/1 var(--mono);color:var(--slate);border:1px solid var(--line);border-radius:4px;padding:4px 6px;white-space:nowrap}
 .seeded{color:var(--ok)}
 .terms-flag{color:var(--warn)}
-.filters select{height:30px;font-size:12.5px}
+.filters select{height:34px}
 .hybrid{font-size:11.5px;white-space:nowrap}
 .empty,.note{color:var(--slate);border:1px dashed var(--line);border-radius:8px;padding:28px;text-align:center}
 .err{color:var(--err)}
@@ -688,39 +697,54 @@ function paintFamilies() {
   const fams = [...count].map(([id, v]) => ({ id, label: BRAND_FAMILY_LABELS[id] || v.label, n: v.n })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
   if (state.family !== "any" && !count.has(state.family)) state.family = "any";
   clear($family);
-  $family.append(h("option", { value: "any", selected: state.family === "any" }, "Any family"), ...fams.map((f) => h("option", { value: f.id, selected: state.family === f.id }, f.label + " (" + f.n + ")")));
   $family.hidden = fams.length < 2;
+  if (fams.length < 2) return;
+  $family.append(segmented("Model family",
+    [{ value: "any", text: "All families" }].concat(fams.map((f) => ({ value: f.id, text: f.label, logo: f.id, count: f.n }))),
+    state.family, (v) => { state.family = v; writeQuery(); paintRows(); }, { class: "seg wide" }));
+}
+/** A row of choices, one of them on: the same control as in the app. onPick gets the value picked. */
+function segmented(label, options, current, onPick, attrs) {
+  const el = h("div", Object.assign({ class: "seg", role: "radiogroup", "aria-label": label }, attrs || {}));
+  for (const o of options) {
+    const b = h("button", { type: "button", role: "radio", "aria-checked": current === o.value ? "true" : "false", "data-value": o.value, title: o.title || null }, o.logo ? logoNode(o.logo, "") : null, o.text, o.count ? h("span", { class: "n", text: String(o.count) }) : null);
+    b.addEventListener("click", () => {
+      for (const x of el.children) x.setAttribute("aria-checked", x === b ? "true" : "false");
+      onPick(o.value);
+    });
+    el.append(b);
+  }
+  return el;
 }
 function renderList() {
   document.title = "Halo Catalog";
   clear($app);
+  const changed = () => { writeQuery(); paintRows(); };
   const search = h("input", { class: "search", type: "search", placeholder: "Search models, licences, publishers, filesId…", value: state.q, "aria-label": "Search models", autocomplete: "off", spellcheck: "false" });
-  search.addEventListener("input", () => { state.q = search.value.slice(0, 200); writeQuery(); paintRows(); });
+  search.addEventListener("input", () => { state.q = search.value.slice(0, 200); changed(); });
   const sort = h("select", { "aria-label": "Sort" },
     [["seeded", "Most seeded"], ["recent", "Recently published"], ["name", "Name"], ["small", "Smallest first"], ["size", "Largest first"]].map(([v, t]) => h("option", { value: v, selected: state.sort === v }, t)));
-  sort.addEventListener("change", () => { state.sort = sort.value; writeQuery(); paintRows(); });
-  const seg = h("div", { class: "seg", role: "group", "aria-label": "Format" });
-  for (const [v, t] of [["all", "All"], ["files", "GGUF"], ["repo", "Repo snapshot"], ["ollama", "Ollama"]]) {
-    const b = h("button", { type: "button", "aria-pressed": state.kind === v ? "true" : "false" }, t);
-    b.addEventListener("click", () => { state.kind = v; for (const x of seg.children) x.setAttribute("aria-pressed", x === b ? "true" : "false"); writeQuery(); paintRows(); });
-    seg.append(b);
-  }
+  sort.addEventListener("change", () => { state.sort = sort.value; changed(); });
+  const format = segmented("Format", [{ value: "all", text: "All formats" }, { value: "files", text: "GGUF" }, { value: "repo", text: "Repo snapshot" }, { value: "ollama", text: "Ollama" }], state.kind, (v) => { state.kind = v; changed(); }, { "data-filter": "format" });
+  const from = segmented("Whose model", [
+    { value: "any", text: "From anyone" },
+    { value: "original", text: "Originals", title: "A listing that matches a source under the lab's own account." },
+    { value: "quantized", text: "Quantized", title: "A listing that matches a source which says it is a quantization of another account's model, or a well-known converter's upload." },
+  ], state.from, (v) => { state.from = v; changed(); }, { "data-filter": "from" });
   const terms = h("select", { "aria-label": "Licence terms", title: "Read from the publisher's licence statement alone. Nobody checks it." },
     [["any", "Any licence"], ["open", "Permissive"], ["conditions", "Has use conditions"], ["noncommercial", "Non-commercial only"], ["unknown", "Terms not recognised"]].map(([v, t]) => h("option", { value: v, selected: state.terms === v }, t)));
-  terms.addEventListener("change", () => { state.terms = terms.value; writeQuery(); paintRows(); });
-  const family = h("select", { "aria-label": "Model family", "data-filter": "family", title: "Read from each model's name." });
-  family.addEventListener("change", () => { state.family = family.value; writeQuery(); paintRows(); });
-  $family = family; familiesFor = null;
-  const from = h("select", { "aria-label": "Whose model", "data-filter": "from", title: "Originals: a listing that matches a source under the lab's own account. Quantized: one that matches a source which says it is a quantization of another account's model, or a well-known converter's upload." },
-    [["any", "From anyone"], ["original", "Originals"], ["quantized", "Quantized"]].map(([v, t]) => h("option", { value: v, selected: state.from === v }, t)));
-  from.addEventListener("change", () => { state.from = from.value; writeQuery(); paintRows(); });
+  terms.addEventListener("change", () => { state.terms = terms.value; changed(); });
   const ver = h("input", { type: "checkbox", checked: state.verified });
-  ver.addEventListener("change", () => { state.verified = ver.checked; writeQuery(); paintRows(); });
+  ver.addEventListener("change", () => { state.verified = ver.checked; changed(); });
+  // The families that are in this catalog, as buttons with their logos. Filled when the catalog arrives.
+  $family = h("div", { class: "families", "data-filter": "family" }); familiesFor = null;
   $count = h("span", { class: "count" });
   $grid = h("div", { class: "grid" });
   $app.append(
-    h("div", { class: "toolbar" }, search, sort),
-    h("div", { class: "filters" }, seg, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), family, from, terms, $count),
+    h("div", { class: "toolbar" }, search),
+    h("div", { class: "filters" }, format, from, h("label", { class: "sortby" }, h("span", { text: "Sort" }), sort)),
+    $family,
+    h("div", { class: "filters" }, h("label", { class: "check", title: "Only models whose every file this indexer found identical to the source their listing names" }, ver, "Matches its source only"), terms, $count),
     $grid,
   );
   paintRows();
