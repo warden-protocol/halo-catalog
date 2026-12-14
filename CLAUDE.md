@@ -37,13 +37,13 @@ npm run test:e2e                              # two cores and a local chain (slo
 
 ## Releasing
 
-A release is built and published by hand, from a Mac that holds the signing certificate. The values it needs (the Apple API key's location, its key ID and issuer ID, and the indexer, registry, RPC and trusted publisher a release build ships with) are **not in this repository**. On the release machine they are in `~/.halo-models-test/release.env`; load them with:
+A release is built and published by hand, from a Mac that holds the signing certificate. The values it needs (the Apple API key's location, its key ID and issuer ID, and the registry and RPC a release build ships with) are **not in this repository**. On the release machine they are in `~/.halo-models-test/release.env`; load them with:
 
 ```sh
 set -a; . ~/.halo-models-test/release.env; set +a
 ```
 
-A build made without the four `HALO_MODELS_DEFAULT_*` values ships with no catalog. The build joins `known/*.json` to the trusted and indexer values; before a release, run `npm run known -- check --online --registry "$HALO_MODELS_DEFAULT_REGISTRY"`.
+The indexers and trusted publishers a release ships with come from `known/*.json`; `HALO_MODELS_DEFAULT_INDEXERS` and `HALO_MODELS_DEFAULT_TRUSTED` only add to them and are normally empty. A build without `HALO_MODELS_DEFAULT_REGISTRY` and `HALO_MODELS_DEFAULT_RPC` ships with no catalog. Before a release, run `npm run known -- check --online --registry "$HALO_MODELS_DEFAULT_REGISTRY"`.
 
 1. Merge what goes in, run every check above on `main`.
 2. `cd desktop && npm version <x.y.z> --no-git-tag-version`, commit as "Version x.y.z", push `main`.
@@ -63,6 +63,6 @@ A build made without the four `HALO_MODELS_DEFAULT_*` values ships with no catal
 6. **Checksums:** `SHA256SUMS.txt` over the `.dmg`, the `.zip` and every `.tar.gz`; verify it.
 7. **Publish**, only when asked: push each image to `ghcr.io/warden-protocol/<image>:<v>-<arch>`, join them with `docker buildx imagetools create` under `<v>` and `latest`, then `gh release create v<v> --target <full commit>` with every file. The Mac app updates itself from `Halo-Catalog-<v>-mac-arm64.zip` and `latest-mac.yml` on the latest published release.
 
-The Windows installer (`npm run package:win:unsigned`) is unsigned for now and needs the same four `HALO_MODELS_DEFAULT_*` values.
+The Windows installer (`npm run package:win:unsigned`) is unsigned for now and needs the same `HALO_MODELS_DEFAULT_*` values.
 
 The hosted indexer is deployed from a project kept outside this repository. Updating it is a separate step after a release that changes `src/indexer`, and is done only when asked.
