@@ -589,7 +589,13 @@ export interface HfSearchRequest {
   format: "gguf" | "safetensors" | "any";
   /** Only a lab's own repositories, or only quantizations of somebody else's model. Default: everything. */
   origin?: OriginFilter;
+  /** The order. "auto" (the default): trending before you type, most downloaded once you search. */
+  sort?: HfSort;
+  /** Only this model family (an id from POPULAR_FAMILIES in brands.ts). */
+  family?: string;
 }
+
+export type HfSort = "auto" | "trending" | "downloads" | "likes" | "newest" | "updated";
 
 export interface HfSearchItem {
   id: string;
@@ -637,7 +643,7 @@ export interface HfSearchView {
   /** True when no search words were given and these are popular models. */
   popular: boolean;
   results: HfSearchItem[];
-  /** With an origin filter: how many search results were looked through to find these. */
+  /** With an origin or family filter: how many search results were looked through to find these. */
   lookedAt?: number;
 }
 

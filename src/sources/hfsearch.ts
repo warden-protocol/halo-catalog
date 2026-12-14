@@ -5,7 +5,7 @@ import type { GgufOption } from "./types.js";
 
 /**
  * Finding a model on Hugging Face without knowing its exact name. Checked against the live API:
- *   GET /api/models?search=<q>&sort=downloads|trendingScore&direction=-1&limit=<n>
+ *   GET /api/models?search=<q>&sort=downloads|trendingScore|likes|createdAt|lastModified&direction=-1&limit=<n>
  *       &filter=gguf|safetensors&expand[]=downloads&expand[]=likes&expand[]=lastModified
  *       &expand[]=gated&expand[]=tags&expand[]=author&expand[]=pipeline_tag
  *       &expand[]=gguf&expand[]=safetensors
@@ -16,7 +16,10 @@ import type { GgufOption } from "./types.js";
  */
 
 export type HfSearchFormat = "gguf" | "safetensors" | "any";
-export type HfSearchSort = "downloads" | "trending";
+/** "created" is newest first; "updated" is most recently changed first. */
+export type HfSearchSort = "downloads" | "trending" | "likes" | "created" | "updated";
+
+const HF_SORT: Record<HfSearchSort, string> = { downloads: "downloads", trending: "trendingScore", likes: "likes", created: "createdAt", updated: "lastModified" };
 
 export interface HfSearchQuery {
   query: string;
@@ -99,7 +102,7 @@ export function hfSearchUrl(q: HfSearchQuery): string {
   const p = new URLSearchParams();
   const text = q.query.trim();
   if (text) p.set("search", text.slice(0, 100));
-  p.set("sort", q.sort === "trending" ? "trendingScore" : "downloads");
+  p.set("sort", HF_SORT[q.sort ?? "downloads"] ?? "downloads");
   p.set("direction", "-1");
   p.set("limit", String(Math.min(50, Math.max(1, q.limit ?? 20))));
   if (q.format && q.format !== "any") p.set("filter", q.format);

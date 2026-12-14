@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
 import { api, Empty, errorText, HashChip, ModelLogo, Notice, Progress } from "../ui.js";
+import { modelBrand } from "../../shared/brands.js";
 import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
@@ -44,6 +45,7 @@ export function DiscoverScreen({
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [fitsOnly, setFitsOnly] = useState(false);
   const [terms, setTerms] = useState<CatalogItem["licenseTerms"] | "any">("any");
+  const [family, setFamily] = useState("any");
   // Open by default: the Catalog hides nothing. Unverified models ask before they download.
   const [unverifiedOpen, setUnverifiedOpen] = useState(true);
   const [result, setResult] = useState<CatalogResult | null>(null);
@@ -144,14 +146,24 @@ export function DiscoverScreen({
     );
   }
 
+  // The families that are actually in the catalog, most listings first.
+  const familyOf = (i: CatalogItem) => modelBrand(i.name, i.upstream);
+  const familyCount = new Map<string, { label: string; n: number }>();
+  for (const i of result?.items ?? []) {
+    const b = familyOf(i);
+    if (b) familyCount.set(b.id, { label: b.label, n: (familyCount.get(b.id)?.n ?? 0) + 1 });
+  }
+  const families = [...familyCount].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
   const shown = sortItems(
-    (result?.items ?? []).filter((i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms)),
+    (result?.items ?? []).filter(
+      (i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms) && (family === "any" || familyOf(i)?.id === family),
+    ),
     sort,
   );
   const verified = shown.filter((i) => i.verified);
   const others = shown.filter((i) => !i.verified);
   const hidden = (result?.items.length ?? 0) - shown.length;
-  const filtered = format !== "all" || fitsOnly || terms !== "any";
+  const filtered = format !== "all" || fitsOnly || terms !== "any" || family !== "any";
 
   return (
     <section className="screen screen-wide" id="discover">
@@ -198,6 +210,19 @@ export function DiscoverScreen({
               <option value="unknown">Not recognised</option>
             </select>
           </label>
+          {families.length > 1 && (
+            <label className="sort" title="Read from each model's name.">
+              <span className="muted small">Family</span>
+              <select value={families.some((f) => f.id === family) ? family : "any"} aria-label="Model family" data-filter="family" onChange={(e) => setFamily(e.target.value)}>
+                <option value="any">Any</option>
+                {families.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label} ({f.n})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="sort">
             <span className="muted small">Sort</span>
             <select value={sort} aria-label="Sort" data-filter="sort" onChange={(e) => setSort(e.target.value as Sort)}>

@@ -42,7 +42,7 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   getSettings: () => invoke(IPC.getSettings),
   saveSettings: (s) => invoke(IPC.saveSettings, s),
   copy: (text) => invoke(IPC.copy, String(text)),
-  hfSearch: (req) => invoke(IPC.hfSearch, { query: String(req.query ?? ""), format: req.format === "gguf" || req.format === "safetensors" ? req.format : "any", origin: req.origin === "original" || req.origin === "quantized" ? req.origin : "any" }),
+  hfSearch: (req) => invoke(IPC.hfSearch, { query: String(req.query ?? ""), format: req.format === "gguf" || req.format === "safetensors" ? req.format : "any", origin: req.origin === "original" || req.origin === "quantized" ? req.origin : "any", sort: typeof req.sort === "string" ? req.sort : "auto", ...(typeof req.family === "string" ? { family: req.family } : {}) }),
   sourceLookup: (req) =>
     invoke(IPC.sourceLookup, { source: String(req.source), input: String(req.input), ...(req.sha256 ? { sha256: String(req.sha256) } : {}) }),
   sourceCatalogStatus: (req) => invoke(IPC.sourceCatalogStatus, { key: String(req.key), optionId: String(req.optionId) }),
