@@ -3,7 +3,7 @@ import type { DownloadStatus } from "../../shared/api.js";
 import { formatEta, formatRate, HISTORY_SECONDS, isActive, type TransferSample, useTransferStats } from "../transfers.js";
 import { api, CopyButton, Empty, errorText, formatBytes, Icon, Notice, Progress, timeAgo } from "../ui.js";
 
-const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
+export const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
   peers: "From other people",
   huggingface: "Hugging Face",
   modelscope: "ModelScope",
@@ -11,7 +11,7 @@ const SOURCE_LABEL: Record<NonNullable<DownloadStatus["source"]>, string> = {
   url: "Direct link",
 };
 
-const PHASE_LABEL: Record<DownloadStatus["phase"], string> = {
+export const PHASE_LABEL: Record<DownloadStatus["phase"], string> = {
   queued: "Queued",
   finding: "Finding peers",
   downloading: "Downloading",
@@ -205,7 +205,7 @@ export function HaloMark() {
   return <img className="halo-inline" src="./assets/halo-mark.svg" alt="" aria-hidden="true" />;
 }
 
-function CatalogLine({ d, onOpenModel }: { d: DownloadStatus; onOpenModel?: (filesId: string) => void }) {
+export function CatalogLine({ d, onOpenModel }: { d: DownloadStatus; onOpenModel?: (filesId: string) => void }) {
   const t = catalogText(d);
   if (!t) return null;
   const id = d.catalog?.state === "listed" ? d.catalog.filesId : undefined;

@@ -3343,3 +3343,249 @@ code {
   border-color: var(--tray-line);
   color: var(--tray-ink);
 }
+
+/* Activity: one line per transfer, as in a BitTorrent client; a click opens the details. */
+.head-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reach-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--slate);
+  cursor: default;
+}
+.xfer-bar {
+  margin-top: 22px;
+}
+.xfer-bar-actions {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.xfer-count {
+  margin-left: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.xfer-empty {
+  margin: 4px 2px;
+}
+.xfer-table {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--paper);
+}
+.xfer-head,
+.xfer-line {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 140px 74px 74px 40px 56px 18px;
+  align-items: center;
+  column-gap: 12px;
+  padding: 0 14px;
+}
+.xfer-head {
+  height: 30px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--slate);
+  background: var(--mist);
+  border-bottom: 1px solid var(--line);
+}
+.xfer-head .icon {
+  width: 12px;
+  height: 12px;
+}
+.xfer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.xfer + .xfer {
+  border-top: 1px solid var(--line);
+}
+.xfer-line {
+  min-height: 42px;
+  cursor: pointer;
+}
+.xfer-line:hover,
+.xfer.open .xfer-line {
+  background: var(--mist);
+}
+.xfer-icon {
+  display: inline-grid;
+  place-items: center;
+}
+.xfer-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+.xfer-down { color: var(--action); }
+.xfer-up { color: var(--ok); }
+.xfer-ok { color: var(--ok); }
+.xfer-err { color: var(--err); }
+.xfer-muted { color: var(--slate); }
+.xfer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+.xfer-warn {
+  margin-left: 6px;
+  color: var(--warn);
+  vertical-align: -2px;
+}
+.xfer-warn .icon {
+  width: 13px;
+  height: 13px;
+}
+.xfer-middle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfer-progress {
+  display: grid;
+  grid-template-columns: 1fr 40px;
+  align-items: center;
+  gap: 8px;
+}
+.xfer-progress .progress {
+  height: 6px;
+  border-radius: 3px;
+}
+.xfer-pct,
+.xfer-num {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.xfer-head .xfer-num {
+  font-family: inherit;
+}
+.xfer-num.xfer-down,
+.xfer-num.xfer-up {
+  color: var(--ink);
+}
+.xfer-controls {
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.xfer-controls .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.xfer-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--slate);
+  cursor: pointer;
+}
+.xfer-toggle .icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 160ms var(--ease-out);
+}
+.xfer.open .xfer-toggle .icon {
+  transform: rotate(90deg);
+}
+.xfer-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 14px 14px 46px;
+  background: var(--mist);
+  user-select: text;
+}
+.xfer-path {
+  font-size: 11.5px;
+  color: var(--slate);
+  overflow-wrap: anywhere;
+}
+.xfer-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.xfer-facts div {
+  display: flex;
+  gap: 6px;
+}
+.xfer-facts dt {
+  color: var(--slate);
+}
+.xfer-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.peer-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.peer-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--slate);
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.peer-table th .icon {
+  width: 12px;
+  height: 12px;
+}
+.peer-table td {
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.peer-table tr:last-child td {
+  border-bottom: 0;
+}
+.peer-table td.mono {
+  font-family: var(--mono);
+}
+.xfer-fold {
+  margin-top: 22px;
+}
+.xfer-fold summary {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .xfer-head,
+  .xfer-line {
+    grid-template-columns: 20px minmax(0, 1fr) 110px 70px 64px 20px;
+  }
+  .xfer-head > :nth-child(5),
+  .xfer-head > :nth-child(6),
+  .xfer-line > :nth-child(5),
+  .xfer-line > :nth-child(6) {
+    display: none;
+  }
+}
+.xfer-details .row-actions {
+  justify-content: flex-start;
+}

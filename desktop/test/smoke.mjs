@@ -413,6 +413,11 @@ async function run(win) {
   assert.equal(activity.points, undefined);
   // One screen for everything moving: the speed graph, downloads, sharing and spot checks.
   await waitFor(() => js("['downloading','sharing','finished','spot-checks'].every((k) => !!document.querySelector(`#activity [data-section=${k}]`)) && !!document.querySelector('#activity .net-panel')"), "Activity shows downloads, sharing and spot checks");
+  // One list with filters: each filter shows its own rows or says it's empty, and All comes back.
+  for (const f of ["downloading", "sharing", "finished", "all"]) {
+    await js(`document.querySelector('#activity [data-filter=${f}]').click()`);
+    await waitFor(() => js(`document.querySelector('#activity [data-filter=${f}]').getAttribute('aria-checked') === 'true' && !!document.querySelector('#activity .xfer-table, #activity .xfer-empty')`), `Activity filter ${f}`);
+  }
   assert.equal(await js("document.querySelector('[data-tab=downloads]')"), null, "no separate Downloads section");
   assert.ok(!(await js("/\\bpoints?\\b|leaderboard|reward|\\bearn/i.test(document.body.innerText)")), "nothing about a tally on screen");
   const settings = await js("window.haloModels.getSettings()");
