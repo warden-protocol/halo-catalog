@@ -1,5 +1,5 @@
 // Pieces shared by the Halo Catalog list and a model's page.
-import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, onChainText, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
+import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, onChainText, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
 import { api, CopyButton, formatBytes, shortAddress, SourceLogo, timeAgo } from "../ui.js";
 
@@ -79,9 +79,13 @@ export function TrustBadge({ trust }: { trust: TrustLevel }) {
         <span className="badge badge-verified" data-badge="matches-source" title={`This Mac checked every file against ${trust.source}${trust.checkedAt ? ` on ${shortDate(trust.checkedAt)}` : ""}. ${MATCH_NOTE}`}>
           Matches <SourceLogo where={trust.source} /> {trust.ref}
         </span>
-        {trust.officialOrg && (
+        {trust.officialOrg ? (
           <span className="badge badge-official" data-badge="official-org" title={OFFICIAL_ORG_NOTE}>
             Official org
+          </span>
+        ) : (
+          <span className="badge badge-unofficial" data-badge="unofficial" title={UNOFFICIAL_ORG_NOTE}>
+            Unofficial
           </span>
         )}
       </>

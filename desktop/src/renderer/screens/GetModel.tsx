@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { UNOFFICIAL_ORG_NOTE } from "../../shared/api.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
 import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
@@ -348,28 +349,54 @@ function updated(iso: string | null): string {
 
 function ResultRow({ item, onHalo, active, busy, onHover, onOpen }: { item: HfSearchItem; onHalo?: RepoOnHalo; active: boolean; busy: boolean; onHover: () => void; onOpen: () => void }) {
   const [author, name] = item.id.split("/");
+  // Every GGUF size the repository offers is already listed: nothing left to add from here.
+  const allListed = !!onHalo?.total && onHalo.listed === onHalo.total;
+  const missing = onHalo?.total && onHalo.listed !== undefined ? onHalo.total - onHalo.listed : 0;
   return (
     <li
       role="option"
       aria-selected={active}
       tabIndex={-1}
       data-hf-result={item.id}
-      className={`result${active ? " active" : ""}`}
+      className={`result${active ? " active" : ""}${allListed ? " all-on-catalog" : ""}`}
       onMouseEnter={onHover}
       onClick={onOpen}
     >
       <div className="result-main">
         <div className="row-title">
-          <ModelLogo names={[item.id]} />
-          <span className="model-name">
-            <span className="muted">{author}/</span>
-            {name}
+          <span className="model-row-id">
+            <ModelLogo names={[item.id]} />
+            <span className="model-name">
+              <span className="muted">{author}/</span>
+              {name}
+            </span>
           </span>
-          {item.official && <span className="badge badge-official" title="This account is on the list of well-known labs and publishers. It says who runs it, nothing about the files.">Official org</span>}
+          {item.official ? (
+            <span className="badge badge-official" title="This account is on the list of well-known labs and publishers. It says who runs it, nothing about the files.">Official org</span>
+          ) : (
+            !item.lookalikeOf && (
+              <span className="badge badge-unofficial" data-badge="unofficial" title={UNOFFICIAL_ORG_NOTE}>
+                Unofficial
+              </span>
+            )
+          )}
           {onHalo && (
-            <span className="on-halo" data-on-halo-repo={item.id} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
+            <span className={allListed ? "on-halo on-halo-all" : "on-halo"} data-on-halo-repo={item.id} data-all={allListed ? "true" : undefined} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
               <HaloMark />
-              On Catalog · {onHalo.sizes.length ? `${onHalo.sizes.slice(0, 3).join(", ")}${onHalo.sizes.length > 3 ? " and more" : ""}` : `${onHalo.listings} ${onHalo.listings === 1 ? "version" : "versions"}`}
+              On Catalog ·{" "}
+              {allListed
+                ? onHalo.total === 1
+                  ? `${onHalo.sizes[0] ?? "its only size"} (the only size)`
+                  : `all ${onHalo.total} sizes`
+                : onHalo.sizes.length
+                  ? `${onHalo.sizes.slice(0, 3).join(", ")}${onHalo.sizes.length > 3 ? " and more" : ""}`
+                  : `${onHalo.listings} ${onHalo.listings === 1 ? "version" : "versions"}`}
+              {missing > 0 && (
+                <span className="muted on-halo-missing" data-missing={missing}>
+                  {" "}
+                  · {missing} more {missing === 1 ? "size" : "sizes"} not there yet
+                </span>
+              )}
             </span>
           )}
           {item.gated && <span className="badge badge-gated" title="Needs a Hugging Face token and licence approval.">Gated</span>}

@@ -489,8 +489,9 @@ async function main() {
         globalThis.fetch = realFetch;
       }
       assert.deepEqual(marks, {
-        "lab/Tiny-GGUF": { listings: 2, names: ["tiny-q4", "tiny-q8"], sizes: ["Q4_K_M"] },
-        "someone/Renamed-GGUF": { listings: 1, names: ["tiny-q4"], sizes: ["Q4_K_M"] },
+        // One of this repository's two sizes is listed; the other repository's only size is.
+        "lab/Tiny-GGUF": { listings: 2, names: ["tiny-q4", "tiny-q8"], sizes: ["Q4_K_M"], total: 2, listed: 1 },
+        "someone/Renamed-GGUF": { listings: 1, names: ["tiny-q4"], sizes: ["Q4_K_M"], total: 1, listed: 1 },
       });
       assert.equal(asked.filter((r) => r === "lab/Tiny-GGUF").length, 1, "a repository's fingerprints are asked for once, then remembered");
       // Sizes: matched by the fingerprint of the files, so only the size that is really listed is marked.

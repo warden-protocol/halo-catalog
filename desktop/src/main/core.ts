@@ -341,11 +341,12 @@ function weightFingerprints(files: ModelFile[]): { files: Array<{ name: string; 
 
 const WEIGHT_MIN_BYTES = 16 * 1024 * 1024;
 
-/** "Q4_K_M" from "model-Q4_K_M.gguf" (a split part keeps its quant); else the file's name. */
-function sizeLabel(path: string): string {
+/** The quantization in a GGUF file's name ("Q4_K_M"), or null: a projector, or a file that names none. */
+function quantLabel(path: string): string | null {
   const name = path.replace(/^.*\//, "");
+  if (!/\.gguf$/i.test(name) || /mmproj/i.test(name)) return null;
   const q = /[-_.]((?:I?Q\d[0-9A-Z_]*|BF16|FP?16|FP?32))(?=[-_.])/i.exec(name);
-  return q ? q[1]!.toUpperCase() : name;
+  return q ? q[1]!.toUpperCase() : null;
 }
 
 export class Core {
@@ -2729,19 +2730,29 @@ export class Core {
       if (id) add(id, e);
     }
     const weights = live.length ? await this.catalogWeights(live) : new Map<string, { filesId: string; name: string }>();
+    /** Of a repository's GGUF sizes, how many are listed. */
+    const coverage = new Map<string, { total: number; listed: number }>();
     if (weights.size) {
       let next = 0;
       const worker = async () => {
         for (let id = ids[next++]; id; id = ids[next++]) {
+          const all = new Set<string>();
+          const hit = new Set<string>();
           for (const f of await this.repoWeights(id)) {
+            const q = quantLabel(f.path);
+            if (q) all.add(q);
             const e = weights.get(f.sha256);
-            if (e) add(id, e, sizeLabel(f.path));
+            if (!e) continue;
+            // Only a real size is named: a projector or a file without a quantization in its name isn't one.
+            add(id, e, q ?? undefined);
+            if (q) hit.add(q);
           }
+          if (hit.size) coverage.set(id, { total: all.size, listed: hit.size });
         }
       };
       await Promise.all(Array.from({ length: 4 }, worker));
     }
-    return Object.fromEntries([...found].map(([id, m]) => [id, { listings: m.ids.size, names: m.names, sizes: m.sizes }]));
+    return Object.fromEntries([...found].map(([id, m]) => [id, { listings: m.ids.size, names: m.names, sizes: m.sizes, ...coverage.get(id) }]));
   }
 
   /** Fingerprint of every weight file in the catalog's live listings, with the listing it is in. Kept five minutes. */

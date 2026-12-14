@@ -204,7 +204,7 @@ export type TrustLevel =
   | { kind: "unverified" }
   | { kind: "revoked" };
 
-export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE } from "../../../src/license.js";
+export { GATED_NOTE, LICENSE_STATEMENT_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, NO_WARRANTY_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE } from "../../../src/license.js";
 
 /** The licence to pre-fill when publishing: only what the model's source itself states, never a guess. */
 export interface SourceLicenseView {
@@ -614,6 +614,9 @@ export interface RepoOnHalo {
   names: string[];
   /** Which of the repository's sizes those are ("Q4_K_M"), when matched by fingerprint. Up to four. */
   sizes: string[];
+  /** How many GGUF sizes the repository offers, and how many of them are listed (by fingerprint). Absent when it has none or they couldn't be read. */
+  total?: number;
+  listed?: number;
 }
 
 export interface HfSearchView {

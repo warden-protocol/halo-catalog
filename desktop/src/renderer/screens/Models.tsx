@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
+import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, HashChip, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
@@ -252,10 +252,16 @@ function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
         <span className={good ? "ok" : v.result === "listed" ? "muted" : "warn"} title={v.result === "source" ? MATCH_NOTE : undefined}>
           {v.headline}
         </span>
-        {v.officialOrg && (
+        {v.officialOrg ? (
           <span className="badge badge-official" title={OFFICIAL_ORG_NOTE}>
             Official org
           </span>
+        ) : (
+          v.result === "source" && (
+            <span className="badge badge-unofficial" data-badge="unofficial" title={UNOFFICIAL_ORG_NOTE}>
+              Unofficial
+            </span>
+          )
         )}
         <button type="button" className="link small" data-action="verify" onClick={onVerify}>
           Verify again

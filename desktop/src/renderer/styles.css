@@ -2641,3 +2641,20 @@ details summary {
   padding-left: 14px;
   font-variant-numeric: tabular-nums;
 }
+
+/* An account that isn't on the known list: said in words, in the text colour, never as an alarm. */
+.badge-unofficial {
+  color: var(--slate);
+}
+.on-halo-all {
+  color: var(--ok);
+}
+.on-halo-missing {
+  font-weight: 400;
+}
+.result.all-on-catalog {
+  border-left-color: var(--ok);
+}
+.row-title > .model-row-id {
+  max-width: 100%;
+}
