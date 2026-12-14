@@ -4,9 +4,9 @@ import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { DownloadStatus, VouchStatus } from "../shared/api.js";
+import type { ConfirmView, DownloadStatus, VouchStatus } from "../shared/api.js";
 import { IPC } from "../shared/api.js";
-import { confirmText } from "../main/confirm.js";
+import { cleanView, confirmText, viewDetail } from "../main/confirm.js";
 import { Core, setDeviceName, type SpendRequest } from "../main/core.js";
 import { UpdateWatch } from "../main/updates.js";
 import { registerHandlers } from "../main/handlers.js";
@@ -142,10 +142,11 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const send = (channel: string, payload: unknown) => push("ipc", { channel, payload });
   const asks = new Asks((ask: AskEvent) => push("ask", ask), () => streams.size, config.askTimeoutMs);
 
-  /** A person confirms with the password, as Touch ID or a native dialog does on the Mac. */
-  const confirm = (message: string, detail: string, button: string) =>
-    asks.ask<boolean>(
-      { kind: "confirm", message, detail, button },
+  /** A person confirms with the password, as Touch ID or the app's own confirmation window does on a desktop. */
+  const confirm = (raw: ConfirmView, message?: string) => {
+    const view = cleanView(raw);
+    return asks.ask<boolean>(
+      { kind: "confirm", message: message ?? view.title, detail: viewDetail(view), button: view.button, view },
       (answer) => {
         const a = answer as { ok?: unknown; password?: unknown };
         if (a?.ok !== true) return { ok: true, value: false };
@@ -153,6 +154,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       },
       false,
     );
+  };
 
   /** A folder typed by the person, which must be one of the folders this server may use (or inside one). */
   const chooseFolder = (title: string) =>
@@ -198,7 +200,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     onVouch: (status: VouchStatus) => send(IPC.vouchEvent, status),
     confirmSpend: (req: SpendRequest) => {
       const t = confirmText(req);
-      return confirm(t.message, t.detail, t.button);
+      return confirm(t.view, t.message);
     },
     log,
   });
@@ -220,7 +222,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     updates: { status: () => updates.status(), check: () => updates.check(true) },
     version: () => VERSION,
     chooseFolder,
-    confirm: (message, detail, button) => confirm(message, detail, button),
+    confirm: (view) => confirm(view),
     // The page opens the (checked) address it gets back; the server has no screen to open it on.
     openExternal: async () => {},
     showPath: async (dir) => {

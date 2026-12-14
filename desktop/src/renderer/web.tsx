@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { makeApi } from "../shared/bridge.js";
 import { App } from "./App.js";
+import { ConfirmCard } from "./ConfirmCard.js";
+import type { ConfirmView } from "../shared/api.js";
 
 // The server's web interface: the same screens as the Mac app, with the API carried over HTTP
 // instead of Electron IPC, a sign-in first, and the questions a native dialog asks on the Mac
@@ -34,7 +36,7 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   return r.value as T;
 }
 
-type AskEvent = { id: string } & ({ kind: "confirm"; message: string; detail: string; button: string } | { kind: "folder"; title: string; roots: string[]; suggestion: string });
+type AskEvent = { id: string } & ({ kind: "confirm"; message: string; detail: string; button: string; view: ConfirmView } | { kind: "folder"; title: string; roots: string[]; suggestion: string });
 
 const listeners = new Map<string, Set<(value: unknown) => void>>();
 let onAsk: (ask: AskEvent) => void = () => {};
@@ -196,17 +198,16 @@ function Questions() {
           if (!busy && text) answer(confirm ? { ok: true, password: text } : { path: text });
         }}
       >
-        <h2 id="ask-title">{confirm ? ask.message : ask.title}</h2>
         {confirm ? (
-          <>
-            <pre className="ask-detail">{ask.detail}</pre>
+          <ConfirmCard view={ask.view} error={error} busy={busy} acceptDisabled={!text} onCancel={() => answer({ ok: false })}>
             <label className="signin-field">
               <span className="small muted">Your password, to confirm</span>
               <input ref={input} type="password" name="confirm-password" autoComplete="current-password" value={text} onChange={(e) => setText(e.target.value)} />
             </label>
-          </>
+          </ConfirmCard>
         ) : (
           <>
+            <h2 id="ask-title">{ask.title}</h2>
             <p className="small muted">
               Type a folder on the server. It can be {ask.roots.map((r, i) => (
                 <span key={r}>
@@ -220,21 +221,21 @@ function Questions() {
               <span className="small muted">Folder</span>
               <input ref={input} type="text" name="folder" spellCheck={false} autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
             </label>
+            {error && (
+              <p className="small err" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="ask-actions">
+              <button type="button" className="btn btn-ghost" data-ask-action="cancel" disabled={busy} onClick={() => answer({ path: null })}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" data-ask-action="accept" disabled={busy || !text}>
+                Use this folder
+              </button>
+            </div>
           </>
         )}
-        {error && (
-          <p className="small err" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="ask-actions">
-          <button type="button" className="btn btn-ghost" data-ask-action="cancel" disabled={busy} onClick={() => answer(confirm ? { ok: false } : { path: null })}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" data-ask-action="accept" disabled={busy || !text}>
-            {confirm ? ask.button : "Use this folder"}
-          </button>
-        </div>
       </form>
     </div>
   );
