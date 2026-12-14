@@ -6,6 +6,7 @@ import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
 import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo, ThisDevice, thisDevice } from "../ui.js";
 import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, StandingBadge, TrustNote } from "./catalogParts.js";
+import { StopButton } from "./Downloads.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
 type PageTab = "card" | "files" | "publishers" | "template";
@@ -331,7 +332,9 @@ function UsePanel({
       </p>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {download?.phase === "error" && !download.needsConfirm && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.phase === "error" &&
+        !download.needsConfirm &&
+        (download.message === "Cancelled" ? <Notice>Stopped. What was downloaded is kept.</Notice> : <Notice tone="error">Download failed: {download.message}</Notice>)}
       {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
       {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
       {confirmGated && (
@@ -359,7 +362,7 @@ function UsePanel({
       )}
       {(confirm || download?.needsConfirm) && <ConfirmUnverified filesId={item.filesId} onCancel={() => setConfirm(false)} onConfirm={() => start(true)} />}
 
-      {running && download && <DownloadProgress d={download} />}
+      {running && download && <DownloadProgress d={download} onError={setError} />}
 
       {done && (
         <div className="installed">
@@ -405,7 +408,7 @@ function UsePanel({
             title={canDownload ? undefined : "Nobody is sharing this model right now."}
             onClick={() => start(false)}
           >
-            {download?.phase === "error" ? "Try again" : `Download ${formatBytes(item.size)}`}
+            {download?.phase === "error" ? (download.message === "Cancelled" ? "Resume" : "Try again") : `Download ${formatBytes(item.size)}`}
           </button>
           {item.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
           {!item.verified && item.trust.kind !== "revoked" && (
@@ -427,7 +430,7 @@ function UsePanel({
   );
 }
 
-function DownloadProgress({ d }: { d: DownloadStatus }) {
+function DownloadProgress({ d, onError }: { d: DownloadStatus; onError: (message: string) => void }) {
   const pct = d.total > 0 ? Math.min(100, (d.downloaded / d.total) * 100) : 0;
   const bits = [d.total ? `${formatBytes(d.downloaded)} of ${formatBytes(d.total)}` : formatBytes(d.downloaded)];
   if (d.phase === "downloading" && d.speed) bits.push(formatRate(d.speed));
@@ -444,6 +447,9 @@ function DownloadProgress({ d }: { d: DownloadStatus }) {
       <div className="small muted">
         {bits.join(" · ")}
         {d.destination ? ` · to ${d.destination}` : ""}
+      </div>
+      <div>
+        <StopButton d={d} onError={onError} />
       </div>
     </div>
   );

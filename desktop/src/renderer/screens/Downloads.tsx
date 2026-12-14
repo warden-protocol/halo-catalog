@@ -92,7 +92,6 @@ export function DownloadRow({
       .finally(() => setBusy(null));
   };
   const [error, setError] = useState<string | null>(null);
-  const [stopping, setStopping] = useState(false);
   const running = isActive(d);
   const pct = d.total > 0 ? Math.min(100, (d.downloaded / d.total) * 100) : 0;
   const stalled = running && d.phase === "downloading" && d.updatedAt !== undefined && Date.now() - d.updatedAt > 5000;
@@ -137,24 +136,7 @@ export function DownloadRow({
         {error && <Notice tone="error">{error}</Notice>}
       </div>
       <div className="row-actions">
-        {running && d.cancellable && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-small"
-            disabled={stopping}
-            onClick={() => {
-              setStopping(true);
-              api()
-                .cancelDownload(d.filesId)
-                .catch((e) => {
-                  setError(errorText(e));
-                  setStopping(false);
-                });
-            }}
-          >
-            {stopping ? "Stopping…" : "Cancel"}
-          </button>
-        )}
+        {running && <StopButton d={d} onError={setError} />}
         {d.resumable && onResume && (
           <button type="button" className="btn btn-small" data-action="resume" disabled={busy !== null} onClick={() => act("resume", onResume)}>
             {busy === "resume" ? "Resuming…" : "Resume"}
@@ -282,4 +264,33 @@ export function trafficRuns(history: TransferSample[], key: "down" | "up"): numb
 
 function linePath(run: number[], history: TransferSample[], key: "down" | "up", x: (i: number) => number, y: (v: number) => number): string {
   return run.map((i, n) => `${n === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(history[i]![key]).toFixed(1)}`).join(" ");
+}
+
+/**
+ * Stops a running download. What came in so far stays on disk, so it is listed under Unfinished in
+ * Activity with Resume (carries on from there) and Remove (deletes it).
+ */
+export function StopButton({ d, onError }: { d: DownloadStatus; onError: (message: string) => void }) {
+  const [stopping, setStopping] = useState(false);
+  if (!d.cancellable) return null;
+  return (
+    <button
+      type="button"
+      className="btn btn-ghost btn-small"
+      data-action="stop"
+      disabled={stopping}
+      title="Stop downloading. What's downloaded so far is kept, so you can resume it from Activity."
+      onClick={() => {
+        setStopping(true);
+        api()
+          .cancelDownload(d.filesId)
+          .catch((e) => {
+            onError(errorText(e));
+            setStopping(false);
+          });
+      }}
+    >
+      {stopping ? "Stopping…" : "Stop"}
+    </button>
+  );
 }

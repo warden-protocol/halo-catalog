@@ -6,7 +6,7 @@ import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, No
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
 import { StandingBadge } from "./catalogParts.js";
-import { HaloMark } from "./Downloads.js";
+import { HaloMark, StopButton } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -780,7 +780,8 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
       {option.kind === "file" && <p className="small muted">{option.files[0]?.role === "weights" && /safetensors$/i.test(option.label) ? "A single safetensors file. It's saved to a folder." : "A GGUF model file."}</p>}
 
       {!option.unavailable && <OnHalo listing={listing} option={option} />}
-      {download?.phase === "error" && <Notice tone="error">Download failed: {download.message}</Notice>}
+      {download?.phase === "error" &&
+        (download.message === "Cancelled" ? <Notice>Stopped. What was downloaded is kept: resume it from Activity.</Notice> : <Notice tone="error">Download failed: {download.message}</Notice>)}
       {download?.warning && download.phase !== "error" && <Notice tone="warn">{download.warning}</Notice>}
       {download?.note && download.phase !== "error" && <Notice tone="info">{download.note}</Notice>}
       {option.unavailable && <Notice tone="warn">{option.unavailable}</Notice>}
@@ -790,6 +791,9 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
           <Progress value={download.downloaded} total={download.total} />
           <div className="small muted">
             {download.phase === "installing" ? "Checking and installing…" : `Downloading ${formatBytes(download.downloaded)}${download.total ? ` of ${formatBytes(download.total)}` : ""}`}
+          </div>
+          <div>
+            <StopButton d={download} onError={setError} />
           </div>
         </div>
       )}

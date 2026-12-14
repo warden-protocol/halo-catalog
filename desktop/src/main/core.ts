@@ -3012,6 +3012,8 @@ export class Core {
     const current = this.downloadsById.get(filesId);
     if (current && current.phase !== "done" && current.phase !== "error") return;
     const indexer = this.indexer();
+    const ctl = new AbortController();
+    this.abortById.set(filesId, ctl);
     let last: DownloadStatus = {
       filesId,
       name,
@@ -3065,6 +3067,10 @@ export class Core {
             : target.kind === "hf-cache"
               ? { kind: "hf-cache", cache: hfHubCache() }
               : { kind: "folder", dir: halo ? halo.installDir : (target as { dir: string }).dir };
+        // Where its partial data goes, so Remove can delete it after the download is stopped.
+        const staging = stagingDir(install);
+        const unfinished = this.unfinished.get(filesId);
+        if (unfinished) this.rememberUnfinished({ ...unfinished, parts: mb.files.flatMap((f) => [join(staging, `sha256-${f.sha256}`), join(staging, `sha256-${f.sha256}.part`)]) });
         const engine = await this.getEngine();
         // pullModel has no progress callback yet, so watch the engine's downloads instead.
         // A Proxy keeps `instanceof WebTorrentEngine` (used by pull to add seeders as peers) true.
@@ -3073,22 +3079,23 @@ export class Core {
           get(target, prop, receiver) {
             if (prop !== "download") return Reflect.get(target, prop, receiver);
             return async (buf: Buffer, dir: string, o: DownloadOptions = {}) => {
-              emit({ phase: "downloading" });
+              if (!ctl.signal.aborted) emit({ phase: "downloading" });
               let blobBytes = 0;
               await target.download(buf, dir, {
                 ...o,
                 onProgress: (p) => {
                   blobBytes = p.total;
-                  emit({ downloaded: done + p.downloaded, peers: p.peers });
+                  // A stopped download may still report once more; it mustn't look as if it's running again.
+                  if (!ctl.signal.aborted) emit({ downloaded: done + p.downloaded, peers: p.peers });
                   o.onProgress?.(p);
                 },
               });
               done += blobBytes;
-              emit({ phase: "verifying", downloaded: done });
+              if (!ctl.signal.aborted) emit({ phase: "verifying", downloaded: done });
             };
           },
         });
-        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, target: install, hfToken: this.opts.hfToken?.(), log: (m) => this.log(m) });
+        const result = await pullModel({ root: this.root, query: filesId, indexer, engine: watched, trusted, target: install, hfToken: this.opts.hfToken?.(), signal: ctl.signal, log: (m) => this.log(m) });
         this.filesIdCache.delete(result.name);
         const b = result.manifest.body;
         // This Mac confirmed the files are that release: remember it, so sharing them names it.
@@ -3117,7 +3124,7 @@ export class Core {
         });
         this.opts.onModelsChanged();
       } catch (err) {
-        emit({ phase: "error", message: shortError(err) });
+        emit({ phase: "error", message: ctl.signal.aborted ? "Cancelled" : shortError(err) });
       }
     })();
   }
