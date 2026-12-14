@@ -29,7 +29,7 @@ export interface Host {
   takeOpenModel(): string | null;
   syncLoginItem(on: boolean): void;
   /** The daily look for a newer version, and (Mac app only) restarting into a downloaded one. */
-  updates: { status(): UpdateStatus; check(): Promise<UpdateStatus>; install?(): void };
+  updates: { status(): UpdateStatus; check(): Promise<UpdateStatus>; download?(): void; install?(): void };
 }
 
 export type HandleFn = (channel: string, fn: (...args: unknown[]) => unknown) => void;
@@ -255,6 +255,11 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
   handle(IPC.clearDownloads, () => core.clearDownloads());
   handle(IPC.updateStatus, () => host.updates.status());
   handle(IPC.checkUpdate, () => host.updates.check());
+  handle(IPC.downloadUpdate, () => {
+    if (!host.updates.download) throw new Error("This build can't update itself. Open the release instead.");
+    if (host.updates.status().state !== "available") throw new Error("No newer version is waiting to be downloaded.");
+    host.updates.download();
+  });
   handle(IPC.installUpdate, () => {
     if (!host.updates.install || host.updates.status().state !== "ready") throw new Error("No update is ready to install.");
     host.updates.install();

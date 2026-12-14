@@ -59,19 +59,21 @@ export class UpdateWatch {
   private checking: Promise<UpdateStatus> | null = null;
   private lastCheck = 0;
   private told: string | null = null;
+  /** The last look was one the person asked for: its answer stands although the daily look is off. */
+  private asked = false;
 
   constructor(private readonly opts: UpdateWatchOptions) {
     this.state = { current: opts.current, latest: null, url: null, state: opts.enabled() ? "unknown" : "off", checkedAt: null };
   }
 
   status(): UpdateStatus {
-    if (!this.opts.enabled() && this.state.state !== "off") this.state = { ...this.state, state: "off", latest: null, url: null };
+    if (!this.opts.enabled() && !this.asked && this.state.state !== "off") this.state = { ...this.state, state: "off", latest: null, url: null };
     return { ...this.state };
   }
 
   /** The host reports its own progress (downloading, ready to install), or that it gave up (back to "available"). */
   set(state: "available" | "downloading" | "ready"): void {
-    if (!this.state.latest || this.state.state === "off") return;
+    if (!this.state.latest || this.state.state === "off" || this.state.state === state) return;
     this.state = { ...this.state, state };
     this.opts.onChange(this.status());
   }
@@ -95,16 +97,22 @@ export class UpdateWatch {
     this.timer = this.first = null;
   }
 
-  /** Look now. Never throws: a failed look leaves what was known and is tried again next time. */
-  check(): Promise<UpdateStatus> {
-    this.checking ??= this.look().finally(() => (this.checking = null));
+  /**
+   * Look now. Never throws: a failed look leaves what was known and is tried again next time.
+   * `asked` is a look the person asked for themselves ("Check now"): it runs even when the daily
+   * look is switched off, and its answer is kept until the next start.
+   */
+  check(asked = false): Promise<UpdateStatus> {
+    this.checking ??= this.look(asked).finally(() => (this.checking = null));
     return this.checking;
   }
 
-  private async look(): Promise<UpdateStatus> {
+  private async look(asked: boolean): Promise<UpdateStatus> {
     const now = this.opts.now ?? Date.now;
     this.lastCheck = now();
-    if (!this.opts.enabled()) {
+    if (asked) this.asked = true;
+    if (!this.opts.enabled() && !asked) {
+      this.asked = false;
       this.state = { current: this.opts.current, latest: null, url: null, state: "off", checkedAt: null };
       this.opts.onChange(this.status());
       return this.status();

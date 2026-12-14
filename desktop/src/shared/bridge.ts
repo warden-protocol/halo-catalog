@@ -60,6 +60,7 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   clearDownloads: () => invoke(IPC.clearDownloads),
   updateStatus: () => invoke(IPC.updateStatus),
   checkUpdate: () => invoke(IPC.checkUpdate),
+  downloadUpdate: () => invoke(IPC.downloadUpdate),
   installUpdate: () => invoke(IPC.installUpdate),
   openRelease: () => invoke(IPC.openRelease),
   onUpdate: (cb) => subscribe<UpdateStatus>(IPC.updateEvent, cb),

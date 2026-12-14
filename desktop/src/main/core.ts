@@ -2425,8 +2425,16 @@ export class Core {
   }
 
   /** Resume sharing for the models switched on in a previous session (catalog models only: no gas spent at startup). */
-  restore(names: string[]): void {
-    for (const n of names) void this.startSharing(n);
+  /**
+   * Start sharing again what was shared before. One model at a time, so starting many doesn't pile
+   * every file check and indexer call into the same moment; a model that takes long doesn't hold
+   * the rest for more than a few seconds.
+   */
+  async restore(names: string[]): Promise<void> {
+    for (const n of names) {
+      const started = this.startSharing(n).catch(() => undefined);
+      await Promise.race([started, new Promise((r) => setTimeout(r, 6000).unref?.())]);
+    }
   }
 
   private ensureAnnounceLoop() {

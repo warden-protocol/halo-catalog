@@ -101,7 +101,21 @@ async function main() {
   if (!openedAtLogin) showWindow();
   else app.dock?.hide();
 
-  core.restore(settings.get().shared);
+  // Shares start once the window is up, one after another: the first seconds belong to the window.
+  // Opened at login (no window), they start at once.
+  const restore = () => void core.restore(settings.get().shared);
+  if (openedAtLogin || !window) restore();
+  else {
+    let started = false;
+    const once = () => {
+      if (started) return;
+      started = true;
+      setTimeout(restore, 1200);
+    };
+    window.once("ready-to-show", once);
+    // If the page never reports ready, sharing still starts.
+    setTimeout(once, 5000);
+  }
 
   app.on("second-instance", (_event, argv) => {
     showWindow();
@@ -294,7 +308,7 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown) {
  * HALO_CATALOG_UPDATE_BASE points both the look (<base>/release.json) and the download at
  * another https or loopback address, for testing an update before a release is published.
  */
-function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnType<UpdateWatch["status"]>; check(): ReturnType<UpdateWatch["check"]>; install(): void } {
+function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnType<UpdateWatch["status"]>; check(): ReturnType<UpdateWatch["check"]>; download(): void; install(): void } {
   const { autoUpdater } = electronUpdater;
   const log = (m: string) => console.error(`[updates] ${m}`);
   const base = /^(https:\/\/|http:\/\/127\.0\.0\.1[:/])/.test(process.env.HALO_CATALOG_UPDATE_BASE ?? "") ? process.env.HALO_CATALOG_UPDATE_BASE!.replace(/\/+$/, "") : null;
@@ -304,17 +318,22 @@ function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnTy
     onChange: (s) => send(IPC.updateEvent, s),
     ...(base ? { feed: `${base}/release.json` } : {}),
     log,
+    // With automatic updates off, a newer version is only announced; "Install it" fetches it.
     onAvailable: () => {
-      if (!app.isPackaged) return;
-      watch.set("downloading");
-      // A release without the Mac update files, or a failed download: the notice keeps its link.
-      autoUpdater.checkForUpdates().catch((err: Error) => {
-        log(err.message);
-        watch.set("available");
-      });
+      if (settings.get().autoInstallUpdates !== false) download();
     },
   });
+  function download() {
+    if (!app.isPackaged || watch.status().state !== "available") return;
+    watch.set("downloading");
+    // A release without the Mac update files, or a failed download: the notice keeps its link.
+    autoUpdater.checkForUpdates().catch((err: Error) => {
+      log(err.message);
+      watch.set("available");
+    });
+  }
   autoUpdater.autoDownload = true;
+  // Fetched only when asked (automatically or by the person), then installed on the next quit.
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowDowngrade = false;
   autoUpdater.logger = null;
@@ -328,7 +347,8 @@ function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnTy
   if (app.isPackaged) watch.start();
   return {
     status: () => watch.status(),
-    check: () => (app.isPackaged ? watch.check() : Promise.resolve(watch.status())),
+    check: () => (app.isPackaged ? watch.check(true) : Promise.resolve(watch.status())),
+    download,
     install: () => {
       // Stop sharing cleanly first; then quit for real (not the keep-running-in-the-menu-bar path) and install.
       quitting = true;
