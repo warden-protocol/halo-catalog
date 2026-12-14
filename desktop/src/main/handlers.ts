@@ -1,6 +1,6 @@
 import { isPopularFamily } from "../shared/brands.js";
 import { mkdir } from "node:fs/promises";
-import { IPC, OLLAMA_DOWNLOAD_URL, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
+import { IPC, OLLAMA_DOWNLOAD_URL, type ConfirmView, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
 import { type Core, explorerLink, hubLink } from "./core.js";
 import type { TokenStore } from "./secrets.js";
 import { type SettingsStore, syncsToICloud } from "./settings.js";
@@ -18,7 +18,7 @@ export interface Host {
   /** Ask the person for a folder. Null when they cancel. The page never names a folder itself. */
   chooseFolder(title: string): Promise<string | null>;
   /** Ask the person to confirm something only they may allow (a transaction, showing the wallet's backup). */
-  confirm(message: string, detail: string, button: string, reason: string): Promise<boolean>;
+  confirm(view: ConfirmView, reason: string): Promise<boolean>;
   /** Open a checked https page for the person. (The address is also returned to the caller.) */
   openExternal(url: string): Promise<void>;
   /** Show a folder to the person. Throws a plain message when it can't. */
@@ -100,9 +100,14 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
   handle(IPC.showBackup, async () => {
     // The page can ask, but only a person at this Mac can say yes: the secret never leaves the main process otherwise.
     const ok = await host.confirm(
-      "Show this wallet's backup?",
-      "The backup is the wallet's recovery phrase and private key. Anyone who sees them can sign and spend as you. Only continue if you asked for this yourself and nobody is looking over your shoulder.",
-      "Show the backup",
+      {
+        title: "Show this wallet's backup?",
+        facts: [],
+        note: "The backup is the wallet's recovery phrase and private key. Anyone who sees them can sign and spend as you. Only continue if you asked for this yourself and nobody is looking over your shoulder.",
+        details: [],
+        button: "Show the backup",
+        tone: "danger",
+      },
       "show the wallet backup",
     );
     if (!ok) throw new Error("Cancelled.");
@@ -115,9 +120,17 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     const from = (await wallet.signer()).address;
     if (to === from) throw new Error("That is the wallet this app already uses.");
     const ok = await host.confirm(
-      "Replace this app's wallet?",
-      `Now: ${from}\nAfter: ${to}\n\nFrom then on this app shares, publishes and vouches as the new address. Listings published from the old address stay under it. The old wallet is kept in a backup file next to the new one, but if it holds funds, write down its backup first.`,
-      "Replace the wallet",
+      {
+        title: "Replace this app's wallet?",
+        facts: [
+          { label: "Now", value: from, mono: true },
+          { label: "After", value: to, mono: true },
+        ],
+        note: "From then on this app shares, publishes and vouches as the new address. Listings published from the old address stay under it. The old wallet is kept in a backup file next to the new one, but if it holds funds, write down its backup first.",
+        details: [],
+        button: "Replace the wallet",
+        tone: "danger",
+      },
       "replace the wallet",
     );
     if (!ok) throw new Error("Cancelled.");

@@ -63,6 +63,18 @@ esbuild.buildSync({
 
 esbuild.buildSync({
   absWorkingDir: root,
+  entryPoints: ["src/preload/confirm.ts"],
+  outfile: "dist/preload/confirm.cjs",
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target: "node22",
+  external: ["electron"],
+  logLevel: "warning",
+});
+
+esbuild.buildSync({
+  absWorkingDir: root,
   entryPoints: ["src/renderer/main.tsx"],
   outfile: "dist/renderer/app.js",
   bundle: true,

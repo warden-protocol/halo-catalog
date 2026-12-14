@@ -699,6 +699,33 @@ export interface SourceDownloadRequest {
   target: GetTarget;
 }
 
+/** One line of a confirmation: what it is, and its value. */
+export interface ConfirmFact {
+  label: string;
+  value: string;
+  /** Hashes and addresses: set in the monospace face and allowed to wrap anywhere. */
+  mono?: boolean;
+  /** Said on hover. */
+  hint?: string;
+}
+
+/**
+ * What a person is asked to allow (a transaction, showing the wallet's backup), laid out for a
+ * human: the essentials up front, hashes and addresses folded under Details.
+ */
+export interface ConfirmView {
+  title: string;
+  /** The thing it is about (a model name), shown large. */
+  subject?: string;
+  facts: ConfirmFact[];
+  /** One calm sentence about consequences. */
+  note?: string;
+  /** Folded away: what exactly is signed and where it goes. */
+  details: ConfirmFact[];
+  button: string;
+  tone: "normal" | "danger";
+}
+
 export interface SeedingRow {
   name: string;
   filesId: string | null;

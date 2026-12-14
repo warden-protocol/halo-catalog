@@ -194,8 +194,11 @@ async function main() {
     assert.equal(onChainText(84532), "on Base Sepolia");
     assert.equal(onChainText(1), "on chain 1");
     assert.equal(onChainText(null), "on-chain");
-    const t = confirmText({ kind: "publish", title: 'Publish "m" on Base Sepolia?', lines: [], feeWei: null, from: A, registry: B, chainId: 84532 });
-    assert.match(t.detail, /on Base Sepolia/);
+    const t = confirmText({ kind: "publish", title: 'Publish "m" on Base Sepolia?', subject: "m\u202ex", facts: [], details: [], note: "Public.", feeWei: null, from: A, registry: B, chainId: 84532 });
+    assert.match(t.detail, /Network: Base Sepolia/);
+    assert.equal(t.view.subject, "m x", "no direction-changing characters reach the screen");
+    assert.deepEqual(t.view.details.map((f) => f.label), ["Paid from", "Registry", "Network"], "the wallet and registry are under Details");
+    assert.equal(t.view.facts.at(-1)!.label, "Cost");
     for (const f of ["Discover.tsx", "Models.tsx", "ModelPage.tsx", "catalogParts.tsx"]) {
       const src = readFileSync(join(desktop, "src/renderer/screens", f), "utf8");
       assert.ok(!/[Pp]ublished(?: it)? on Base/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")), `${f} says "published on Base" whatever the chain`);
