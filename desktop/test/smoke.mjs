@@ -603,6 +603,10 @@ async function run(win) {
   await click(js, "[data-tab=models]");
   await waitFor(() => js("document.querySelectorAll('#models [data-action=delete-model]').length > 0"), "a Delete button on each model");
   assert.match(await js("document.querySelector('#models [data-action=delete-model]').getAttribute('aria-label')"), /^Delete /, "the icon has a name for screen readers");
+  // The library's size and the room left on its disk, as one line and a three-part bar.
+  await waitFor(() => js("!!document.querySelector('#models [data-storage] .storage-bar')"), "the storage bar");
+  assert.match(await text(js, "#models .storage-line"), /Your library: .+ free of .+ on this Mac's disk/);
+  assert.match(await text(js, "#models .storage-legend"), /Models.+Everything else .+Free/);
   await shot(wc, "my-models.png");
   process.env.HALO_MODELS_TEST_CONFIRM = "accept";
   const backup = await js("window.haloModels.showBackup()");

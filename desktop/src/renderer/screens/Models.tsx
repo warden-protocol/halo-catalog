@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type VerifyView, type WalletInfo } from "../../shared/api.js";
+import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type StorageView, type VerifyView, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, SourceLogo, Toggle } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
@@ -98,16 +98,20 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
         <div>
           <h2>My models</h2>
           <p className="sub">
-            Models on this Mac. Switch one on to share it with other people: the files stay where they are, and sharing keeps running{" "}
+            Switch a model on to share it. The files stay where they are, and sharing keeps running{" "}
             {ON_SERVER ? "on the server when you close this page" : "from the menu bar when you close this window"}.
           </p>
-          <p className="sub">
-            Verify checks a model's files, by their contents, against the Halo Catalog, Hugging Face, ModelScope and the Ollama library. A match is
-            not a safety review.
-          </p>
         </div>
+        <LibraryStorage models={models} />
         {!!models?.length && (
-          <button type="button" className="btn btn-ghost" data-action="verify-all" disabled={models.every((m) => m.verifying)} onClick={() => verify(null)}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            data-action="verify-all"
+            title="Checks each model's files, by their contents, against the Halo Catalog, Hugging Face, ModelScope and the Ollama library. A match is not a safety review."
+            disabled={models.every((m) => m.verifying)}
+            onClick={() => verify(null)}
+          >
             {models.some((m) => m.verifying) ? "Verifying…" : "Verify all my models"}
           </button>
         )}
@@ -207,6 +211,67 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
         })}
       </ul>
     </section>
+  );
+}
+
+/**
+ * How big the library is and how much room is left, disk by disk. A disk holds more than models,
+ * so the bar has three parts: models, everything else, free.
+ */
+function LibraryStorage({ models }: { models: LocalModel[] | null }) {
+  const [storage, setStorage] = useState<StorageView | null>(null);
+  // Read again whenever the list of models changes (a download, a delete).
+  const key = models ? models.map((m) => `${m.id}:${m.size}`).join("|") : null;
+  useEffect(() => {
+    if (key === null) return;
+    let alive = true;
+    void api()
+      .storage()
+      .then((s) => alive && setStorage(s), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  if (!storage || storage.disks.length === 0) return null;
+  const several = storage.disks.length > 1;
+  return (
+    <div className="storage" data-storage={storage.libraryBytes}>
+      {storage.disks.map((d, i) => {
+        const pct = (n: number) => `${d.total > 0 ? Math.max(n > 0 ? 0.6 : 0, (n / d.total) * 100) : 0}%`;
+        const where = d.volume ?? (ON_SERVER ? d.path : "this Mac's disk");
+        return (
+          <div key={d.path} className="storage-disk" data-disk={d.volume ?? d.path}>
+            <div className="storage-line">
+              <strong>
+                {i === 0 || !several ? "Your library" : "Models"}: {formatBytes(several ? d.models : storage.libraryBytes)}
+              </strong>
+              <span className="muted">
+                {formatBytes(d.free)} free of {formatBytes(d.total)} on {where}
+              </span>
+            </div>
+            <div
+              className="storage-bar"
+              role="img"
+              aria-label={`${where}: ${formatBytes(d.models)} of models, ${formatBytes(d.other)} of other things, ${formatBytes(d.free)} free, of ${formatBytes(d.total)}`}
+            >
+              <span className="storage-models" style={{ width: pct(d.models) }} />
+              <span className="storage-other" style={{ width: pct(d.other) }} />
+            </div>
+            <div className="storage-legend small muted">
+              <span>
+                <i className="storage-key storage-models" /> Models
+              </span>
+              <span>
+                <i className="storage-key storage-other" /> Everything else {formatBytes(d.other)}
+              </span>
+              <span>
+                <i className="storage-key storage-free" /> Free
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
