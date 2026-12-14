@@ -106,6 +106,24 @@ function trayIcon(x, y, size) {
   return [0, 0, 0, Math.round(255 * Math.max(cov, dot))];
 }
 
+/** Windows tray: the coloured mark itself, edge to edge (a taskbar may be light or dark). */
+function winTrayIcon(x, y, size) {
+  const scale = 512 / size;
+  const acc = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      const c = markAt((x - 0.5 + (i + 0.5) / 4) * scale, (y - 0.5 + (j + 0.5) / 4) * scale);
+      if (!c) continue;
+      acc[0] += c[0];
+      acc[1] += c[1];
+      acc[2] += c[2];
+      acc[3]++;
+    }
+  }
+  if (!acc[3]) return [0, 0, 0, 0];
+  return [Math.round(acc[0] / acc[3]), Math.round(acc[1] / acc[3]), Math.round(acc[2] / acc[3]), Math.round((255 * acc[3]) / 16)];
+}
+
 module.exports = function makeIcons(root) {
   const build = path.join(root, "build");
   const main = path.join(root, "dist/main");
@@ -114,6 +132,8 @@ module.exports = function makeIcons(root) {
   writeFileSync(path.join(build, "icon.png"), png(1024, appIcon));
   writeFileSync(path.join(main, "trayTemplate.png"), png(18, trayIcon));
   writeFileSync(path.join(main, "trayTemplate@2x.png"), png(36, trayIcon));
+  writeFileSync(path.join(main, "tray.png"), png(16, winTrayIcon));
+  writeFileSync(path.join(main, "tray@2x.png"), png(32, winTrayIcon));
 };
 
 if (require.main === module) module.exports(path.resolve(__dirname, ".."));

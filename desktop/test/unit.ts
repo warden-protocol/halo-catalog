@@ -18,6 +18,7 @@ import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
+import { panelPosition } from "../src/main/panel.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, recoverSettings, SettingsStore } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
@@ -136,6 +137,21 @@ async function main() {
     await real.load();
     assert.equal(real.get(), "hf_realtoken1234567");
     assert.deepEqual(calls, ["decrypt"]);
+  });
+
+  await check("tray panel: under the Mac menu bar icon, above a Windows taskbar, beside a side taskbar, always on screen", () => {
+    const size = { width: 320, height: 460 };
+    // Mac: menu bar above the work area.
+    assert.deepEqual(panelPosition({ x: 1200, y: 0, width: 24, height: 24 }, { x: 0, y: 25, width: 1440, height: 875 }, size), { x: 1052, y: 31 });
+    // Windows, taskbar at the bottom: above the icon, pushed in from the right edge.
+    const bottom = panelPosition({ x: 1850, y: 1045, width: 24, height: 30 }, { x: 0, y: 0, width: 1920, height: 1040 }, size);
+    assert.deepEqual(bottom, { x: 1920 - 320 - 8, y: 1040 - 460 - 6 }, "its bottom edge sits just above the taskbar");
+    // Taskbar on the left / right: beside it.
+    assert.equal(panelPosition({ x: 10, y: 900, width: 24, height: 24 }, { x: 60, y: 0, width: 1860, height: 1080 }, size).x, 66);
+    assert.equal(panelPosition({ x: 1880, y: 900, width: 24, height: 24 }, { x: 0, y: 0, width: 1860, height: 1080 }, size).x, 1860 - 320 - 6);
+    // A second screen to the left (negative coordinates) still lands on it.
+    const left = panelPosition({ x: -100, y: 1045, width: 24, height: 30 }, { x: -1920, y: 0, width: 1920, height: 1040 }, size);
+    assert.ok(left.x >= -1920 && left.x + 320 <= 0 && left.y + 460 <= 1040);
   });
 
   await check("link handler: only a packaged app registers halo-catalog://", () => {

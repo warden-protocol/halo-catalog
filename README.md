@@ -88,6 +88,7 @@ The sections from [How it works in detail](#how-it-works-in-detail) on go throug
 
 - **Download it:** the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) has the Mac app (`.dmg`, Apple silicon), and the indexer as a plain Linux package. The server and the indexer are Docker images: `docker pull ghcr.io/warden-protocol/halo-catalog` and `docker pull ghcr.io/warden-protocol/halo-catalog-indexer` (x86-64 and ARM).
 - **Run the Mac app from source:** `cd desktop && npm install && npm start`.
+- **Windows (early, not yet signed):** `cd desktop && npm run package:win:unsigned` builds `desktop/out/Halo-Catalog-<version>-win-x64-setup.exe`, a one-click installer for the current user (no administrator rights). It also runs on a Mac. Until the installer is signed, Windows SmartScreen warns on first run ("More info", then "Run anyway").
 - **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker).
 - **Run an indexer:** [Run your own indexer](#run-your-own-indexer).
 - **Use the command line:** `npm install`, then `npm run cli -- --help`. See [Usage](#usage).
@@ -382,6 +383,7 @@ To use it, add its address in the app's Settings, or in `HALO_MODELS_INDEXERS` f
 
 Both packaged builds look for a newer version once a day, and once shortly after they start. The look is one request to GitHub for this repository's latest published release. Nothing about the install is sent with it, and it can be switched off in Settings (or with `HALO_CATALOG_UPDATE_CHECK=0`).
 
+- **The Windows app** does the same, from `Halo-Catalog-<version>-win-x64-setup.exe` and `latest.yml`. While the installer is unsigned, an update is checked only against the SHA-512 in `latest.yml`; once releases are signed, only an installer from the same publisher is accepted.
 - **The Mac app** downloads the new version in the background and installs it the next time the app quits, or at once from "Restart to update". macOS only installs an update signed by the same developer as the running app.
 - **The server build** shows a notice with a link to the release. A container is replaced, not patched: load or pull the new image and start the container again with the same volumes.
 
@@ -414,7 +416,7 @@ This is early software. Know these before you rely on it.
 - **The lists of labs and converters are short and hand-kept.** "Original" only appears for a lab account on the list. A real lab that is missing reads "Unofficial" and may get a look-alike note. Hugging Face's own "verified" badge is not used: it doesn't say an account is the lab that made a model.
 - **A variant's base model is a statement.** "Quantized from X (stated)" repeats what the uploader wrote on the repository. Nothing can confirm a changed file derives from X.
 - **Old and new versions.** A seeder from this version doesn't answer proof requests from an indexer older than it (no token), so it isn't counted there. Update indexers first.
-- **A Mac app and a Docker image are the packaged clients.** The indexer's systemd unit has not been run on a real machine yet. The Docker image is new and has had far less use than the Mac app. Linux and Windows desktop builds are planned. The CLI runs anywhere Node 22 does.
+- **A Mac app and a Docker image are the packaged clients.** The indexer's systemd unit has not been run on a real machine yet. The Docker image is new and has had far less use than the Mac app. A Windows installer builds (see Get started) but has not been run on a real Windows machine yet, and isn't signed. A Linux desktop build is planned. The CLI runs anywhere Node 22 does.
 - **Built-in engine only for counting.** Seeding with Transmission works, but only the built-in engine answers endpoint proofs, so only it is counted as a seeder.
 - **Gated Hugging Face repos need a token**, and the app can't accept a model's terms for you.
 - **No external audit.** The project has reviewed and attacked its own code (THREAT_MODEL.md). Nobody independent has. The contract has no owner and can't be fixed in place: a flaw there means a successor registry.

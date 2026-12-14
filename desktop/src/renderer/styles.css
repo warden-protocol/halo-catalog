@@ -2697,7 +2697,8 @@ details summary {
 }
 
 /*
- * The Mac window has no title bar of its own, so the page provides the part you drag it by: a strip
+ * The window has no title bar of its own (on Windows only its buttons, drawn over the right end
+ * of this strip), so the page provides the part you drag it by: a strip
  * across the whole top of the window, not only the sidebar. It takes no clicks from the page
  * (nothing clickable sits that high) and does nothing in a browser.
  */
