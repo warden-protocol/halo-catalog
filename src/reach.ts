@@ -48,7 +48,7 @@ export async function openRouterPort(port: number, opts: { timeoutMs?: number; d
   }
 }
 
-/** This Mac's LAN IPv4 address (what a router's port-forwarding page asks for). */
+/** This machine's LAN IPv4 address (what a router's port-forwarding page asks for). */
 export function localIPv4(): string | null {
   for (const addrs of Object.values(networkInterfaces())) {
     for (const a of addrs ?? []) if (a.family === "IPv4" && !a.internal) return a.address;
@@ -71,10 +71,10 @@ export function isPrivateAddress(ip: string): boolean {
 /** Plain-language steps for forwarding the port by hand. */
 export function routerHelp(port: number, lanIp: string | null): string {
   return [
-    `Your router isn't letting other people connect to you. Downloading still works; to share, forward port ${port} to this Mac:`,
+    `Your router isn't letting other people connect to you. Downloading still works; to share, forward port ${port} to this computer:`,
     `1. Open your router's admin page (often http://192.168.1.1 or http://192.168.0.1, or your router's app).`,
     `2. Find "Port forwarding" (sometimes under Advanced, NAT or Firewall).`,
-    `3. Add a rule: TCP port ${port} → ${lanIp ?? "this Mac's local address"}, port ${port}.`,
+    `3. Add a rule: TCP port ${port} → ${lanIp ?? "this computer's local address"}, port ${port}.`,
     `   Or turn on "UPnP" and Halo Catalog will open the port by itself.`,
     `4. Come back here and press "Check again".`,
   ].join("\n");

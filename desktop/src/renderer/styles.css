@@ -946,10 +946,8 @@ details summary {
   display: flex;
   padding: 40px;
   background: var(--paper);
-  -webkit-app-region: drag;
-}
-.firstrun button {
-  -webkit-app-region: no-drag;
+  /* Not a drag region: on Windows those swallow the mouse wheel, so the page wouldn't scroll. The
+     strip across the top of the window (body::before) is what you drag it by. */
 }
 .firstrun-card {
   width: 100%;

@@ -1,7 +1,7 @@
 import type { PeerRow } from "../../shared/api.js";
 import { ReachPanel } from "../reach.js";
 import { isActive, useDownloads } from "../transfers.js";
-import { api, formatBytes, Notice, timeAgo, usePoll } from "../ui.js";
+import { api, formatBytes, Notice, timeAgo, usePoll, thisDevice } from "../ui.js";
 import { DownloadRow, NetPanel } from "./Downloads.js";
 
 function peerDoing(p: PeerRow): string {
@@ -32,7 +32,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
       <header className="screen-head">
         <div>
           <h2>Activity</h2>
-          <p className="sub">What this Mac is downloading and sharing right now. Downloads keep going while you use the rest of the app.</p>
+          <p className="sub">What {thisDevice} is downloading and sharing right now. Downloads keep going while you use the rest of the app.</p>
         </div>
       </header>
       {error && <Notice tone="error">{error}</Notice>}
@@ -41,7 +41,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
           {e}
         </Notice>
       ))}
-      {data && sharing > 0 && <ReachPanel reach={data.reach} />}
+      {data && (sharing > 0 || data.reach.state === "blocked") && <ReachPanel reach={data.reach} />}
       {data?.notCounted && (
         <Notice tone="warn">
           <span data-not-counted>{data.notCounted}</span>

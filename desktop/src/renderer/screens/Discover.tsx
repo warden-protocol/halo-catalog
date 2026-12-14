@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CatalogItem, CatalogResult, DownloadStatus } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
-import { api, Empty, errorText, HashChip, ModelLogo, Notice, Progress } from "../ui.js";
+import { api, Empty, errorText, HashChip, ModelLogo, Notice, Progress, thisDevice } from "../ui.js";
 import { familyLabel, modelBrand } from "../../shared/brands.js";
 import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
@@ -171,7 +171,7 @@ export function DiscoverScreen({
         <div>
           <h2>Halo Catalog</h2>
           <p className="sub">
-            Models people share, signed by their publisher and downloaded peer to peer. Every file is checked before it lands on this Mac. Not
+            Models people share, signed by their publisher and downloaded peer to peer. Every file is checked before it lands on {thisDevice}. Not
             here?{" "}
             <button type="button" className="link" onClick={onOpenGet}>
               Get a model
@@ -196,9 +196,9 @@ export function DiscoverScreen({
             <input type="checkbox" checked={verifiedOnly} data-filter="verified" onChange={(e) => setVerifiedOnly(e.target.checked)} />
             Verified only
           </label>
-          <label className="check filter-check" title="Show only models this Mac can run. Everything else can still be downloaded and shared.">
+          <label className="check filter-check" title={`Show only models ${thisDevice} can run. Everything else can still be downloaded and shared.`}>
             <input type="checkbox" checked={fitsOnly} data-filter="fits" onChange={(e) => setFitsOnly(e.target.checked)} />
-            Fits this Mac
+            Fits {thisDevice}
           </label>
           <label className="sort" title="Read from the publisher's licence statement alone. Nobody checks it.">
             <span className="muted small">Licence</span>
@@ -317,7 +317,7 @@ export function CatalogRow({ item, download, onOpen }: { item: CatalogItem; down
         </span>
         <span className="model-row-badges">
           <ItemBadges item={item} />
-          {(item.installed || download?.phase === "done") && <span className="pill pill-teal">On this Mac</span>}
+          {(item.installed || download?.phase === "done") && <span className="pill pill-teal">On {thisDevice}</span>}
         </span>
         <span className="model-row-meta">
           <span className="pill">{FORMAT_LABEL[item.format]}</span>

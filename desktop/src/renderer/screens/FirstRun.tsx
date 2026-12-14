@@ -1,6 +1,6 @@
 import { NO_WARRANTY_NOTE, type OllamaStatus, type WalletInfo } from "../../shared/api.js";
 import { tildePath, useDownloadDir } from "../targets.js";
-import { api, ON_SERVER, shortAddress } from "../ui.js";
+import { api, ON_SERVER, shortAddress, keychainName, thisDevice } from "../ui.js";
 
 export function FirstRun({
   ollama,
@@ -30,7 +30,7 @@ export function FirstRun({
         <ol className="steps">
           <li className={ollama ? "done" : ""} data-step="models">
             <div className="step-title">Your models</div>
-            {ollama === null && <div className="step-body">Looking for models on this Mac…</div>}
+            {ollama === null && <div className="step-body">Looking for models on {thisDevice}…</div>}
             {ollama && (
               <div className="step-body">
                 Downloads go into your Halo Catalog folder (<code>{downloadDir ? tildePath(downloadDir) : "~/Halo/Catalog"}</code>), and everything
@@ -61,7 +61,7 @@ export function FirstRun({
               {wallet && (
                 <p>
                   We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share. It stays on
-                  this Mac{wallet.keychainProtected ? (ON_SERVER ? ", sealed with this server's password" : ", locked by your keychain") : ""}. You can view a backup later in Settings. Listings you
+                  {thisDevice}{wallet.keychainProtected ? (ON_SERVER ? ", sealed with this server's password" : `, locked by ${keychainName}`) : ""}. You can view a backup later in Settings. Listings you
                   publish are public and permanent, and people you share with can see your IP address.
                 </p>
               )}

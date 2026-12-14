@@ -151,8 +151,8 @@ type AppWallet = Wallet | HDNodeWallet;
 /** Where a catalog download goes. "halo" is a per-model folder inside the download folder. */
 export type CatalogTarget = { kind: "halo" } | { kind: "ollama" } | { kind: "hf-cache" } | { kind: "folder"; dir: string };
 
-/** How messages name the machine this runs on: "this Mac" in the app, "this server" in a container. */
-let THIS_DEVICE = "this Mac";
+/** How messages name the machine this runs on: "this Mac" or "this PC" in the app, "this server" in a container. */
+let THIS_DEVICE = process.platform === "win32" ? "this PC" : "this Mac";
 export function setDeviceName(name: string): void {
   THIS_DEVICE = name;
 }

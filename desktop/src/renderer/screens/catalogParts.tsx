@@ -1,7 +1,7 @@
 // Pieces shared by the Halo Catalog list and a model's page.
 import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, onChainText, standingLabel, type SourceStanding, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
-import { api, CopyButton, formatBytes, shortAddress, SourceLogo, timeAgo } from "../ui.js";
+import { api, CopyButton, formatBytes, shortAddress, SourceLogo, timeAgo, ThisDevice, thisDevice } from "../ui.js";
 
 export type Format = CatalogItem["format"];
 
@@ -44,7 +44,7 @@ export function upstreamLabel(upstream: string | null): string | null {
 }
 
 export function fitText(fit: MemoryFit): string {
-  return fit === "fits" ? "Fits in this Mac's memory." : fit === "tight" ? "Will barely fit in this Mac's memory." : fit === "too-big" ? "Too big to run on this Mac; you can still download and share it." : "";
+  return fit === "fits" ? `Fits in ${thisDevice}'s memory.` : fit === "tight" ? `Will barely fit in ${thisDevice}'s memory.` : fit === "too-big" ? `Too big to run on ${thisDevice}; you can still download and share it.` : "";
 }
 
 export function SizeChip({ size, fit }: { size: number; fit: MemoryFit }) {
@@ -76,7 +76,7 @@ export function TrustBadge({ trust }: { trust: TrustLevel }) {
   if (trust.kind === "matches-source")
     return (
       <>
-        <span className="badge badge-verified" data-badge="matches-source" title={`This Mac checked every file against ${trust.source}${trust.checkedAt ? ` on ${shortDate(trust.checkedAt)}` : ""}. ${MATCH_NOTE}`}>
+        <span className="badge badge-verified" data-badge="matches-source" title={`${ThisDevice} checked every file against ${trust.source}${trust.checkedAt ? ` on ${shortDate(trust.checkedAt)}` : ""}. ${MATCH_NOTE}`}>
           Matches <SourceLogo where={trust.source} /> {trust.ref}
         </span>
         {trust.standing ? (
@@ -94,7 +94,7 @@ export function TrustBadge({ trust }: { trust: TrustLevel }) {
     );
   if (trust.kind === "source-gone")
     return (
-      <span className="badge badge-alert" data-badge="source-gone" title={`${trust.ref} has been removed, renamed or made private since this Mac checked it, so it can't be compared any more.`}>
+      <span className="badge badge-alert" data-badge="source-gone" title={`${trust.ref} has been removed, renamed or made private since ${thisDevice} checked it, so it can't be compared any more.`}>
         Source no longer available{trust.matchedAt ? ` — matched on ${shortDate(trust.matchedAt)}` : ""}
       </span>
     );
@@ -178,7 +178,7 @@ export function ItemBadges({ item }: { item: CatalogItem }) {
         </span>
       )}
       {item.upstreamCheck === "match" && item.trust.kind !== "matches-source" && (
-        <span className="badge badge-verified" title={`This Mac checked that every file is identical to the source its listing names. ${MATCH_NOTE}`}>
+        <span className="badge badge-verified" title={`${ThisDevice} checked that every file is identical to the source its listing names. ${MATCH_NOTE}`}>
           Matches its source
         </span>
       )}
