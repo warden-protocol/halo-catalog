@@ -19,6 +19,12 @@ export interface Host {
   chooseFolder(title: string): Promise<string | null>;
   /** Ask the person to confirm something only they may allow (a transaction, showing the wallet's backup). */
   confirm(message: string, detail: string, button: string, reason: string): Promise<boolean>;
+  /**
+   * Remove one file for good from where it is: the Mac app moves it to the Trash, a server deletes it.
+   * `removal` is the word for it in the question the person is asked.
+   */
+  removeFile(path: string): Promise<void>;
+  removal: { button: string; done: string };
   /** Open a checked https page for the person. (The address is also returned to the caller.) */
   openExternal(url: string): Promise<void>;
   /** Show a folder to the person. Throws a plain message when it can't. */
@@ -126,6 +132,30 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     return { address: r.to, keychainProtected: wallet.keychainProtected() };
   });
   handle(IPC.listModels, () => core.listModels());
+  handle(IPC.removeModel, async (id) => {
+    if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Bad request");
+    // The page can ask; what goes is worked out here, shown here, and only a person can say yes.
+    const plan = await core.removalSummary(id);
+    const size = formatSize(plan.bytes);
+    const ok = await host.confirm(
+      `Delete ${plan.name}?`,
+      [
+        `${plan.files} ${plan.files === 1 ? "file" : "files"} (${size}) in ${plan.where} will be ${host.removal.done}.`,
+        plan.sharing ? "It stops being shared from here first." : "",
+        ...plan.kept.map((k) => `Kept: ${k}`),
+        "If it is listed in the Halo Catalog, the listing stays: listings are permanent, and other people who have the files can keep sharing them.",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      host.removal.button,
+      "",
+    );
+    if (!ok) throw new Error("Cancelled.");
+    const current = settings.get();
+    if (current.shared.includes(id)) await settings.save({ ...current, shared: current.shared.filter((n) => n !== id) });
+    await core.removeModel(id, (path) => host.removeFile(path));
+    return core.listModels();
+  });
   handle(IPC.setShare, async (raw) => {
     const req = raw as ShareRequest;
     if (!req || typeof req.name !== "string" || typeof req.on !== "boolean") throw new Error("Bad request");
@@ -310,4 +340,13 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     if (typeof text !== "string" || text.length > 4096) throw new Error("Bad request");
     host.copy(text);
   });
+}
+
+/** "4.6 GB": for the questions the main process asks. */
+function formatSize(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  const v = n / 1024 ** i;
+  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }

@@ -1,6 +1,6 @@
 import { createReadStream, readFileSync } from "node:fs";
 import { constants } from "node:fs";
-import { access, mkdir, realpath, stat } from "node:fs/promises";
+import { access, mkdir, realpath, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -221,6 +221,9 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     version: () => VERSION,
     chooseFolder,
     confirm: (message, detail, button) => confirm(message, detail, button),
+    // A server has no Trash: the file is deleted, which is why the password is asked for first.
+    removeFile: (path) => rm(path, { force: true }),
+    removal: { button: "Delete", done: "deleted for good" },
     // The page opens the (checked) address it gets back; the server has no screen to open it on.
     openExternal: async () => {},
     showPath: async (dir) => {

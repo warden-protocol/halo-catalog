@@ -71,6 +71,20 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
     }
   };
 
+  // Delete from this machine: the main process says exactly what goes and asks before anything is removed.
+  const [removing, setRemoving] = useState<string | null>(null);
+  const remove = async (m: LocalModel) => {
+    setError(null);
+    setRemoving(m.id);
+    try {
+      setModels(await api().removeModel(m.id));
+    } catch (e) {
+      if (!/^Cancelled\.?$/.test(errorText(e))) setError(errorText(e));
+    } finally {
+      setRemoving(null);
+    }
+  };
+
   const verify = (id: string | null) => {
     setError(null);
     api()
@@ -149,16 +163,28 @@ export function ModelsScreen({ wallet, onOpenActivity }: { wallet: WalletInfo | 
                 <VerifyLine m={m} onVerify={() => verify(m.id)} />
                 <RowDetails m={m} />
               </div>
-              <label className="share-switch" title={shareHint(m)}>
-                <span className="small muted">Share</span>
-                <Toggle
-                  label={`Share ${m.name}`}
-                  on={on || publishing === m.id}
-                  busy={BUSY.has(m.shareState)}
-                  disabled={!!m.notShareable || BUSY.has(m.shareState)}
-                  onChange={(v) => void toggle(m, v)}
-                />
-              </label>
+              <div className="row-side">
+                <label className="share-switch" title={shareHint(m)}>
+                  <span className="small muted">Share</span>
+                  <Toggle
+                    label={`Share ${m.name}`}
+                    on={on || publishing === m.id}
+                    busy={BUSY.has(m.shareState)}
+                    disabled={!!m.notShareable || BUSY.has(m.shareState) || removing === m.id}
+                    onChange={(v) => void toggle(m, v)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="link small row-delete"
+                  data-action="delete-model"
+                  disabled={removing !== null || BUSY.has(m.shareState)}
+                  title={ON_SERVER ? "Stop sharing it and delete its files from this server. You are asked first." : "Stop sharing it and move its files to the Trash. You are asked first."}
+                  onClick={() => void remove(m)}
+                >
+                  {removing === m.id ? "Deleting…" : "Delete…"}
+                </button>
+              </div>
               {publishing === m.id && <PublishPanel model={m} wallet={wallet} onCancel={() => setPublishing(null)} onPublish={(lic) => void toggle(m, true, lic)} />}
               {m.shareState === "needs-gas" && wallet && <FundPanel wallet={wallet} onRetry={() => void toggle(m, true, chosenLicence[m.id])} />}
               {adding === m.id && m.addSource && (

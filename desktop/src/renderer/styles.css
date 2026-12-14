@@ -3054,3 +3054,24 @@ code {
 .wallet-dialog .actions {
   justify-content: flex-end;
 }
+
+/* My models: the share switch with "Delete…" under it. */
+.row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.row-delete {
+  color: var(--slate);
+  text-decoration: none;
+}
+.row-delete:hover:not(:disabled) {
+  color: var(--err);
+  text-decoration: underline;
+}
+.row-delete:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

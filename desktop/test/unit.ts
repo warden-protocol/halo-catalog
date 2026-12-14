@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { Wallet } from "ethers";
 import type { CatalogEntry } from "../../src/api.js";
 import { ggufBytes } from "../../test/gguf-fixture.js";
 import { cameFromText, Core } from "../src/main/core.js";
+import { executeRemoval, isInside, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf } from "../src/main/remove.js";
 import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
@@ -741,6 +742,142 @@ async function main() {
     assert.equal(DEFAULT_SETTINGS.autoInstallUpdates, true);
     assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, autoInstallUpdates: false }).settings.autoInstallUpdates, false);
     assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, autoInstallUpdates: "yes" as unknown as boolean }).settings.autoInstallUpdates, true);
+  });
+
+  await check("delete a model: only its own files inside the model folders go, shared parts stay, empty folders are tidied", async () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "hm-remove-")));
+    const gone: string[] = [];
+    const removeFile = async (p: string) => {
+      gone.push(p);
+      rmSync(p, { force: true });
+    };
+    const file = (p: string, bytes = 10) => {
+      mkdirSync(join(p, ".."), { recursive: true });
+      writeFileSync(p, Buffer.alloc(bytes, 7));
+      return p;
+    };
+    try {
+      assert.ok(isInside(join(top, "a", "b"), top) && !isInside(top, top) && !isInside(join(top, "..", "x"), top) && !isInside(`${top}-other/x`, top));
+
+      // 1. Plain model files in a folder the app downloads into: the model's folders go, the download folder stays, a neighbour is untouched.
+      const models = join(top, "Catalog");
+      const a = file(join(models, "org", "model", "model-Q4.gguf"), 100);
+      const proj = file(join(models, "org", "model", "mmproj.gguf"), 20);
+      const note = file(join(models, "org", "model", ".halo-source.json"), 5);
+      const neighbour = file(join(models, "org", "other", "other.gguf"), 30);
+      const outside = file(join(top, "elsewhere", "stray.gguf"), 40);
+      let plan = await planFileRemoval(
+        [a, proj, outside].map((path) => ({ path, realPath: path, size: 1 })),
+        [models],
+        [note],
+      );
+      assert.deepEqual(plan.remove.map((r) => r.path).sort(), [note, proj, a].sort());
+      assert.equal(planBytes(plan), 125);
+      assert.match(plan.kept[0]!.why, /outside your model folders/);
+      assert.ok(!plan.prune.includes(models), "never the model folder itself");
+      assert.deepEqual(await executeRemoval(plan, removeFile), { removed: 3, bytes: 125 });
+      assert.ok(!existsSync(join(models, "org", "model")) && existsSync(neighbour) && existsSync(outside) && existsSync(models));
+      assert.ok(!gone.includes(outside));
+
+      // 2. A Hugging Face cache: a snapshot's files are links to blobs. A blob another snapshot links to stays; the last link takes it along.
+      const hub = join(top, "hub");
+      const repo = join(hub, "models--org--Tiny-GGUF");
+      const blob = file(join(repo, "blobs", "b".repeat(64)), 500);
+      writeFileSync(file(join(repo, "refs", "main"), 1), "c1");
+      for (const c of ["c1", "c2"]) {
+        mkdirSync(join(repo, "snapshots", c), { recursive: true });
+        symlinkSync(`../../blobs/${"b".repeat(64)}`, join(repo, "snapshots", c, "tiny.gguf"));
+      }
+      const link = (c: string) => ({ path: join(repo, "snapshots", c, "tiny.gguf"), realPath: blob, size: 500 });
+      plan = await planFileRemoval([link("c1")], [hub]);
+      assert.deepEqual(plan.remove.map((r) => r.path), [link("c1").path]);
+      assert.match(plan.kept[0]!.why, /another download of the same repository still uses it/);
+      await executeRemoval(plan, removeFile);
+      assert.ok(existsSync(blob) && existsSync(link("c2").path) && !existsSync(join(repo, "snapshots", "c1")));
+      plan = await planFileRemoval([link("c2")], [hub]);
+      assert.deepEqual(plan.remove.map((r) => [r.path, r.bytes]), [[link("c2").path, 0], [blob, 500]]);
+      await executeRemoval(plan, removeFile);
+      assert.ok(!existsSync(repo) && existsSync(hub), "the emptied repository folder goes, the cache stays");
+      // A link to a file kept somewhere else takes only the link.
+      const kept = file(join(top, "elsewhere", "real.gguf"), 60);
+      mkdirSync(join(models, "linked"), { recursive: true });
+      symlinkSync(kept, join(models, "linked", "real.gguf"));
+      plan = await planFileRemoval([{ path: join(models, "linked", "real.gguf"), realPath: kept, size: 60 }], [models]);
+      assert.deepEqual([plan.remove.length, planBytes(plan)], [1, 0]);
+      await executeRemoval(plan, removeFile);
+      assert.ok(existsSync(kept) && !existsSync(join(models, "linked")));
+
+      // 3. Ollama: the manifest and the layers nobody else uses go; a layer another model shares stays, and that model still reads.
+      const root = join(top, "ollama");
+      const dg = (c: string) => `sha256:${c.repeat(64)}`;
+      const layer = (c: string, size: number) => {
+        file(join(root, "blobs", `sha256-${c.repeat(64)}`), size);
+        return { mediaType: "application/vnd.ollama.image.model", digest: dg(c), size };
+      };
+      const manifest = (name: string, tag: string, layers: object[], config: object) =>
+        writeFileSync(file(join(root, "manifests", "registry.ollama.ai", "library", name, tag), 1), JSON.stringify({ schemaVersion: 2, config, layers }));
+      const shared = layer("1", 300);
+      manifest("alpha", "latest", [shared, layer("2", 200)], layer("3", 10));
+      manifest("beta", "latest", [shared], layer("4", 10));
+      plan = await planOllamaRemoval(root, "alpha:latest");
+      assert.equal(planBytes(plan) - plan.remove[0]!.bytes, 210, "its own weights and config, not the shared layer");
+      assert.match(plan.kept[0]!.why, /1 part is also used by another model in Ollama/);
+      await executeRemoval(plan, removeFile);
+      assert.ok(existsSync(join(root, "blobs", `sha256-${"1".repeat(64)}`)) && !existsSync(join(root, "blobs", `sha256-${"2".repeat(64)}`)));
+      assert.ok(!existsSync(join(root, "manifests", "registry.ollama.ai", "library", "alpha")) && existsSync(join(root, "manifests", "registry.ollama.ai", "library", "beta", "latest")));
+      plan = await planOllamaRemoval(root, "beta:latest");
+      assert.equal(plan.kept.length, 0);
+      await executeRemoval(plan, removeFile);
+      assert.ok(!existsSync(join(root, "blobs", `sha256-${"1".repeat(64)}`)) && existsSync(join(root, "blobs")) && existsSync(join(root, "manifests")));
+
+      // 4. Seeding links: a link (or a hard link) to that very file is found, so it can go first; somebody else's file under the same name is not.
+      const real = file(join(models, "s", "w.gguf"), 70);
+      const links = join(top, "seed-links");
+      const hard = join(top, "seed-hard");
+      mkdirSync(links);
+      mkdirSync(hard);
+      symlinkSync(real, join(links, `sha256-${"a".repeat(64)}`));
+      linkSync(real, join(hard, `sha256-${"a".repeat(64)}`));
+      file(join(top, "seed-other", `sha256-${"a".repeat(64)}`), 70);
+      assert.deepEqual(await seedingLinksOf(real, "a".repeat(64), [links, hard, join(top, "seed-other"), join(top, "missing")]), [join(links, `sha256-${"a".repeat(64)}`), join(hard, `sha256-${"a".repeat(64)}`)]);
+      assert.deepEqual(await seedingLinksOf(real, null, [links]), []);
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  });
+
+  await check("delete a model: the app says what goes, removes it, and the model is gone from My models", async () => {
+    const folder = join(work, "to-delete");
+    mkdirSync(join(folder, "keep"), { recursive: true });
+    mkdirSync(join(folder, "lab", "tiny"), { recursive: true });
+    writeFileSync(join(folder, "lab", "tiny", "tiny-Q4_K_M.gguf"), ggufBytes({ arch: "llama", vocab: 9 }));
+    writeFileSync(join(folder, "keep", "other-Q4_K_M.gguf"), ggufBytes({ arch: "llama", vocab: 11 }));
+    const sd: Settings = { ...settings, modelFolders: [folder], indexers: [] };
+    let changes = 0;
+    const cd = new Core({ dataDir: join(work, "delete-data"), settings: () => sd, signer: async () => wallet, onModelsChanged: () => void changes++, onDownload: () => {}, log: () => {} });
+    try {
+      const before = await cd.listModels();
+      const tiny = before.find((m) => m.name === "tiny-Q4_K_M")!;
+      assert.equal(before.length, 2);
+      const summary = await cd.removalSummary(tiny.id);
+      assert.deepEqual([summary.name, summary.files, summary.sharing, summary.kept], ["tiny-Q4_K_M", 1, false, []]);
+      assert.ok(summary.bytes > 4000 && /to-delete.*lab.*tiny$/.test(summary.where));
+      const removed: string[] = [];
+      const done = await cd.removeModel(tiny.id, async (p) => {
+        removed.push(p);
+        rmSync(p);
+      });
+      assert.equal(done.removed, 1);
+      assert.equal(removed.length, 1);
+      assert.ok(removed[0]!.endsWith(join("lab", "tiny", "tiny-Q4_K_M.gguf")));
+      assert.ok(!existsSync(join(folder, "lab")) && existsSync(join(folder, "keep", "other-Q4_K_M.gguf")), "its emptied folders go; the other model is untouched");
+      assert.deepEqual((await cd.listModels()).map((m) => m.name), ["other-Q4_K_M"]);
+      assert.ok(changes > 0);
+      await assert.rejects(cd.removalSummary(tiny.id), /no longer in its folder/);
+      await assert.rejects(cd.removeModel("no-such-model:latest", async () => {}), /no longer in Ollama/);
+    } finally {
+      await cd.stop();
+    }
   });
 
   await check("wallet: a pasted private key or recovery phrase is read, and a bad one is refused without repeating it", () => {

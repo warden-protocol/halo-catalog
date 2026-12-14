@@ -305,7 +305,8 @@ async function confirmNative(message: string, detail: string, button: string, to
   if (window && !window.isDestroyed() && !window.isVisible()) window.show();
   const r = window && !window.isDestroyed() ? await dialog.showMessageBox(window, opts) : await dialog.showMessageBox(opts);
   if (r.response !== 1) return false;
-  if (process.platform === "darwin" && systemPreferences.canPromptTouchID()) {
+  // An empty reason: the dialog alone decides (deleting a model, which goes to the Trash).
+  if (touchIdReason && process.platform === "darwin" && systemPreferences.canPromptTouchID()) {
     try {
       await systemPreferences.promptTouchID(touchIdReason);
     } catch {
@@ -462,6 +463,9 @@ function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, t
     version: () => app.getVersion(),
     chooseFolder,
     confirm: confirmNative,
+    // Recoverable: the files go to the Trash, where the person can put them back or empty it.
+    removeFile: (path) => shell.trashItem(path),
+    removal: { button: "Move to Trash", done: "moved to the Trash" },
     openExternal: (url) => shell.openExternal(url),
     showPath: async (dir) => {
       const err = await shell.openPath(dir);
