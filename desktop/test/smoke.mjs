@@ -596,6 +596,14 @@ async function run(win) {
   // Revealing the backup needs a confirmation in the main process: the page alone can't get it.
   process.env.HALO_MODELS_TEST_CONFIRM = "cancel";
   assert.match(await js("window.haloModels.showBackup().then(() => 'revealed', (e) => e.message)"), /Cancelled/, "no confirmation, no backup");
+  // Deleting a model asks first, in the main process: without a yes nothing is removed. (The yes path moves files to the real Trash, so it is covered by the unit checks instead.)
+  assert.match(await js(`window.haloModels.removeModel(${q(fixture.name)}).then(() => 'removed', (e) => e.message)`), /Cancelled/, "no confirmation, nothing deleted");
+  assert.ok((await js("window.haloModels.listModels()")).some((m) => m.id === fixture.name), "the model is still there");
+  assert.match(await js("window.haloModels.removeModel('').then(() => 'removed', (e) => e.message)"), /Bad request/);
+  await click(js, "[data-tab=models]");
+  await waitFor(() => js("document.querySelectorAll('#models [data-action=delete-model]').length > 0"), "a Delete button on each model");
+  assert.match(await js("document.querySelector('#models [data-action=delete-model]').getAttribute('aria-label')"), /^Delete /, "the icon has a name for screen readers");
+  await shot(wc, "my-models.png");
   process.env.HALO_MODELS_TEST_CONFIRM = "accept";
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);

@@ -166,6 +166,21 @@ export interface LocalModel {
   verifying?: string | null;
 }
 
+/** What deleting a local model would do: shown to the person before anything is removed. */
+export interface ModelRemovalView {
+  id: string;
+  name: string;
+  /** Where its files are, for display ("~/Halo/Catalog/org/model"). */
+  where: string;
+  /** How many files go, and how much space that frees. */
+  files: number;
+  bytes: number;
+  /** What stays and why ("a part is also used by another model in Ollama"), a few lines at most. */
+  kept: string[];
+  /** It is being shared right now: deleting it stops that first. */
+  sharing: boolean;
+}
+
 /**
  * What "Verify" found for a local model, from its files' SHA-256 fingerprints alone (never its name):
  * "source": every file is identical to a named source (Hugging Face, ModelScope, the Ollama library).
@@ -810,6 +825,11 @@ export interface HaloModelsApi {
   /** Use a wallet the person already has (a private key or a recovery phrase) in place of this app's. Asks first. */
   replaceWallet(secret: string): Promise<WalletInfo>;
   listModels(): Promise<LocalModel[]>;
+  /**
+   * Delete a local model: stop sharing it and remove its files from this machine (to the Trash on
+   * a Mac, for good on a server). Asks the person first, in the main process. Returns the models left.
+   */
+  removeModel(id: string): Promise<LocalModel[]>;
   setShare(req: ShareRequest): Promise<LocalModel[]>;
   catalog(query: string): Promise<CatalogResult>;
   /**
@@ -920,6 +940,7 @@ export const IPC = {
   showBackup: "hm:show-backup",
   replaceWallet: "hm:replace-wallet",
   listModels: "hm:list-models",
+  removeModel: "hm:remove-model",
   setShare: "hm:set-share",
   catalog: "hm:catalog",
   download: "hm:download",

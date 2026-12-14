@@ -33,6 +33,7 @@ import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFol
 import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
 import { fetchFollow } from "../../../src/download.js";
 import { MODELSCOPE_ORIGIN, modelScopeLicense, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
+import { executeRemoval, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf, type RemovalPlan } from "./remove.js";
 import { hfHubCache } from "../../../src/hfcache.js";
 import { repoFolderName, stagingDir, type InstallTarget } from "../../../src/install.js";
 import {
@@ -80,7 +81,8 @@ import {
   type TrustMap,
   type UpstreamCheck,
 } from "../../../src/trust.js";
-import { hashRepoFiles, repoHashesKnown, scanRepoFolder, type LocalRepoModel } from "../../../src/repos.js";
+import { hashRepoFiles, repoHashesKnown, scanRepoFolder, SOURCE_NOTE, type LocalRepoModel } from "../../../src/repos.js";
+import { driveLinkDir } from "../../../src/links.js";
 import { adviseGguf, downloadOption, hfRefFromPaste, lookupSource, screenGgufOptions, quantGroup, searchHf, type GetOption, type InstallTargetKind, type SourceListing } from "../../../src/sources/index.js";
 import {
   blobPath,
@@ -129,6 +131,7 @@ import type {
   RepoOnHalo,
   HfListingView,
   LocalModel,
+  ModelRemovalView,
   PeerRow,
   OllamaStatus,
   Reachability,
@@ -2423,6 +2426,70 @@ export class Core {
       for (const h of entry.infohashes) if (!stillUsed.has(h)) await this.engine.remove(h).catch(() => {});
     }
     this.opts.onModelsChanged();
+  }
+
+  /**
+   * What deleting a local model would remove (see remove.ts): made the same way for the question
+   * the person is asked and for the removal itself.
+   */
+  private async removalPlanFor(id: string): Promise<{ name: string; where: string; plan: RemovalPlan }> {
+    await this.recordsLoaded;
+    await this.hashCacheLoaded;
+    const s = this.opts.settings();
+    const folders = [this.downloadDir(), ...s.modelFolders];
+    const linkDirs = (realPath: string) => [this.ownLinkDir, join(this.downloadDir(), SEED_LINKS_FOLDER), driveLinkDir(realPath)];
+    if (id.startsWith("gguf:") || id.startsWith("repo:")) {
+      const scan = await this.folderModels(0);
+      const fm = id.startsWith("gguf:") ? scan.models.find((m) => m.id === id) : undefined;
+      const rm = id.startsWith("repo:") ? scan.repos.find((m) => m.id === id) : undefined;
+      if (!fm && !rm) throw new Error("This model is no longer in its folder.");
+      const files = fm
+        ? fm.files.map((f) => ({ path: f.path, realPath: f.realPath, size: f.size, sha256: f.sha256 ?? this.hashCache.get(f) }))
+        : rm!.files.map((f) => ({ path: f.diskPath, realPath: f.realPath, size: f.size, sha256: f.sha256 ?? this.hashCache.get(f) }));
+      const dir = fm ? fm.dir : rm!.dir;
+      const plan = await planFileRemoval(files, folders, [join(dir, SOURCE_NOTE)]);
+      for (const f of files) plan.links.push(...(await seedingLinksOf(f.realPath, f.sha256, linkDirs(f.realPath))));
+      return { name: fm ? fm.stem : rm!.name, where: tilde(dir), plan };
+    }
+    if (!(await listLocalModels(this.root)).some((m) => m.name === id)) throw new Error(`${id} is no longer in Ollama.`);
+    const plan = await planOllamaRemoval(this.root, id);
+    for (const f of plan.remove) {
+      const sha = /sha256-([0-9a-f]{64})$/.exec(f.path)?.[1] ?? null;
+      plan.links.push(...(await seedingLinksOf(f.path, sha, linkDirs(f.path))));
+    }
+    return { name: id, where: `Ollama (${tilde(this.root)})`, plan };
+  }
+
+  /** What deleting a local model would do, in the words shown before it happens. */
+  async removalSummary(id: string): Promise<ModelRemovalView> {
+    const { name, where, plan } = await this.removalPlanFor(id);
+    const share = this.shares.get(id);
+    return {
+      id,
+      name,
+      where,
+      files: plan.remove.filter((f) => f.bytes > 0).length || plan.remove.length,
+      bytes: planBytes(plan),
+      kept: plan.kept.map((k) => `${k.path.replace(/^.*[\\/]/, "")}: ${k.why}`).slice(0, 6),
+      sharing: !!share && share.state !== "off",
+    };
+  }
+
+  /**
+   * Delete a local model: stop sharing it, remove its files (the host decides how: to the Trash on
+   * a Mac, for good on a server), and forget what was remembered about it. Its listing, if it has
+   * one, stays in the catalog: listings are permanent, and other people who hold the files can keep sharing them.
+   */
+  async removeModel(id: string, removeFile: (path: string) => Promise<void>): Promise<{ removed: number; bytes: number }> {
+    const { plan } = await this.removalPlanFor(id);
+    await this.unshare(id);
+    this.verdicts.delete(id);
+    const done = await executeRemoval(plan, removeFile);
+    if (this.records.delete(id)) await this.saveRecords().catch((e: Error) => this.log(`saving install records: ${e.message}`));
+    this.folderScan = null;
+    this.log(`removed ${id}: ${done.removed} files, ${done.bytes} bytes`);
+    this.opts.onModelsChanged();
+    return done;
   }
 
   /** Resume sharing for the models switched on in a previous session (catalog models only: no gas spent at startup). */
