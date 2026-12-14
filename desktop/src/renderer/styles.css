@@ -2724,3 +2724,254 @@ body::before {
   top: 50%;
   transform: translateY(-50%);
 }
+
+/*
+ * The panel under the menu bar icon (TrayPanel.tsx). The window is see-through with the system's
+ * popover material behind it, so the page paints no background of its own and follows the
+ * system's light or dark appearance.
+ */
+html.tray {
+  color-scheme: light dark;
+  --tray-ink: #14161c;
+  --tray-soft: rgba(20, 22, 28, 0.62);
+  --tray-line: rgba(20, 22, 28, 0.12);
+  --tray-well: rgba(20, 22, 28, 0.06);
+  --tray-up: #2f8f5b;
+  --tray-down: #3a5bff;
+}
+@media (prefers-color-scheme: dark) {
+  html.tray {
+    --tray-ink: #f3f4f7;
+    --tray-soft: rgba(243, 244, 247, 0.62);
+    --tray-line: rgba(243, 244, 247, 0.14);
+    --tray-well: rgba(243, 244, 247, 0.08);
+    --tray-up: #5fd494;
+    --tray-down: #8ea2ff;
+  }
+}
+html.tray,
+html.tray body,
+html.tray #root {
+  background: transparent;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+html.tray body::before {
+  display: none;
+}
+.tray-panel {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 14px;
+  color: var(--tray-ink);
+  font-size: 13px;
+  user-select: none;
+  cursor: default;
+  /* The Halo colours, as one thin line along the top. */
+  background: linear-gradient(90deg, #f6a23c, #ef5d6b 35%, #8a5cf6 70%, #3a7bff) top / 100% 3px no-repeat;
+}
+.tray-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tray-head .halo-inline {
+  width: 28px;
+  height: 28px;
+}
+.tray-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.tray-title strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+.tray-status {
+  color: var(--tray-soft);
+  font-size: 12px;
+}
+.tray-rates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.tray-rate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--tray-well);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tray-rate .icon {
+  width: 14px;
+  height: 14px;
+}
+.tray-up .icon {
+  color: var(--tray-up);
+}
+.tray-down .icon {
+  color: var(--tray-down);
+}
+.tray-graph {
+  position: relative;
+  border-radius: 9px;
+  background: var(--tray-well);
+  padding: 8px 8px 4px;
+}
+.tray-graph svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+}
+.tray-bar-up {
+  fill: var(--tray-up);
+}
+.tray-bar-down {
+  fill: var(--tray-down);
+}
+.tray-mid {
+  stroke: var(--tray-line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.tray-scale {
+  position: absolute;
+  left: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--tray-well);
+  color: var(--tray-soft);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+.tray-scale-up {
+  top: 10px;
+}
+.tray-scale-down {
+  bottom: 24px;
+}
+.tray-graph-idle {
+  position: absolute;
+  inset: 0 0 18px;
+  display: grid;
+  place-items: center;
+  color: var(--tray-soft);
+  font-size: 12px;
+}
+.tray-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  color: var(--tray-soft);
+  font-size: 10.5px;
+}
+.tray-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tray-section-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--tray-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.tray-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tray-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tray-row .brand-icon {
+  width: 16px;
+  height: 16px;
+}
+.tray-row .brand-initial {
+  border-color: var(--tray-line);
+  color: var(--tray-soft);
+}
+.tray-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.tray-row-meta {
+  flex: none;
+  color: var(--tray-soft);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.tray-empty {
+  margin: 0;
+  color: var(--tray-soft);
+  font-size: 12px;
+}
+.tray-more {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--tray-soft);
+  font: inherit;
+  font-size: 11.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tray-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tray-line);
+}
+.tray-btn {
+  border: 1px solid var(--tray-line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--tray-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.tray-btn:hover {
+  background: var(--tray-well);
+}
+.tray-btn-primary {
+  flex: 1;
+  border-color: transparent;
+  background: var(--tray-ink);
+  color: Canvas;
+}
+.tray-btn-primary:hover {
+  background: var(--tray-ink);
+  opacity: 0.88;
+}

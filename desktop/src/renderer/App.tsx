@@ -44,6 +44,8 @@ export function App() {
     void api().takeOpenModel().then(open, () => {});
     return api().onOpenModel(open);
   }, []);
+  // The menu bar panel can ask for a section ("and 3 more" opens Activity).
+  useEffect(() => api().onOpenTab((t) => TABS.some((x) => x.id === t) && setTabState(t as Tab)), []);
   // From another section (a download's row, a result in Get a model): show that model's page in the Catalog.
   const openModel = (id: string) => {
     setTabState("discover");

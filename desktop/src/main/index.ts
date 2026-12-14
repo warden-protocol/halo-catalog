@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, type DownloadStatus, type VouchStatus } from "../shared/api.js";
@@ -52,6 +52,12 @@ if (!app.requestSingleInstanceLock()) {
 
 let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
+/** The small window under the menu bar icon (the same page, opened with #tray). Made on first use. */
+let panel: BrowserWindow | null = null;
+/** The plain menu on the icon's right-click. */
+let trayMenu: Menu | null = null;
+const PANEL_URL = `${rendererUrl}#tray`;
+const PANEL_SIZE = { width: 320, height: 460 };
 let quitting = false;
 
 async function main() {
@@ -142,22 +148,25 @@ async function main() {
     const { models, peers } = core.sharingSummary();
     const label = models === 0 ? "Not sharing" : `Sharing ${models} model${models === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`;
     tray.setToolTip(`${PRODUCT_NAME} — ${label}`);
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label, enabled: false },
-        { type: "separator" },
-        { label: `Open ${PRODUCT_NAME}`, click: () => showWindow() },
-        { type: "separator" },
-        { label: `Quit ${PRODUCT_NAME}`, click: () => app.quit() },
-      ]),
-    );
+    // The plain menu stays on right-click; a click opens the panel.
+    trayMenu = Menu.buildFromTemplate([
+      { label, enabled: false },
+      { type: "separator" },
+      { label: `Open ${PRODUCT_NAME}`, click: () => showWindow() },
+      { type: "separator" },
+      { label: `Quit ${PRODUCT_NAME}`, click: () => app.quit() },
+    ]);
   }
 
   function createTray() {
     const icon = nativeImage.createFromPath(join(here, "trayTemplate.png"));
     icon.setTemplateImage(true);
     tray = new Tray(icon);
+    tray.on("click", () => togglePanel());
+    tray.on("right-click", () => trayMenu && tray?.popUpContextMenu(trayMenu));
     updateTray();
+    // A test can't click a menu bar icon: when the app is NOT packaged, HALO_MODELS_TEST_PANEL=1 makes the panel at start.
+    if (!app.isPackaged && process.env.HALO_MODELS_TEST_PANEL === "1") setTimeout(togglePanel, 500);
     // Peers change without other events; refresh the label now and then.
     setInterval(updateTray, 10_000).unref();
   }
@@ -202,8 +211,58 @@ function showWindow() {
   });
   window.on("closed", () => {
     window = null;
+    // Closing the window keeps sharing running from the menu bar. (The menu bar panel is a window too, so "window-all-closed" may never come.)
+    if (process.platform === "darwin") app.dock?.hide();
   });
   void window.loadFile(rendererFile);
+}
+
+/** Show the menu bar panel under the icon, or hide it when it is showing. It hides by itself when you click elsewhere. */
+function togglePanel() {
+  if (!tray) return;
+  if (panel && !panel.isDestroyed() && panel.isVisible()) {
+    panel.hide();
+    return;
+  }
+  if (!panel || panel.isDestroyed()) {
+    panel = new BrowserWindow({
+      ...PANEL_SIZE,
+      show: false,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      transparent: true,
+      vibrancy: "popover",
+      visualEffectState: "active",
+      roundedCorners: true,
+      title: PRODUCT_NAME,
+      webPreferences: { preload: preloadFile, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false },
+    });
+    panel.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    panel.webContents.on("will-navigate", (e, url) => {
+      if (url !== PANEL_URL) e.preventDefault();
+    });
+    panel.on("blur", () => panel?.hide());
+    panel.on("closed", () => {
+      panel = null;
+    });
+    panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    void panel.loadFile(rendererFile, { hash: "tray" });
+  }
+  // Centred under the icon, kept inside the screen it is on.
+  const icon = tray.getBounds();
+  const area = screen.getDisplayNearestPoint({ x: icon.x, y: icon.y }).workArea;
+  const x = Math.round(Math.min(Math.max(icon.x + icon.width / 2 - PANEL_SIZE.width / 2, area.x + 8), area.x + area.width - PANEL_SIZE.width - 8));
+  const y = Math.round(Math.max(icon.y + icon.height + 6, area.y + 6));
+  panel.setPosition(x, y, false);
+  if (hidden) return; // a test run: the page loads, nothing appears on screen
+  panel.show();
+  panel.focus();
 }
 
 /**
@@ -287,9 +346,10 @@ function lockDownSession() {
 
 function checkSender(event: IpcMainInvokeEvent) {
   const frame = event.senderFrame;
-  if (!window || event.sender !== window.webContents || !frame || frame !== window.webContents.mainFrame || frame.url !== rendererUrl) {
-    throw new Error("Rejected request");
-  }
+  const fromWindow = !!window && event.sender === window.webContents && !!frame && frame === window.webContents.mainFrame && frame.url === rendererUrl;
+  // The menu bar panel is the same bundled page in its own window.
+  const fromPanel = !!panel && !panel.isDestroyed() && event.sender === panel.webContents && !!frame && frame === panel.webContents.mainFrame && frame.url === PANEL_URL;
+  if (!fromWindow && !fromPanel) throw new Error("Rejected request");
 }
 
 function handle(channel: string, fn: (...args: unknown[]) => unknown) {
@@ -358,6 +418,18 @@ function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnTy
 }
 
 function registerIpc(core: Core, settings: SettingsStore, wallet: LocalWallet, tokens: TokenStore) {
+  handle(IPC.trayAction, (action) => {
+    panel?.hide();
+    if (action === "quit") return void app.quit();
+    if (action !== "open" && action !== "activity") throw new Error("Bad request");
+    const fresh = !window || window.isDestroyed();
+    showWindow();
+    if (action === "activity") {
+      // A window made just now isn't listening yet.
+      if (fresh) window?.webContents.once("did-finish-load", () => setTimeout(() => send(IPC.openTab, "activity"), 300));
+      else send(IPC.openTab, "activity");
+    }
+  });
   registerHandlers(handle, core, settings, wallet, tokens, {
     updates: startUpdates(core, settings),
     version: () => app.getVersion(),

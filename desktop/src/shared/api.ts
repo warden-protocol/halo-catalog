@@ -865,6 +865,10 @@ export interface HaloModelsApi {
   /** Remove finished and failed downloads from the list. */
   clearDownloads(): Promise<DownloadStatus[]>;
   /** Whether a newer version is known, and how far along it is. */
+  /** The main process asks the window to show a section (from the menu bar panel). */
+  onOpenTab(cb: (tab: string) => void): () => void;
+  /** From the menu bar panel: open the main window (on Activity, for "activity") or quit the app. */
+  trayAction(action: "open" | "activity" | "quit"): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
   /** Look for a newer version now. */
   checkUpdate(): Promise<UpdateStatus>;
@@ -951,11 +955,13 @@ export const IPC = {
   modelsChanged: "hm:models-changed",
   downloadEvent: "hm:download-event",
   openModel: "hm:open-model",
+  openTab: "hm:open-tab",
   takeOpenModel: "hm:take-open-model",
   transferStats: "hm:transfer-stats",
   cancelDownload: "hm:cancel-download",
   clearDownloads: "hm:clear-downloads",
   updateStatus: "hm:update-status",
+  trayAction: "hm:tray-action",
   checkUpdate: "hm:check-update",
   downloadUpdate: "hm:download-update",
   installUpdate: "hm:install-update",
