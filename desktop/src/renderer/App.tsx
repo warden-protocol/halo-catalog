@@ -1,3 +1,4 @@
+import { WalletDialog } from "./WalletCard.js";
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OllamaStatus, WalletInfo } from "../shared/api.js";
 import { ActivityScreen } from "./screens/Activity.js";
@@ -76,6 +77,7 @@ export function App() {
   const [ollama, setOllama] = useState<OllamaStatus | null>(null);
   const [wallet, setWallet] = useState<WalletInfo | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
+  const [walletOpen, setWalletOpen] = useState(false);
   const [version, setVersion] = useState("");
   const { stats } = useTransferStats();
 
@@ -156,13 +158,14 @@ export function App() {
             </>
           )}
           {wallet ? (
-            <div className="wallet-chip" title={wallet.address}>
+            <button type="button" className="wallet-chip" data-action="open-wallet" title={`${wallet.address}\nShow the QR code and the balance`} onClick={() => setWalletOpen(true)}>
               Wallet {shortAddress(wallet.address)}
-            </div>
+            </button>
           ) : null}
         </div>
       </aside>
       <main className="content" id="content" ref={contentRef}>
+        {walletOpen && wallet && <WalletDialog wallet={wallet} onClose={() => setWalletOpen(false)} />}
         <UpdateNotice />
         <ErrorBoundary key={tab} onReset={() => setTab("models")}>
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onOpenActivity={() => setTab("activity")} />}

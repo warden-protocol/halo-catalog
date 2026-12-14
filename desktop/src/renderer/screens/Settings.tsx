@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type UpdateStatus, type WalletInfo } from "../../shared/api.js";
 import { api, CopyButton, errorText, Notice, ON_SERVER } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
+import { WalletCard } from "../WalletCard.js";
 
 export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
   const [form, setForm] = useState<Settings | null>(null);
@@ -228,13 +229,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
 
       <fieldset className="form">
         <legend>Wallet</legend>
-        {wallet && (
-          <div className="address">
-            <code>{wallet.address}</code>
-            <CopyButton text={wallet.address} label="Copy address" />
-            <ViewOnBase kind="address" value={wallet.address} />
-          </div>
-        )}
+        {wallet && <WalletCard wallet={wallet} />}
         <p className="small muted">
           Your wallet lives only on this Mac{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
           without a backup, the wallet is gone.{ON_SERVER ? " A backup is shown in this browser: only ask for it over HTTPS or on a network you trust." : ""}

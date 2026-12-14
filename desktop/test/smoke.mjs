@@ -427,6 +427,24 @@ async function run(win) {
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("!!document.querySelector('.address [data-action=open-explorer]')"), "wallet address links to Basescan");
   assert.equal(await js("document.querySelector('.address [data-action=open-explorer]').dataset.href"), `https://basescan.org/address/${wallet.address}`);
+  // The wallet card: a QR code of the address (a version 3 code: 29 modules and the quiet margin), and the balance or why it can't be read.
+  assert.equal(await js("document.querySelector('#settings [data-wallet-card] [data-qr]').dataset.qr"), wallet.address);
+  assert.equal(await js("document.querySelector('#settings [data-wallet-card] svg.qr').getAttribute('viewBox')"), "0 0 37 37");
+  assert.ok((await js("document.querySelector('#settings [data-wallet-card] svg.qr path').getAttribute('d').length")) > 2000, "the code has its modules");
+  await waitFor(async () => /ETH|Couldn't reach the network/.test(await text(js, "#settings .wallet-balance")), "the balance, or why it can't be read");
+  await js("document.querySelector('#settings fieldset [data-wallet-card]').scrollIntoView({ block: 'center' })");
+  await shot(wc, "settings-wallet.png");
+  // The same card opens from the wallet line at the foot of the sidebar, and closes on Done or Escape.
+  await click(js, "[data-action=open-wallet]");
+  await waitFor(() => js("!!document.querySelector('[data-dialog=wallet] [data-qr]')"), "the wallet dialog");
+  assert.equal(await js("document.querySelector('[data-dialog=wallet] [data-qr]').dataset.qr"), wallet.address);
+  assert.equal(await js("document.querySelectorAll('[data-dialog=wallet] .address button').length >= 1"), true, "a copy button");
+  await shot(wc, "wallet-dialog.png");
+  await click(js, "[data-action=close-wallet]");
+  await waitFor(() => js("!document.querySelector('[data-dialog=wallet]')"), "the dialog closes");
+  await click(js, "[data-action=open-wallet]");
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await waitFor(() => js("!document.querySelector('[data-dialog=wallet]')"), "Escape closes it");
   assert.deepEqual(settings.indexers, [indexerUrl]);
   assert.deepEqual(settings.trusted, [{ address: TRUSTED, label: "Test Lab", builtIn: true }]);
   assert.equal(settings.dht, true);
