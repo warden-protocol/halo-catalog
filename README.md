@@ -89,7 +89,7 @@ The sections from [How it works in detail](#how-it-works-in-detail) on go throug
 - **Download it:** the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) has the Mac app (`.dmg`, Apple silicon), and the indexer as a plain Linux package. The server and the indexer are Docker images: `docker pull ghcr.io/warden-protocol/halo-catalog` and `docker pull ghcr.io/warden-protocol/halo-catalog-indexer` (x86-64 and ARM).
 - **Run the Mac app from source:** `cd desktop && npm install && npm start`.
 - **Windows (early, not yet signed):** `cd desktop && npm run package:win:unsigned` builds `desktop/out/Halo-Catalog-<version>-win-x64-setup.exe`, a one-click installer for the current user (no administrator rights). It also runs on a Mac. Until the installer is signed, Windows SmartScreen warns on first run ("More info", then "Run anyway").
-- **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker).
+- **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker). On umbrelOS, ZimaOS or CasaOS, install it from the app store: see [homelab/](homelab/README.md).
 - **Run an indexer:** [Run your own indexer](#run-your-own-indexer).
 - **Use the command line:** `npm install`, then `npm run cli -- --help`. See [Usage](#usage).
 - **Check a listing yourself**, with `cast`, `curl`, `jq` and `shasum` only: [VERIFY.md](VERIFY.md).
