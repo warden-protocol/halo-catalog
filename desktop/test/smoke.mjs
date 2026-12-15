@@ -244,6 +244,7 @@ async function catalogScreens(wc, js) {
   await click(js, "[data-model-tab=files]");
   await waitFor(() => js("!!document.querySelector('[data-file=\"Remote-Model-7B-Q4_K_M.gguf\"]')"), "files tab");
   assert.match(await text(js, '[data-file="Remote-Model-7B-Q4_K_M.gguf"]'), /Weights \(GGUF\).*5555555555.*aaaaaaaaaa.*1$/);
+  await shot(wc, "model-files.png");
   await click(js, "[data-model-tab=publishers]");
   await waitFor(() => js("document.querySelectorAll('[data-list=manifests] li').length === 2"), "publishers tab");
   // Identity: the publish transaction first, then the two fingerprints, said plainly.
@@ -382,6 +383,11 @@ async function run(win) {
   await waitFor(() => js("window.innerHeight < 620"), "window shrunk");
   assert.equal(await js("(() => { const f = document.querySelector('#first-run'); f.scrollTop = f.scrollHeight; const r = document.querySelector('#get-started').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })()"), true, "Get started is reachable by scrolling");
   assert.equal(await js("(() => { const f = document.querySelector('#first-run'); f.scrollTop = 0; return document.querySelector('#first-run h1').getBoundingClientRect().top >= 0 || document.querySelector('.hero-mark').getBoundingClientRect().top >= 0; })()"), true, "the top of the welcome screen isn't clipped");
+  // Pinned to the bottom, so it's in view before any scrolling too.
+  assert.equal(await js("(() => { const r = document.querySelector('#get-started').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })()"), true, "Get started is in view without scrolling");
+  // The folder and "Get Ollama" stay inside their sentences (the step body is a column of blocks).
+  assert.equal(await count(js, "[data-step=models] .step-body > code, [data-step=ollama] .step-body > button"), 0);
+  await shot(wc, "first-run-small.png");
   win.setSize(1080, 740);
   await js("document.querySelector('#get-started').click()");
 
@@ -485,7 +491,9 @@ async function run(win) {
   // The download folder: set (here from the test environment), shown with Change… and Show in Finder, always the first model folder.
   assert.equal(settings.downloadDir, downloadDir);
   await waitFor(() => js("!!document.querySelector('[data-section=download-folder]')"), "download folder section");
-  assert.equal(await text(js, "[data-testid=download-dir] code"), downloadDir.replace(/^\/Users\/[^/]+/, "~"));
+  // Shown on one line, cut in the middle; the whole path is its tooltip.
+  assert.equal(await js("document.querySelector('[data-testid=download-dir] code').title"), downloadDir);
+  assert.match(await text(js, "[data-testid=download-dir] code"), /^(~|\/…)\/.*Halo Catalog$/);
   assert.equal(await count(js, "[data-section=download-folder] [data-action=change-download-dir], [data-section=download-folder] [data-action=show-download-dir]"), 2);
   assert.match(await text(js, "[data-testid=folder-list] li:first-child"), /Halo Catalog downloads/);
   assert.equal(await count(js, "[data-testid=folder-list] li:first-child button"), 0, "the download folder can't be removed");

@@ -941,10 +941,11 @@ details summary {
 /* First run */
 .firstrun {
   height: 100%;
-  /* Scrolls when the window is shorter than the welcome text, so "Get started" is always reachable. */
+  /* Scrolls when the window is shorter than the welcome text; "Get started" stays pinned at the bottom. */
   overflow-y: auto;
   display: flex;
-  padding: 40px;
+  /* No bottom padding: the pinned "Get started" bar supplies it, flush with the window's edge. */
+  padding: 32px 40px 0;
   background: var(--paper);
   /* Not a drag region: on Windows those swallow the mouse wheel, so the page wouldn't scroll. The
      strip across the top of the window (body::before) is what you drag it by. */
@@ -1022,6 +1023,16 @@ details summary {
   gap: 10px;
   align-items: flex-start;
   margin-top: 2px;
+}
+.firstrun-foot {
+  position: sticky;
+  bottom: 0;
+  align-self: stretch;
+  /* Covers the text scrolling under it, out to the page's edges. */
+  margin: 0 -40px;
+  padding: 12px 40px 24px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1891,6 +1902,8 @@ details summary {
   border: 1px solid var(--panel-border);
   border-radius: var(--radius-control);
   overflow: hidden;
+  /* Lays its rows out by its own width (the window and the page around it both narrow it). */
+  container-type: inline-size;
 }
 .file-tr {
   display: grid;
@@ -1917,6 +1930,34 @@ details summary {
 }
 .file-path .mono {
   overflow-wrap: anywhere;
+}
+.file-th > span {
+  white-space: nowrap;
+}
+/* Too narrow for five columns (the default window, or wider system fonts on Windows): the file
+   name gets its own line and the rest sit under it, each with a small label. */
+@container (max-width: 720px) {
+  .file-tr.file-th {
+    display: none;
+  }
+  .file-tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 18px;
+  }
+  .file-tr .file-path {
+    flex: 1 0 100%;
+  }
+  .file-tr [data-label]::before {
+    content: attr(data-label);
+    margin-right: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--slate);
+  }
 }
 .hash {
   display: inline-flex;
@@ -3139,6 +3180,17 @@ select {
 }
 .filter-row .sort:last-child {
   margin-left: auto;
+}
+
+/* A folder path: one line, cut with an ellipsis if it still doesn't fit (the whole path is its tooltip). */
+code.path {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
 }
 
 /* A path or hash that wraps onto a second line keeps a closed box on each line, not one box cut in two. */

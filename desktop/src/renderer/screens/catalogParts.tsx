@@ -213,7 +213,7 @@ export function ItemBadges({ item }: { item: CatalogItem }) {
 
 export function seedersText(item: { seeders: number; claimedSeeders: number; upstream: string | null }): string {
   if (item.seeders > 0) return `${item.seeders} sharing`;
-  if (item.claimedSeeders > 0) return `${item.claimedSeeders} not checked yet`;
+  if (item.claimedSeeders > 0) return `${item.claimedSeeders} unconfirmed`;
   const from = upstreamLabel(item.upstream);
   return from ? `nobody sharing · downloads from ${from}` : "nobody sharing";
 }
@@ -252,10 +252,10 @@ export function isRunning(d: DownloadStatus | undefined): boolean {
 
 // ── On-chain proof ──────────────────────────────────────────────────────────
 
-/** Exact local date and time of a block ("12 Dec 2026, 14:02:11 CET"), or null. */
+/** Exact local date and time of a block ("12 Dec 2026, 14:02:11 CET"), or null. Same day-month-year form as shortDate, whatever the system locale. */
 export function exactTime(unixSeconds: number | null | undefined): string | null {
   if (typeof unixSeconds !== "number" || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return null;
-  return new Date(unixSeconds * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+  return new Date(unixSeconds * 1000).toLocaleString("en-GB", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "short" });
 }
 
 export function shortHash(h: string): string {

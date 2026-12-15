@@ -21,8 +21,34 @@ export const ON_WINDOWS = !ON_SERVER && typeof navigator !== "undefined" && /^Wi
 /** How the screens name the machine they run on: "this Mac", "this PC" or "this server". */
 export const thisDevice = ON_SERVER ? "this server" : ON_WINDOWS ? "this PC" : "this Mac";
 export const ThisDevice = thisDevice.charAt(0).toUpperCase() + thisDevice.slice(1);
-/** What seals the wallet and tokens on disk (Electron's safeStorage). */
-export const keychainName = ON_WINDOWS ? "your Windows account" : "your keychain";
+/** How a sealed secret is kept (Electron's safeStorage), finishing "It's …". On Windows that's DPAPI, which reads as "sent to Microsoft" if named after the account. */
+export const secretKept = ON_SERVER ? "sealed with this server's password" : ON_WINDOWS ? "stored encrypted on this PC" : "kept in your keychain";
+/** The tools that run full (safetensors) models here: MLX is Apple silicon only. */
+export const fullModelTools = ON_WINDOWS ? "transformers and vLLM" : "transformers, MLX and vLLM";
+
+/** A path as people read it: the home folder as ~ (macOS, Linux and Windows). */
+export function tildePath(p: string): string {
+  return p.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=$|[\\/])/i, "~");
+}
+
+/** A long path cut in the middle so it fits on one line: "~/…/org/model". The whole path is in its tooltip. */
+export function shortPath(p: string): string {
+  const t = tildePath(p);
+  const sep = t.includes("\\") && !t.includes("/") ? "\\" : "/";
+  const parts = t.split(sep);
+  // parts[0] is "~", a drive ("C:") or "" (an absolute Unix path).
+  if (parts.length <= 4) return t;
+  return [parts[0], "…", ...parts.slice(-2)].join(sep);
+}
+
+/** A folder or file path on one line, shortened; the whole path is in its tooltip. */
+export function PathText({ path }: { path: string }) {
+  return (
+    <code className="path" title={path}>
+      {shortPath(path)}
+    </code>
+  );
+}
 /** Where the app keeps running when its window is closed. */
 export const trayName = ON_WINDOWS ? "the taskbar's notification area" : "the menu bar";
 /** The file browser. */

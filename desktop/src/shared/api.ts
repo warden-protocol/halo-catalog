@@ -183,7 +183,7 @@ export interface StorageView {
 }
 
 export interface StorageDisk {
-  /** The volume's name when it has one ("Samsung T7"); null for the startup disk or when unknown. */
+  /** The volume's name when it has one ("Samsung T7"), the drive on Windows ("D:"); null for a Mac's startup disk or when unknown. */
   volume: string | null;
   /** A model folder on it, for display ("~/Halo/Catalog"). */
   path: string;

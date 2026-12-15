@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type UpdateStatus, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, keychainName, ON_WINDOWS, thisDevice, trayName } from "../ui.js";
+import { api, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, ON_WINDOWS, PathText, secretKept, thisDevice, trayName } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 import { WalletCard } from "../WalletCard.js";
 
@@ -129,7 +129,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
               <small className="hint" data-transmission-folders>
                 Transmission reads the files itself, so it must see your model folders at the same paths as {ON_SERVER ? "this server" : "this app"} does. If
                 it runs in its own container, mount them there unchanged. Sharing goes through links kept in <code>.halo-seed-links</code> inside the
-                download folder (<code>{form.downloadDir}</code>).
+                download folder, <PathText path={form.downloadDir} />.
               </small>
             </>
           )}
@@ -231,7 +231,7 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
         <legend>Wallet</legend>
         {wallet && <WalletCard wallet={wallet} />}
         <p className="small muted">
-          Your wallet lives only on {thisDevice}{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : ON_WINDOWS ? " and is locked with your Windows account" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
+          Your wallet lives only on {thisDevice}{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : ON_WINDOWS ? ", stored encrypted" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
           without a backup, the wallet is gone.{ON_SERVER ? " A backup is shown in this browser: only ask for it over HTTPS or on a network you trust." : ""}
         </p>
         {!backup ? (
@@ -301,7 +301,7 @@ function DownloadFolderSection({ dir, onChange, onError }: { dir: string; onChan
         model folders, so everything in it can be shared. LM Studio, llama.cpp and other apps can open the files from here too.{ON_SERVER ? "" : ON_WINDOWS ? " Tip: pin the folder to Quick access in File Explorer to keep it one click away." : " Tip: drag the folder into Finder's sidebar to keep it one click away."}
       </p>
       <div className="address" data-testid="download-dir">
-        <code>{tildePath(dir)}</code>
+        <PathText path={dir} />
       </div>
       {iCloud && (
         <Notice tone="warn">
@@ -372,7 +372,7 @@ function FoldersSection({
           <div className="row-main">
             <div className="row-title">Halo Catalog downloads</div>
             <div className="row-sub small muted">
-              <code>{tildePath(downloadDir)}</code> · change it under Download folder
+              <PathText path={downloadDir} /> · change it under Download folder
             </div>
           </div>
         </li>
@@ -381,7 +381,7 @@ function FoldersSection({
             <div className="row-main">
               <div className="row-title">{label(f) ?? "Folder"}</div>
               <div className="row-sub small muted">
-                <code>{tildePath(f)}</code>
+                <PathText path={f} />
               </div>
             </div>
             <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().removeFolder(f))}>
@@ -397,7 +397,7 @@ function FoldersSection({
               <div className="row-main">
                 <div className="row-title">{d.label}</div>
                 <div className="row-sub small muted">
-                  Found on {thisDevice} · <code>{tildePath(d.path)}</code>
+                  Found on {thisDevice} · <PathText path={d.path} />
                 </div>
               </div>
               <button type="button" className="btn btn-ghost btn-small" onClick={() => void run(api().addFolder(d.path))}>
@@ -476,10 +476,6 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
   );
 }
 
-function tildePath(p: string): string {
-  return p.replace(/^\/Users\/[^/]+/, "~");
-}
-
 function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
   const [isSet, setIsSet] = useState<boolean | null>(null);
   const [token, setToken] = useState("");
@@ -503,7 +499,7 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
       <legend>Hugging Face</legend>
       <p className="small muted">
         Some models (Llama, Gemma and others) are gated: Hugging Face asks you to accept their licence first. To download those, accept the licence
-        on huggingface.co, then paste a read token from your Hugging Face settings here. It's {ON_SERVER ? "sealed with this server's password" : `kept in ${keychainName}`} and only ever sent to Hugging
+        on huggingface.co, then paste a read token from your Hugging Face settings here. It's {secretKept} and only ever sent to Hugging
         Face.
       </p>
       {isSet ? (
@@ -699,7 +695,7 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
         <span className="muted">
           {status?.current ? `This is version ${status.current}. ` : ""}
           {found ?? (mode === "off" ? "Halo Catalog isn't looking for updates." : "Not checked yet.")}
-          {status?.checkedAt ? ` Checked ${new Date(status.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.` : ""}
+          {status?.checkedAt ? ` Checked ${new Date(status.checkedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.` : ""}
         </span>
         <button type="button" className="btn btn-ghost btn-small" data-action="check-update" disabled={checking} onClick={check}>
           {checking ? "Checking…" : "Check now"}

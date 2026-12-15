@@ -1,6 +1,6 @@
 import { NO_WARRANTY_NOTE, type OllamaStatus, type WalletInfo } from "../../shared/api.js";
-import { tildePath, useDownloadDir } from "../targets.js";
-import { api, ON_SERVER, shortAddress, keychainName, thisDevice } from "../ui.js";
+import { useDownloadDir } from "../targets.js";
+import { api, ON_SERVER, ON_WINDOWS, PathText, shortAddress, thisDevice } from "../ui.js";
 
 export function FirstRun({
   ollama,
@@ -24,7 +24,7 @@ export function FirstRun({
         <p className="lead">
           Download open-weight models from Hugging Face, the Ollama library, ModelScope or other people, keep them in one place, and share the
           ones you have. Every download is checked file by file before it's saved. Running models is up to the app you like: LM Studio,
-          llama.cpp, Ollama, transformers or MLX.
+          llama.cpp, Ollama, transformers{ON_WINDOWS ? "" : " or MLX"}.
         </p>
 
         <ol className="steps">
@@ -33,26 +33,30 @@ export function FirstRun({
             {ollama === null && <div className="step-body">Looking for models on {thisDevice}…</div>}
             {ollama && (
               <div className="step-body">
-                Downloads go into your Halo Catalog folder (<code>{downloadDir ? tildePath(downloadDir) : "~/Halo/Catalog"}</code>), and everything
-                in it can be shared. You can also share models from other folders, like LM Studio's or the Hugging Face cache: add them in Settings.
+                <span>
+                  Downloads go to your Halo Catalog folder{downloadDir ? <>, <PathText path={downloadDir} />,</> : ""} and everything there can be shared.
+                  Add other folders, like LM Studio's or the Hugging Face cache, in Settings.
+                </span>
               </div>
             )}
           </li>
           <li className={ollama ? "done" : ""} data-step="ollama">
             <div className="step-title">Ollama (optional)</div>
             <div className="step-body">
-              {ollamaFound
-                ? `Found Ollama${ollama!.modelCount ? ` with ${ollama!.modelCount} model${ollama!.modelCount === 1 ? "" : "s"}` : ""}. Those can be shared too, and downloads can go straight into it.`
-                : "You don't need Ollama. It's one way to run models; LM Studio, llama.cpp and others can open the files in your Halo Catalog folder."}
-              {ollama && !ollamaFound && (
-                <>
-                  {" "}
-                  <button type="button" className="link" onClick={() => void api().openOllamaDownload()}>
-                    Get Ollama
-                  </button>{" "}
-                  if you'd like to run models with it.
-                </>
-              )}
+              <span>
+                {ollamaFound
+                  ? `Found Ollama${ollama!.modelCount ? ` with ${ollama!.modelCount} model${ollama!.modelCount === 1 ? "" : "s"}` : ""}. Those can be shared too, and downloads can go straight into it.`
+                  : "You don't need Ollama. It's one way to run models; LM Studio, llama.cpp and others can open the files in your Halo Catalog folder."}
+                {ollama && !ollamaFound && (
+                  <>
+                    {" "}
+                    <button type="button" className="link" onClick={() => void api().openOllamaDownload()}>
+                      Get Ollama
+                    </button>{" "}
+                    if you'd like to run models with it.
+                  </>
+                )}
+              </span>
             </div>
           </li>
           <li className={wallet ? "done" : walletError ? "todo" : ""} data-step="wallet">
@@ -60,8 +64,8 @@ export function FirstRun({
             <div className="step-body">
               {wallet && (
                 <p>
-                  We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share. It stays on
-                  {thisDevice}{wallet.keychainProtected ? (ON_SERVER ? ", sealed with this server's password" : `, locked by ${keychainName}`) : ""}. You can view a backup later in Settings. Listings you
+                  We made one for you: <code>{shortAddress(wallet.address)}</code>. It signs what you share. It stays on {thisDevice}
+                  {wallet.keychainProtected ? (ON_SERVER ? ", sealed with this server's password" : ON_WINDOWS ? ", encrypted" : ", locked by your keychain") : ""}. You can view a backup later in Settings. Listings you
                   publish are public and permanent, and people you share with can see your IP address.
                 </p>
               )}
@@ -74,9 +78,12 @@ export function FirstRun({
         <p className="small muted" data-no-warranty>
           {NO_WARRANTY_NOTE}
         </p>
-        <button type="button" className="btn btn-primary btn-large" id="get-started" disabled={!wallet} onClick={onDone}>
-          Get started
-        </button>
+        {/* Pinned to the bottom of the window while the page scrolls, so it's never below the fold. */}
+        <div className="firstrun-foot">
+          <button type="button" className="btn btn-primary btn-large" id="get-started" disabled={!wallet} onClick={onDone}>
+            Get started
+          </button>
+        </div>
       </div>
     </div>
   );

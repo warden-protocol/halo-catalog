@@ -196,7 +196,7 @@ function isHttpUrl(value: unknown): value is string {
 /** A download folder: an absolute path, normalised (no trailing slash). Missing means the default. */
 export function validDownloadDir(v: unknown): string {
   if (v === undefined || v === null || v === "") return defaultDownloadDir();
-  if (typeof v !== "string" || v.length > 1024 || v.includes("\0") || !isAbsolute(v)) throw new Error("The download folder should be a full path, like /Users/you/Halo Catalog.");
+  if (typeof v !== "string" || v.length > 1024 || v.includes("\0") || !isAbsolute(v)) throw new Error(`The download folder should be a full path, like ${process.platform === "win32" ? "C:\\Users\\you\\Halo\\Catalog" : "/Users/you/Halo/Catalog"}.`);
   const p = normalize(v).replace(/(.)\/+$/, "$1");
   if (p === "/") throw new Error("Pick a folder for downloads, not the whole disk.");
   return p;
