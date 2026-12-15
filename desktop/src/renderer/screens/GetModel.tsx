@@ -202,7 +202,7 @@ function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: 
 
 function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: string) => void }) {
   const [query, setQuery] = useState("");
-  const [format, setFormat] = useState<"any" | "gguf" | "safetensors">("gguf");
+  const [format, setFormat] = useState<"any" | "gguf" | "safetensors">("any");
   const [origin, setOrigin] = useState<OriginFilter>("any");
   const [sort, setSort] = useState<HfSort>("auto");
   const [family, setFamily] = useState<string | null>(null);
@@ -310,7 +310,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
       </div>
       <div className="filter-row" data-filters="hf">
         <div className="segmented" role="radiogroup" aria-label="Format">
-          {(["gguf", "safetensors", "any"] as const).map((f) => (
+          {(["any", "gguf", "safetensors"] as const).map((f) => (
             <button key={f} type="button" role="radio" aria-checked={format === f} data-format={f} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>
               {f === "gguf" ? "GGUF" : f === "safetensors" ? "Safetensors" : "Any format"}
             </button>
