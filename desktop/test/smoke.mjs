@@ -544,6 +544,15 @@ async function run(win) {
   await js(`document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"] [data-action=open]').click()`);
   await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${remoteId}"`), "a Halo result opens the model's page");
   await js("document.querySelector('[data-tab=get]').click()");
+  // Get a model starts and pauses Auto Catalog (the same setting as in Settings).
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Start Auto Catalog button");
+  await shot(wc, "get-auto-catalog.png");
+  await click(js, "[data-action=auto-start]");
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-pause]')"), "Auto Catalog started");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, true);
+  await click(js, "[data-action=auto-pause]");
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Auto Catalog paused");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false);
   for (const s of ["ollama", "modelscope", "url", "huggingface"]) await js(`document.querySelector('[data-source=${s}]').click()`);
   const badHf = await js("window.haloModels.hfList('not a model').then(() => 'ok', (e) => e.message)");
   assert.match(badHf, /Hugging Face model/);

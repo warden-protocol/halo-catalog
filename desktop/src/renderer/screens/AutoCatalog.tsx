@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AutoCatalogEntry, AutoCatalogSettings, AutoCatalogStatus } from "../../shared/api.js";
-import { api, errorText, formatBytes, Notice, timeAgo, Toggle } from "../ui.js";
+import { api, errorText, formatBytes, Icon, Notice, timeAgo, Toggle } from "../ui.js";
 
 const FORMATS: Array<[AutoCatalogSettings["format"], string]> = [
   ["any", "Any format"],
@@ -196,4 +196,82 @@ function timeUntil(ms: number): string {
   if (s < 60) return "in a moment";
   if (s < 3600) return `in ${Math.round(s / 60)} min`;
   return `in ${Math.round(s / 3600)} h`;
+}
+
+/**
+ * Start or pause Auto Catalog from Get a model, with what it is doing. The same switch as in
+ * Settings (it saves Settings.autoCatalog.enabled); the limits and filters stay in Settings.
+ */
+export function AutoCatalogButton({ onOpenSettings }: { onOpenSettings?: () => void }) {
+  const [status, setStatus] = useState<AutoCatalogStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => api().autoCatalogStatus().then(setStatus, () => {});
+  useEffect(() => {
+    void load();
+    const t = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(t);
+  }, []);
+  if (!status) return null;
+  const on = status.enabled;
+  const doing = on ? autoLine(status) : null;
+  return (
+    <div className="auto-bar" data-auto-bar={on ? status.activity : "off"}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-small with-icon"
+        data-action={on ? "auto-pause" : "auto-start"}
+        disabled={busy}
+        title={on ? "Stop adding models. The ones it added stay and keep being shared." : "Download popular models that aren't in the catalog yet, publish and share them. Limits and filters are in Settings."}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            const s = await api().getSettings();
+            await api().saveSettings({ ...s, autoCatalog: { ...s.autoCatalog, enabled: !on } });
+            await load();
+          } catch (err) {
+            setError(errorText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Icon name={on ? "pause" : "play"} />
+        {on ? "Pause Auto Catalog" : "Start Auto Catalog"}
+      </button>
+      {doing && (
+        <span className={`small ${status.activity === "needs-gas" || status.activity === "error" ? "warn" : "muted"}`} data-auto-line>
+          {doing}
+        </span>
+      )}
+      {onOpenSettings && (
+        <button type="button" className="link small" onClick={onOpenSettings}>
+          Settings
+        </button>
+      )}
+      {error && <span className="small err">{error}</span>}
+    </div>
+  );
+}
+
+/** One short line: what Auto Catalog is doing now. */
+function autoLine(s: AutoCatalogStatus): string {
+  const used = `${formatBytes(s.usedBytes)} of ${formatBytes(s.spaceBytes)}`;
+  switch (s.activity) {
+    case "downloading":
+      return `Downloading ${s.message ?? ""} · ${used}`;
+    case "publishing":
+      return `Publishing ${s.message ?? ""}`;
+    case "needs-gas":
+      return `${s.waitingForGas} waiting for ETH on Base to publish`;
+    case "full":
+      return `Space full · ${used}`;
+    case "looking":
+      return "Looking at popular models…";
+    case "error":
+      return s.message ?? "Stopped by an error";
+    default:
+      return `${s.entries.length} added · ${used}`;
+  }
 }

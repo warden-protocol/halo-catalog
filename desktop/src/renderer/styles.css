@@ -3640,3 +3640,11 @@ code {
   border-radius: var(--radius-tag);
   padding: 0 5px;
 }
+
+/* Get a model: start or pause Auto Catalog. */
+.auto-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}

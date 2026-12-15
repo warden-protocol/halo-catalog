@@ -6,6 +6,7 @@ import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, No
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
 import { StandingBadge } from "./catalogParts.js";
+import { AutoCatalogButton } from "./AutoCatalog.js";
 import { DownloadControls, HaloMark } from "./Downloads.js";
 import { LicencePicker } from "./Models.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
@@ -69,6 +70,7 @@ export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings
             fingerprint before it's saved, and you can share it afterwards.
           </p>
         </div>
+        <AutoCatalogButton onOpenSettings={onOpenSettings} />
       </header>
       {!listing && (
         <div className="segmented" role="radiogroup" aria-label="Where to get it from">
