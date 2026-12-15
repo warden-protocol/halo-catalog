@@ -3700,3 +3700,26 @@ code {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+/* Activity: a download's name, with where it comes from under it. */
+.xfer-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px 0;
+}
+.xfer-src {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--slate);
+  white-space: nowrap;
+}
+.xfer-src .icon,
+.xfer-src .brand-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}

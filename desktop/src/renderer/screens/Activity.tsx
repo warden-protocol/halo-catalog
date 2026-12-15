@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { DownloadStatus, PeerRow, SeedingRow } from "../../shared/api.js";
 import { ReachPanel } from "../reach.js";
 import { formatEta, formatRate, isActive, useDownloads } from "../transfers.js";
-import { api, CopyButton, formatBytes, Icon, Notice, PauseSharingButton, Progress, timeAgo, usePoll } from "../ui.js";
+import { api, CopyButton, formatBytes, Icon, Notice, PauseSharingButton, Progress, SourceLogo, timeAgo, usePoll } from "../ui.js";
 import { CatalogLine, DownloadControls, NetPanel, PHASE_LABEL, SOURCE_LABEL } from "./Downloads.js";
 
 type Filter = "all" | "downloading" | "sharing" | "finished";
@@ -50,10 +50,31 @@ const Rate = ({ v, dir }: { v: number | null; dir: "down" | "up" }) =>
  * One line per transfer, as in a BitTorrent client: what it is, how far along, the speeds and the
  * peers. Everything else (paths, sources, who is connected) is in the details, opened by a click.
  */
+/** Where a download comes from, as a mark: "Torrent" (other people), Hugging Face, Ollama, ModelScope or a link. */
+const SOURCE_SHORT: Record<NonNullable<DownloadStatus["source"]>, string> = {
+  peers: "Torrent",
+  huggingface: "Hugging Face",
+  modelscope: "ModelScope",
+  ollama: "Ollama",
+  url: "Link",
+};
+
+function SourceMark({ source }: { source: DownloadStatus["source"] }) {
+  if (!source) return null;
+  const tip = source === "peers" ? "Peer to peer (BitTorrent), from other people sharing it" : `From ${SOURCE_LABEL[source]}`;
+  return (
+    <span className="xfer-src" data-source={source} title={tip}>
+      {source === "peers" ? <Icon name="peers" label="Torrent" /> : source === "url" ? <Icon name="link" label="Link" /> : <SourceLogo where={source} />}
+      <span className="xfer-src-label">{SOURCE_SHORT[source]}</span>
+    </span>
+  );
+}
+
 function XferRow({
   id,
   name,
   title,
+  source,
   status,
   middle,
   down,
@@ -68,6 +89,8 @@ function XferRow({
   id: string;
   name: string;
   title?: string;
+  /** Downloads: where the files come from now. */
+  source?: DownloadStatus["source"];
   status: Status;
   middle: ReactNode;
   down: number | null;
@@ -86,13 +109,16 @@ function XferRow({
         <span className={`xfer-icon xfer-${status.tone}`} title={status.label}>
           <Icon name={status.icon} label={status.label} />
         </span>
-        <span className="xfer-name" title={title ?? name}>
-          {name}
-          {warn && (
-            <span className="xfer-warn" title={warn}>
-              <Icon name="alert" label="Needs attention" />
-            </span>
-          )}
+        <span className="xfer-who">
+          <span className="xfer-name" title={title ?? name}>
+            {name}
+            {warn && (
+              <span className="xfer-warn" title={warn}>
+                <Icon name="alert" label="Needs attention" />
+              </span>
+            )}
+          </span>
+          {source && <SourceMark source={source} />}
         </span>
         <span className="xfer-middle">{middle}</span>
         <Rate v={down} dir="down" />
@@ -271,6 +297,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
         key={`dl:${d.filesId}`}
         id={`dl:${d.filesId}`}
         name={d.name}
+        source={d.source}
         status={status}
         middle={downloadMiddle(d, status)}
         down={running && d.phase === "downloading" ? (d.speed ?? 0) : null}
