@@ -1,0 +1,39 @@
+# Builds the ZimaOS app store from homelab/casaos and publishes it to the homelab-store branch.
+# ZimaOS reads it from https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store/store.json
+name: Homelab store
+
+on:
+  push:
+    branches: [main]
+    paths: ["homelab/casaos/**", ".github/workflows/homelab-store.yml"]
+  pull_request:
+    paths: ["homelab/casaos/**", ".github/workflows/homelab-store.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the store
+        uses: IceWhaleTech/build-appstore-action@v1
+        with:
+          source: homelab/casaos
+          output: dist-store
+          base-url: https://cdn.jsdelivr.net/gh/${{ github.repository }}@homelab-store
+      - name: Publish to the homelab-store branch
+        if: github.event_name != 'pull_request'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: dist-store
+          publish_branch: homelab-store
+          force_orphan: true
+          user_name: luisvae
+          user_email: luis@wardenprotocol.org
