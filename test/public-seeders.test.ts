@@ -83,6 +83,7 @@ test("public seeders: other clients holding the whole file are counted by networ
   const asked: ChallengeArgs[] = [];
   const ix = makeIndexer(c, {
     findPeers: finder,
+    fetchMetadata: null, // fetching a missing .torrent from peers: test/fetch-metadata.test.ts
     prove: async () => ({ ok: true, address: haloWallet.address, ip: "192.0.2.9", ms: 1 }),
     challenge: async (args) => {
       asked.push(args);
@@ -100,7 +101,7 @@ test("public seeders: other clients holding the whole file are counted by networ
     real.set(LEECHER, leecher.endpoint);
 
     await ix.sync();
-    // No .torrent held yet: nothing to check other clients' pieces against, so nobody is asked.
+    // No .torrent held yet (and fetching it from peers is off here): nothing to check other clients' pieces against, so nobody is asked.
     await ix.publicRound();
     assert.equal(asked.length, 0);
     assert.equal(ix.db.publicPassedSince(0).size, 0);

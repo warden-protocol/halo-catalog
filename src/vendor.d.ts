@@ -21,6 +21,7 @@ declare module "parse-torrent" {
 }
 declare module "webtorrent";
 declare module "bittorrent-protocol";
+declare module "ut_metadata";
 declare module "bittorrent-tracker";
 declare module "bittorrent-dht";
 declare module "fs-chunk-store";
