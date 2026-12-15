@@ -109,6 +109,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
           ...(shown.upstream_license ? { sourceLicense: shown.upstream_license, licenseDiffers: !sameLicense(shown.upstream_license, named.license) } : {}),
           ...(shown.upstream_gated != null ? { sourceGated: shown.upstream_gated === 1 } : {}),
           ...(shown.upstream_base != null ? { sourceBase: readBase(shown.upstream_base) } : {}),
+          ...(shown.upstream_file_type ? { sourceFileType: shown.upstream_file_type } : {}),
           // The entry shows the naming manifest's pinned text: the finding is reported only when it is about that manifest.
           ...(shown.license_text_ok != null && shown.manifest_hash === named.manifest_hash ? { licenseTextAtSource: shown.license_text_ok === 1 } : {}),
         }

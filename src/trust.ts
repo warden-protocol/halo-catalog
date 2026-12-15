@@ -8,7 +8,7 @@ import { sourceStanding, type SourceStanding } from "./standing.js";
 export type { SourceStanding };
 import { ollamaUpstreamName, revokes, upstreamLabel, upstreamOf, verifyManifest, type UpstreamInfo, verifyRevocation, type ModelManifestBody, type SignedManifest, type SignedRevocation } from "./manifest.js";
 import { DEFAULT_HOST, MEDIA_MANIFEST_V2, parseModelName, parseOllamaManifest } from "./ollama.js";
-import { ollamaManifestUrl } from "./sources/ollama.js";
+import { ollamaFileType, ollamaManifestUrl } from "./sources/ollama.js";
 
 /**
  * Trust is decided here, on the user's machine, never by an indexer. A model counts as
@@ -246,19 +246,31 @@ function withHfToken(fetchImpl: FetchImpl, token?: string): FetchImpl {
 
 /** Is this the Ollama library's model of that name? Compares every layer digest of the library's current manifest. */
 export async function checkOllamaLibrary(body: ModelManifestBody, fetchImpl: FetchImpl = fetch, timeoutMs = 15_000): Promise<boolean | null> {
+  return (await checkOllamaLibraryDetailed(body, fetchImpl, timeoutMs)).match;
+}
+
+/** checkOllamaLibrary, with the release's precision ("Q4_K_M", "F16") when it matches. */
+export async function checkOllamaLibraryDetailed(body: ModelManifestBody, fetchImpl: FetchImpl = fetch, timeoutMs = 15_000): Promise<{ match: boolean | null; fileType?: string | null }> {
+  const match = await ollamaLibraryMatch(body, fetchImpl, timeoutMs);
+  if (!match || match.match !== true) return { match: match ? match.match : null };
+  return { match: true, fileType: await ollamaFileType(match.repo, match.config, fetchImpl, timeoutMs) };
+}
+
+async function ollamaLibraryMatch(body: ModelManifestBody, fetchImpl: FetchImpl, timeoutMs: number): Promise<{ match: boolean | null; repo: string; config: { digest: string; size: number } } | null> {
   if (body.kind !== "ollama") return null;
   const ref = parseModelName(body.name);
   if (ref.host !== DEFAULT_HOST) return null;
   try {
     const res = await fetchImpl(ollamaManifestUrl(ref), { headers: { accept: MEDIA_MANIFEST_V2 }, signal: AbortSignal.timeout(timeoutMs) });
-    if (res.status === 404) return false;
+    const repo = `${ref.namespace}/${ref.model}`;
+    if (res.status === 404) return { match: false, repo, config: { digest: "", size: 0 } };
     if (!res.ok) return null;
     const text = await res.text();
     if (text.length > 1024 * 1024) return null;
     const m = parseOllamaManifest(text);
     // Every layer counts: exactly the library's layers (digest and size), nothing added or left out.
     const theirs = new Map([m.config, ...m.layers].map((l) => [l.digest.replace(/^sha256:/, ""), l.size]));
-    return theirs.size === body.files.length && body.files.every((f) => theirs.get(f.sha256) === f.size);
+    return { match: theirs.size === body.files.length && body.files.every((f) => theirs.get(f.sha256) === f.size), repo, config: m.config };
   } catch {
     return null;
   }
@@ -283,7 +295,7 @@ export async function checkUpstreamMatch(body: ModelManifestBody, opts: Upstream
       source: where,
       ref: sourceRef(up),
       officialOrg: isOfficialSource(up),
-      standing: sourceStanding(up, w.base),
+      standing: sourceStanding(up, w.base, w.fileType),
       detail:
         w.match === true
           ? `Every ${up.source === "ollama" ? "layer" : "file"} is identical to ${where}.`
@@ -300,7 +312,7 @@ export async function checkUpstreamMatch(body: ModelManifestBody, opts: Upstream
     };
   }
   if (body.kind === "ollama" && parseModelName(body.name).host === DEFAULT_HOST) {
-    const match = await checkOllamaLibrary(body, fetchImpl, opts.timeoutMs ?? 15_000);
+    const { match, fileType } = await checkOllamaLibraryDetailed(body, fetchImpl, opts.timeoutMs ?? 15_000);
     const where = `the Ollama library (${body.name})`;
     const ref = parseModelName(body.name);
     return {
@@ -308,7 +320,7 @@ export async function checkUpstreamMatch(body: ModelManifestBody, opts: Upstream
       source: where,
       ref: `ollama.com/${ref.namespace === "library" ? "library/" : `${ref.namespace}/`}${ref.model}:${ref.tag}`,
       officialOrg: ref.namespace === "library",
-      standing: ref.namespace === "library" ? { kind: "library" } : { kind: "unofficial" },
+      standing: ref.namespace === "library" ? { kind: "library", ...(fileType ? { fileType } : {}) } : { kind: "unofficial" },
       detail:
         match === true
           ? `Every layer is identical to ${where}.`

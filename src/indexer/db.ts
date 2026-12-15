@@ -179,6 +179,7 @@ const ADDED_COLUMNS: Array<[table: string, column: string, decl: string]> = [
   ["manifests", "upstream_license", "TEXT"], // the licence the source's model card states
   ["manifests", "upstream_base", "TEXT"], // the model the source says it was made from, as JSON; "-" when it names none; NULL when not read
   ["manifests", "upstream_gated", "INTEGER"], // 1 = the source is gated, 0 = it isn't, NULL = unknown
+  ["manifests", "upstream_file_type", "TEXT"], // an Ollama release's precision from its config layer ("Q4_K_M", "F16"); NULL when not read
   // The secret a seeder issued to this indexer with its claim (schema 4): presented in the halo_proof request.
   ["seed_claims", "proof_token", "TEXT"],
   // Hybrid torrents: the SHA-256 values a manifest names next to the v1 infohash. NULL for v1 torrents.
@@ -222,6 +223,7 @@ export interface ManifestRow {
   upstream_license?: string | null;
   upstream_base?: string | null;
   upstream_gated?: number | null;
+  upstream_file_type?: string | null;
   license_text_ok?: number | null;
 }
 
@@ -235,6 +237,8 @@ export interface WitnessUpdate {
   licenseText?: boolean;
   /** The model the source says it was made from: null when it names none, absent when that wasn't read. */
   base?: { repo: string; relation: string | null } | null;
+  /** An Ollama release's precision: null when it couldn't be read (an earlier reading is kept), absent for other sources. */
+  fileType?: string | null;
 }
 
 export interface TorrentRefRow {
@@ -531,6 +535,7 @@ export class IndexerDb {
       if (w.license !== undefined) (set.push("upstream_license = ?"), args.push(w.license));
       if (w.base !== undefined) (set.push("upstream_base = ?"), args.push(w.base ? JSON.stringify({ repo: w.base.repo, relation: w.base.relation }) : "-"));
       if (w.gated !== undefined) (set.push("upstream_gated = ?"), args.push(w.gated ? 1 : 0));
+      if (w.fileType) (set.push("upstream_file_type = ?"), args.push(w.fileType));
       if (w.licenseText !== undefined) (set.push("license_text_ok = ?"), args.push(w.licenseText ? 1 : 0));
     };
     const set = ["witness_tried_at = ?", "witness_retry_at = ?"];

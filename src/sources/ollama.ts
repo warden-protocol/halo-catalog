@@ -42,6 +42,29 @@ export function ollamaLibraryUpstream(ref: Pick<ModelRef, "namespace" | "model" 
   return { source: "ollama", repo: `${ref.namespace}/${ref.model}`, revision: ref.tag, manifestDigest: `sha256:${createHash("sha256").update(rawManifest).digest("hex")}` };
 }
 
+/**
+ * A release's precision as its config layer states it ("Q4_K_M", "F16"): the `file_type` that
+ * `ollama create` writes. The config is fetched by its digest and hashed, so it is the one the
+ * release names. Null when it can't be read.
+ */
+export async function ollamaFileType(repo: string, config: { digest: string; size: number }, fetchImpl: FetchImpl, timeoutMs = 10_000): Promise<string | null> {
+  const hex = /^sha256:([0-9a-f]{64})$/.exec(config.digest)?.[1];
+  if (!hex || config.size > 64 * 1024 || !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(repo)) return null;
+  try {
+    const res = await fetchImpl(`${OLLAMA_REGISTRY}/v2/${repo}/blobs/sha256:${hex}`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length !== config.size || createHash("sha256").update(bytes).digest("hex") !== hex) return null;
+    const ft = (JSON.parse(bytes.toString("utf8")) as { file_type?: unknown }).file_type;
+    return typeof ft === "string" && /^[A-Za-z0-9_]{1,16}$/.test(ft) && ft.toLowerCase() !== "unknown" ? ft.toUpperCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ollamaBlobUrl(ref: Pick<ModelRef, "namespace" | "model">, sha256: string): string {
   return `${OLLAMA_REGISTRY}/v2/${ref.namespace}/${ref.model}/blobs/sha256:${sha256}`;
 }

@@ -5,7 +5,7 @@ import { baseModelOf, type BaseModel } from "../standing.js";
 import { MAX_LICENSE_FILE_BYTES, upstreamOf, type LicenseFileRef, type ModelManifestBody, type UpstreamInfo } from "../manifest.js";
 import { MEDIA_MANIFEST_V2, parseOllamaManifest } from "../ollama.js";
 import { listModelScopeFiles, modelScopeLicense, ModelScopeGone } from "../sources/modelscope.js";
-import { ollamaManifestUrlFor } from "../sources/ollama.js";
+import { ollamaFileType, ollamaManifestUrlFor } from "../sources/ollama.js";
 
 export const WEIGHTS_MEDIA_TYPE = "application/vnd.ollama.image.model";
 export const HF_API = "https://huggingface.co/api/models";
@@ -49,6 +49,8 @@ export interface WitnessResult {
    * when the manifest pins none or the source's licence files couldn't be read.
    */
   licenseText?: boolean;
+  /** An Ollama release's precision from its config layer ("Q4_K_M", "F16"): null when it couldn't be read, absent for other sources. */
+  fileType?: string | null;
 }
 
 /**
@@ -294,8 +296,10 @@ export async function checkOllamaRegistryDetailed(body: ModelManifestBody, up: U
   }
   const moved = "the tag has moved on since, so the pinned release can't be fetched to compare";
   let layers: Array<{ digest: string; size: number; mediaType?: string }>;
+  let config: { digest: string; size: number };
   try {
     const m = parseOllamaManifest(raw!);
+    config = m.config;
     layers = [m.config, ...m.layers];
   } catch {
     return pinned ? { match: false, reason: "the registry manifest can't be read" } : { match: null, reason: moved };
@@ -307,7 +311,8 @@ export async function checkOllamaRegistryDetailed(body: ModelManifestBody, up: U
   // licence text is compared with the release's licence layers.
   const pinnedText = body.licenseFile;
   const licenseText = pinnedText ? layers.some((l) => l.mediaType === "application/vnd.ollama.image.license" && l.digest === `sha256:${pinnedText.sha256}` && l.size === pinnedText.size) : undefined;
-  if (match) return { match: true, ...(licenseText !== undefined ? { licenseText } : {}) };
+  // Its precision, from the release's config layer: full precision is an original, anything else a quantization.
+  if (match) return { match: true, fileType: await ollamaFileType(up.repo, config, fetchImpl, timeoutMs), ...(licenseText !== undefined ? { licenseText } : {}) };
   return pinned ? { match: false, reason: "its layers are not the ones of that release" } : { match: null, reason: moved };
 }
 

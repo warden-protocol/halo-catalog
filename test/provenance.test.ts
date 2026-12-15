@@ -10,7 +10,8 @@ import type { CatalogEntry, ModelDetail } from "../src/api.js";
 import type { FetchImpl } from "../src/download.js";
 import { HashCache, hashModelFiles, scanGgufFolder } from "../src/folders.js";
 import { startIndexer } from "../src/indexer/index.js";
-import { checkOllamaRegistry, checkUpstream } from "../src/indexer/witness.js";
+import { checkOllamaRegistry, checkUpstream, witnessUpstream } from "../src/indexer/witness.js";
+import { IndexerDb } from "../src/indexer/db.js";
 import {
   buildFilesManifest,
   buildOllamaManifest,
@@ -67,7 +68,7 @@ function fakeHf(repo: string, files: Record<string, Buffer>, commit = COMMIT): R
 }
 
 /** The Ollama library: one model's manifest by tag (never by digest, like the real registry) and its blobs. */
-function fakeRegistry(model: string, tag: string, weights: Buffer, opts: { raw?: string } = {}) {
+function fakeRegistry(model: string, tag: string, weights: Buffer, opts: { raw?: string; config?: string } = {}) {
   const blobs = new Map<string, Buffer>();
   const layer = (mediaType: string, buf: Buffer) => {
     blobs.set(sha256(buf), buf);
@@ -78,7 +79,7 @@ function fakeRegistry(model: string, tag: string, weights: Buffer, opts: { raw?:
     JSON.stringify({
       schemaVersion: 2,
       mediaType: "application/vnd.docker.distribution.manifest.v2+json",
-      config: layer("application/vnd.docker.container.image.v1+json", Buffer.from('{"model_format":"gguf"}')),
+      config: layer("application/vnd.docker.container.image.v1+json", Buffer.from(opts.config ?? '{"model_format":"gguf"}')),
       layers: [layer(MEDIA_MODEL, weights), layer("application/vnd.ollama.image.template", Buffer.from("{{ .Prompt }}"))],
     });
   const calls: string[] = [];
@@ -249,6 +250,27 @@ test("Ollama library upstream: signed in the body, checked by verifyManifest, wi
   const app = await checkUpstreamMatch(signed.body, { fetchImpl: router(reg.route) });
   assert.equal(app?.match, true);
   assert.equal(app?.source, "the Ollama library (tiny:1b)");
+  assert.deepEqual(app?.standing, { kind: "library" }, "a config that states no precision: neither original nor quantized");
+
+  // The release's precision, from its config layer: the witness reads it and the indexer keeps it.
+  for (const fileType of ["Q4_K_M", "BF16"]) {
+    const cfg = JSON.stringify({ model_format: "gguf", model_family: "qwen2", file_type: fileType });
+    const rel = fakeRegistry("tiny", "1b", weights, { config: cfg });
+    const relRoot = await ollamaInstall("tiny:1b", rel.raw, [Buffer.from(cfg), weights, Buffer.from("{{ .Prompt }}")]);
+    const relUp = { source: "ollama" as const, repo: "library/tiny", revision: "1b", manifestDigest: rel.digest };
+    const relSigned = await signManifest(await buildOllamaManifest(relRoot, "tiny:1b", lab.address, { license: "Apache-2.0", upstream: relUp }), lab);
+    const w = await witnessUpstream(relSigned.body, router(rel.route));
+    assert.equal(w.match, true);
+    assert.equal(w.fileType, fileType);
+    assert.deepEqual((await checkUpstreamMatch(relSigned.body, { fetchImpl: router(rel.route) }))?.standing, { kind: "library", fileType });
+    const db = new IndexerDb(":memory:");
+    db.insertManifest(relSigned, 1, 0, true);
+    db.setWitness(relSigned.manifestHash, w, 100, 200);
+    assert.equal(db.manifestRow(relSigned.manifestHash)?.upstream_file_type, fileType);
+    // A later run that couldn't read the config keeps what was read.
+    db.setWitness(relSigned.manifestHash, { ...w, fileType: null }, 300, 400);
+    assert.equal(db.manifestRow(relSigned.manifestHash)?.upstream_file_type, fileType);
+  }
 
   // Kind "files" (the GGUF saved to a folder) with the library as upstream: its files must be layers of that manifest.
   const folder = await mkdtemp(join(tmpdir(), "halo-prov-olf-"));
