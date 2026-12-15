@@ -162,6 +162,11 @@ export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: Ol
                   <ModelLogo names={[m.name, m.upstream]} />
                   <span className="model-name">{m.name}</span>
                   <span className="pill">{formatBytes(m.size)}</span>
+                  {m.auto && (
+                    <span className="auto-mark" data-auto title="Added by Auto Catalog (Settings). It may delete it when nobody downloads it.">
+                      Auto
+                    </span>
+                  )}
                   {m.inCatalog && (
                     <span className="on-halo" data-in-catalog title="These exact files are listed in the Halo Catalog.">
                       <HaloMark />

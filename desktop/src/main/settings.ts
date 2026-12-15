@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import { getAddress, isAddress } from "ethers";
 import { parseTrustedList } from "../../../src/trust.js";
-import type { EngineChoice, Settings, TrustedPublisher } from "../shared/api.js";
+import type { AutoCatalogSettings, EngineChoice, Settings, TrustedPublisher } from "../shared/api.js";
 
 // Build-time defaults, injected by scripts/known-defaults.cjs (esbuild `define`): the known
 // publishers and indexers in the repository's known/*.json joined with HALO_MODELS_DEFAULT_*
@@ -70,6 +70,51 @@ export function sharePort(value: string | undefined): number | undefined {
   return n;
 }
 
+/**
+ * Auto Catalog's defaults: off, originals in any format, up to 20 GB a model and 100 GB in all,
+ * pruned after 14 days without a download. A server sets them with HALO_CATALOG_AUTO (1 = on),
+ * HALO_CATALOG_AUTO_MAX_MODEL_GB, HALO_CATALOG_AUTO_SPACE_GB, HALO_CATALOG_AUTO_PRUNE_DAYS
+ * (0 = never prune), HALO_CATALOG_AUTO_FORMAT and HALO_CATALOG_AUTO_ORIGIN; Settings wins once saved.
+ */
+export function defaultAutoCatalog(env: NodeJS.ProcessEnv = process.env): AutoCatalogSettings {
+  const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
+  const pruneDays = num(env.HALO_CATALOG_AUTO_PRUNE_DAYS, 14);
+  return validateAutoCatalog({
+    enabled: env.HALO_CATALOG_AUTO === "1",
+    maxModelGB: num(env.HALO_CATALOG_AUTO_MAX_MODEL_GB, 20),
+    spaceGB: num(env.HALO_CATALOG_AUTO_SPACE_GB, 100),
+    prune: pruneDays > 0,
+    pruneDays: pruneDays > 0 ? pruneDays : 14,
+    format: env.HALO_CATALOG_AUTO_FORMAT ?? "any",
+    origin: env.HALO_CATALOG_AUTO_ORIGIN ?? "original",
+  });
+}
+
+export const MAX_AUTO_GB = 100_000;
+
+export function validateAutoCatalog(v: unknown): AutoCatalogSettings {
+  const a = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const gb = (x: unknown, d: number, what: string) => {
+    const n = x === undefined || x === null || x === "" ? d : Number(x);
+    if (!Number.isFinite(n) || n <= 0 || n > MAX_AUTO_GB) throw new Error(`Auto Catalog's ${what} should be a number of GB.`);
+    return Math.round(n * 10) / 10;
+  };
+  const maxModelGB = gb(a.maxModelGB, 20, "largest model");
+  const spaceGB = gb(a.spaceGB, 100, "space");
+  if (maxModelGB > spaceGB) throw new Error("Auto Catalog's largest model can't be bigger than its space.");
+  const days = a.pruneDays === undefined || a.pruneDays === null || a.pruneDays === "" ? 14 : Number(a.pruneDays);
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error("Auto Catalog's pruning should be a number of days from 1 to 365.");
+  return {
+    enabled: a.enabled === true,
+    maxModelGB,
+    spaceGB,
+    prune: a.prune !== false,
+    pruneDays: days,
+    format: a.format === "gguf" || a.format === "safetensors" ? a.format : "any",
+    origin: a.origin === "any" || a.origin === "quantized" ? a.origin : "original",
+  };
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   indexers: pick(process.env.HALO_MODELS_INDEXERS, built.indexers, "")
     .split(",")
@@ -92,6 +137,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoInstallUpdates: true,
   downloadLimit: 0,
   uploadLimit: 0,
+  autoCatalog: defaultAutoCatalog(),
 };
 
 /** Highest accepted limit: 10 GB/s, effectively none. */
@@ -257,6 +303,7 @@ export function validateSettings(input: unknown): Settings {
     autoInstallUpdates: s.autoInstallUpdates !== false,
     downloadLimit: validLimit(s.downloadLimit, "download"),
     uploadLimit: validLimit(s.uploadLimit, "upload"),
+    autoCatalog: s.autoCatalog === undefined ? DEFAULT_SETTINGS.autoCatalog : validateAutoCatalog(s.autoCatalog),
     dismissedTrusted: Array.isArray(s.dismissedTrusted) ? s.dismissedTrusted.filter((a): a is string => typeof a === "string" && isAddress(a)).slice(0, MAX_TRUSTED).map((a) => getAddress(a)) : [],
     dismissedIndexers: Array.isArray(s.dismissedIndexers) ? [...new Set(s.dismissedIndexers.filter(isHttpUrl).map((u) => u.replace(/\/+$/, "")))].slice(0, 100) : [],
   };
@@ -299,6 +346,7 @@ const FIELD_LABELS: Record<keyof Settings, string> = {
   autoInstallUpdates: "automatic updates",
   downloadLimit: "download limit",
   uploadLimit: "upload limit",
+  autoCatalog: "Auto Catalog",
   dismissedTrusted: "removed built-in publishers",
   dismissedIndexers: "removed built-in indexers",
   resetOnLoad: "",
