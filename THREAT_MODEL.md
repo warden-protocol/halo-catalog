@@ -77,6 +77,7 @@ Not covered: the interface is plain HTTP, so on a network you don't trust the pa
 - **Signatures are not bound to one registry.** The EIP-712 domain has a chain id and no verifying contract. A valid manifest can be re-published by anyone, on this registry or a successor. It cannot be altered, a duplicate changes nothing, and its publisher can revoke it anywhere. Relaying and successor registries depend on this (PROTOCOL.md section 3). The consequence to keep in mind: a manifest appearing on a registry is not its publisher's endorsement of that registry.
 - **Anyone can list files they don't hold.** Hashes of public files are public. The naming rule and "Publishers disagree" limit what that buys.
 - **Vouch counts mean nothing.** They are shown, never used.
+- **Public seeder counts can be padded, at a price.** A peer only counts if it serves a random piece of the real file, and one network (/24 or /64) counts once. So padding the count means holding the file and serving it from many networks, which is what a seeder does anyway. Indexers keep only the network of these peers, never publish it, and reach them only through peer lists the DHT already makes public.
 
 ## Tried and defended
 

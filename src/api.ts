@@ -9,7 +9,7 @@ import type { TorrentInfo } from "./torrent.js";
  *
  *   GET  /                           → the catalog page (HTML) for browsers; "/m/<filesId>" is a model's page.
  *                                      Only "Accept: application/json" (without text/html) gets a JSON index here.
- *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, finality, confirmations, blockSeconds, fingerprint, fingerprintBlock, seedersOnline, skippedEvents }
+ *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, finality, confirmations, blockSeconds, fingerprint, fingerprintBlock, seedersOnline, publicSeedersOnline, skippedEvents }
  *   GET  /fingerprint?block=<n>      → { block, fingerprint }  (n <= syncedBlock), to compare indexers at one block
  *   GET  /catalog?q=<text>           → CatalogEntry[]
  *   GET  /models/:filesId            → ModelDetail            (404 if unknown; a request that asks for
@@ -153,6 +153,12 @@ export interface CatalogEntry {
   seeders: number;
   /** Proven endpoints covering every file that haven't passed a challenge yet. Absent from older indexers. */
   claimedSeeders?: number;
+  /**
+   * Other BitTorrent clients (found over the DHT, not registered with any indexer) that hold a
+   * whole file of this model and served a random piece of it in the last 30 minutes, counted by
+   * network (/24 or /64). For a model of several files: the lowest count over its files. Absent from older indexers.
+   */
+  publicSeeders?: number;
   /** Every manifest for these files, oldest first. Absent from older indexers. */
   manifests?: ManifestSummary[];
   /** Manifests for these files disagree on the name or licence. */
@@ -198,6 +204,8 @@ export interface Health {
   fingerprintBlock?: number;
   /** Distinct seeder wallets whose latest challenge in the last 30 minutes passed. Absent from older indexers. */
   seedersOnline?: number;
+  /** Networks (/24 or /64) of other BitTorrent clients that passed a piece check in the last 30 minutes. Absent from older indexers. */
+  publicSeedersOnline?: number;
   /** The first block this indexer read from the chain (the registry's deploy block by default). Absent from older indexers. */
   fromBlock?: number;
   /** Set when this indexer's database was started from a catalog snapshot: which one, who signed it, and how much of it was confirmed. */
@@ -299,6 +307,8 @@ export interface ChallengeArgs {
   root?: RootTarget;
   pieceIndex: number;
   timeoutMs?: number;
+  /** Also require the peer to say it has every piece (a full bitfield, or have-all): a seeder, not a downloader. */
+  complete?: boolean;
 }
 
 /**

@@ -176,8 +176,12 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
       }
     };
 
+    /** Set once the peer has said it holds every piece (only asked for with args.complete). */
+    let wholeFile = false;
     const startRequests = () => {
       if (requesting || settled) return;
+      // A full bitfield (or have-all) comes first after the handshake, so it is here by now if it is coming at all.
+      if (args.complete && !wholeFile) return fail("peer does not have the whole file");
       requesting = true;
       stage = "downloading piece";
       requestMore();
@@ -231,7 +235,14 @@ export const challengePiece: ChallengeFn = async (args: ChallengeArgs): Promise<
 
       // Availability. A complete seeder sends bitfield (or have-all with BEP 6).
       wire.on("bitfield", (bf: { get(i: number): boolean }) => {
-        if (!bf.get(pieceIndex)) lacksPiece("bitfield");
+        if (!bf.get(pieceIndex)) return lacksPiece("bitfield");
+        if (args.complete) {
+          for (let i = 0; i < pieces; i++) if (!bf.get(i)) return fail("peer does not have the whole file");
+          wholeFile = true;
+        }
+      });
+      wire.on("have-all", () => {
+        wholeFile = true;
       });
       wire.on("have-none", () => lacksPiece("have-none"));
       wire.on("reject", (index: number) => {
