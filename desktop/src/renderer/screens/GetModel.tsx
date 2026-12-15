@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type K
 import type { HfSort, OriginFilter } from "../../shared/api.js";
 import { POPULAR_FAMILIES } from "../../shared/brands.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
-import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, Notice, Progress, ThisDevice, thisDevice } from "../ui.js";
+import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, fullModelTools, Notice, Progress, ThisDevice, thisDevice } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
 import { StandingBadge } from "./catalogParts.js";
@@ -349,7 +349,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
         {format === "gguf"
           ? "GGUF runs in Ollama, LM Studio and llama.cpp."
           : format === "safetensors"
-            ? "Full models for transformers, MLX and vLLM, saved to the Hugging Face cache or a folder."
+            ? `Full models for ${fullModelTools}, saved to the Hugging Face cache or a folder.`
             : "Every model, any format."}{" "}
         A repo name like <code>org/model</code> or any huggingface.co link opens it directly.
       </p>
@@ -769,7 +769,7 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
       {option.kind === "snapshot" && (
         <>
           <p className="small muted">
-            {option.files.length} files: the weights, config, tokenizer and chat template, ready for transformers, MLX or vLLM.
+            {option.files.length} files: the weights, config, tokenizer and chat template, ready for {fullModelTools.replace(" and ", " or ")}.
           </p>
           <details>
             <summary>Files it will download</summary>

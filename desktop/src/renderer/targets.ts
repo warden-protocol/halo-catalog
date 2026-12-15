@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GetTarget } from "../shared/api.js";
-import { api } from "./ui.js";
+import { api, ON_WINDOWS, shortPath } from "./ui.js";
 
 /** Where a download can go, in the order the pickers show them. */
 export const TARGET_LABELS: Record<GetTarget, string> = {
@@ -13,18 +13,14 @@ export const TARGET_LABELS: Record<GetTarget, string> = {
 export function targetHint(t: GetTarget, downloadDir: string | null): string {
   switch (t) {
     case "halo":
-      return `Saved in ${downloadDir ? tildePath(downloadDir) : "your Halo Catalog folder"}, in a folder of its own. It can be shared from there, and LM Studio, llama.cpp and other apps can open the files.`;
+      return `Saved in ${downloadDir ? shortPath(downloadDir) : "your Halo Catalog folder"}, in a folder of its own. It can be shared from there, and LM Studio, llama.cpp and other apps can open the files.`;
     case "hf-cache":
-      return "Where transformers, MLX, vLLM and LM Studio look for Hugging Face models.";
+      return ON_WINDOWS ? "Where transformers, vLLM and LM Studio look for Hugging Face models." : "Where transformers, MLX, vLLM and LM Studio look for Hugging Face models.";
     case "ollama":
       return "To run it with Ollama. Ollama doesn't need to be running now.";
     case "folder":
       return "Pick any folder. Files keep their names, and the folder is added to your model folders so it can be shared.";
   }
-}
-
-export function tildePath(p: string): string {
-  return p.replace(/^\/Users\/[^/]+/, "~");
 }
 
 const KEY = (kind: string) => `halo-catalog.target.${kind}`;

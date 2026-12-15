@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, standingLabel, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
-import { api, CopyButton, errorText, formatBytes, Icon, Notice, Progress, shortAddress, timeAgo, ThisDevice, thisDevice } from "../ui.js";
+import { api, CopyButton, errorText, formatBytes, fullModelTools, Icon, Notice, Progress, shortAddress, timeAgo, ThisDevice, thisDevice } from "../ui.js";
 import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, StandingBadge, TrustNote } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
 
@@ -158,9 +158,9 @@ export function ModelPage({
           </div>
           <div>
             <dt>Sharing now</dt>
-            <dd title={item.claimedSeeders ? `${item.claimedSeeders} more not checked yet` : undefined}>
-              {item.seeders === 0 ? "nobody" : `${item.seeders} ${item.seeders === 1 ? "person" : "people"}`}
-              {item.claimedSeeders ? <span className="muted"> +{item.claimedSeeders}</span> : null}
+            <dd title={item.claimedSeeders ? "Unconfirmed: they say they share it, but nobody has checked yet." : undefined}>
+              {item.seeders === 0 && item.claimedSeeders ? null : item.seeders === 0 ? "nobody" : `${item.seeders} ${item.seeders === 1 ? "person" : "people"}`}
+              {item.claimedSeeders ? <span className="muted">{item.seeders ? " · " : ""}{item.claimedSeeders} unconfirmed</span> : null}
             </dd>
           </div>
           <div>
@@ -552,7 +552,7 @@ function ModelCard({ item, detail }: { item: CatalogItem; detail: ModelDetailVie
 
 function whatItIs(format: CatalogItem["format"]): string {
   if (format === "gguf") return "A GGUF model file. It runs in llama.cpp and the apps built on it, like LM Studio, Ollama and Jan.";
-  if (format === "safetensors") return "A safetensors model repository: the weights plus config and tokenizer files, for transformers, MLX, vLLM and similar tools.";
+  if (format === "safetensors") return `A safetensors model repository: the weights plus config and tokenizer files, for ${fullModelTools} and similar tools.`;
   return "An Ollama model: GGUF weights plus Ollama's chat template and settings. It's saved as a GGUF file with a Modelfile that keeps them (any llama.cpp-based app can open it), or installed into Ollama under its Ollama name.";
 }
 
@@ -603,7 +603,7 @@ function GeneratedCard({ item, detail }: { item: CatalogItem; detail: ModelDetai
           <AddressLink address={detail.publisher} label={detail.publisherTrusted ? `${detail.publisherTrusted} (trusted)` : detail.publisher} copy={false} />
         </dd>
         <dt>Signed</dt>
-        <dd>{new Date(detail.createdAt * 1000).toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" })}</dd>
+        <dd title={exactTime(detail.createdAt) ?? undefined}>{shortDate(detail.createdAt)}</dd>
       </dl>
       {excerpt && (
         <>
@@ -645,14 +645,14 @@ function FilesTab({ detail }: { detail: ModelDetailView }) {
               <span className="mono">{f.path}</span>
               <span className="small muted">{f.role}</span>
             </span>
-            <span role="cell" className="mono">
+            <span role="cell" className="mono" data-label="Size">
               {formatBytes(f.size)}
             </span>
-            <span role="cell" className="hash">
+            <span role="cell" className="hash" data-label="SHA-256">
               <code title={f.sha256}>{f.sha256.slice(0, 10)}</code>
               <CopyButton text={f.sha256} />
             </span>
-            <span role="cell" className="hash">
+            <span role="cell" className="hash" data-label="Torrent">
               {f.infohash ? (
                 <>
                   <code title={f.infohash}>{f.infohash.slice(0, 10)}</code>
@@ -668,7 +668,7 @@ function FilesTab({ detail }: { detail: ModelDetailView }) {
                 <span className="small muted">none</span>
               )}
             </span>
-            <span role="cell" className={`mono ${f.peers ? "ok" : "muted"}`}>
+            <span role="cell" className={`mono ${f.peers ? "ok" : "muted"}`} data-label="Peers">
               {f.peers ? f.peers : "—"}
             </span>
           </div>

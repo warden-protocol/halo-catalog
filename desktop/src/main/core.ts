@@ -2494,7 +2494,7 @@ export class Core {
         const total = fsInfo.blocks * fsInfo.bsize;
         const free = fsInfo.bavail * fsInfo.bsize;
         const real = await realpath(path).catch(() => path);
-        d = { volume: /^\/Volumes\/([^/]+)/.exec(real)?.[1] ?? null, path: tilde(st.isDirectory() ? path : dirname(path)), total, free, models: 0, other: 0 };
+        d = { volume: diskName(real), path: tilde(st.isDirectory() ? path : dirname(path)), total, free, models: 0, other: 0 };
         disks.set(st.dev, d);
       }
       return d;
@@ -3741,7 +3741,13 @@ function targetLabel(t: CatalogTarget, downloadDir: string): string {
 
 function tilde(p: string): string {
   const home = homedir();
-  return p === home || p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p;
+  return p === home || p.startsWith(`${home}/`) || (process.platform === "win32" && p.startsWith(`${home}\\`)) ? `~${p.slice(home.length)}` : p;
+}
+
+/** The disk a path is on, as people name it: an external volume's name on a Mac, the drive ("D:") on Windows; null for the system disk on a Mac. */
+function diskName(real: string): string | null {
+  if (process.platform === "win32") return /^([A-Za-z]):/.exec(real)?.[1]?.toUpperCase().concat(":") ?? null;
+  return /^\/Volumes\/([^/]+)/.exec(real)?.[1] ?? null;
 }
 
 function friendlyPolicyError(msg: string): string {

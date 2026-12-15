@@ -350,7 +350,7 @@ export function CatalogRow({ item, download, onOpen }: { item: CatalogItem; down
         <span className="model-row-meta">
           <span className="pill">{FORMAT_LABEL[item.format]}</span>
           {params && <span title="Parameters, read from the name">{params}</span>}
-          <span className={item.seeders > 0 ? "seeders seeders-on" : "seeders"} title={item.claimedSeeders ? `${item.claimedSeeders} more not checked yet` : undefined}>
+          <span className={item.seeders > 0 ? "seeders seeders-on" : "seeders"} title={item.claimedSeeders ? `${item.claimedSeeders} more unconfirmed` : undefined}>
             {seedersText(item)}
           </span>
           <LicenceText item={item} short />

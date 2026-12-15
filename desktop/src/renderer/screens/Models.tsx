@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LICENSE_STATEMENT_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, type BalanceInfo, type LocalModel, type ModelSource, type OllamaStatus, type SourceLicenseView, type StorageView, type VerifyView, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, PauseSharingButton, SourceLogo, Toggle, ThisDevice, thisDevice, trayName } from "../ui.js";
+import { api, CopyButton, Empty, errorText, formatBytes, HashChip, Icon, ModelLogo, Notice, ON_SERVER, ON_WINDOWS, PauseSharingButton, shortPath, SourceLogo, Toggle, ThisDevice, thisDevice, trayName } from "../ui.js";
 import { HaloMark } from "./Downloads.js";
 import { ReachPanel, useReach } from "../reach.js";
 import { exactTime, OnChain, StandingBadge, TxLink } from "./catalogParts.js";
@@ -171,10 +171,10 @@ export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: Ol
                 </div>
                 <div className="row-sub small muted with-logo" data-location>
                   <SourceLogo where={m.source === "folder" ? m.location : m.source} />
-                  <span>
+                  <span title={m.upstream ? undefined : m.location}>
                     {sourceLabel(m.source)}
                     {m.format === "safetensors" ? " · full model (safetensors)" : m.format === "gguf" && m.source === "ollama" ? " · GGUF" : ""}
-                    {m.source !== "ollama" || m.upstream ? ` · ${m.upstream ?? m.location}` : ""}
+                    {m.source !== "ollama" || m.upstream ? ` · ${m.upstream ?? shortPath(m.location)}` : ""}
                     {m.fileCount > 1 ? ` · ${m.fileCount} files` : ""}
                   </span>
                 </div>
@@ -264,8 +264,7 @@ function LibraryStorage({ models }: { models: LocalModel[] | null }) {
     <div className="storage" data-storage={storage.libraryBytes}>
       {storage.disks.map((d, i) => {
         const pct = (n: number) => `${d.total > 0 ? Math.max(n > 0 ? 0.6 : 0, (n / d.total) * 100) : 0}%`;
-        // (The server build's text says "this server" wherever this says "this Mac".)
-        const where = d.volume ?? "this Mac's disk";
+        const where = d.volume ? (ON_WINDOWS ? `drive ${d.volume}` : d.volume) : `${thisDevice}'s disk`;
         return (
           <div key={d.path} className="storage-disk" data-disk={d.volume ?? d.path}>
             <div className="storage-line">
