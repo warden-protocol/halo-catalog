@@ -49,7 +49,8 @@ export function baseModelOf(info: { tags?: unknown; cardData?: { base_model?: un
 /**
  * "original": a lab's own account, and the repository names no other account's model as its base.
  * "lab": a lab's own account; whether it names a base model isn't known.
- * "library": the Ollama library's own namespace.
+ * "library": the Ollama library's own namespace. `fileType` is the release's precision ("Q4_K_M",
+ *   "F16") when known: full precision counts as an original, anything else as quantized.
  * "variant": the repository says it was made from another account's model. `by` is who made the variant.
  * "converter": a well-known converter's account, naming no base model.
  * "unofficial": none of the above.
@@ -57,17 +58,24 @@ export function baseModelOf(info: { tags?: unknown; cardData?: { base_model?: un
 export type SourceStanding =
   | { kind: "original"; org: string }
   | { kind: "lab"; org: string }
-  | { kind: "library" }
+  | { kind: "library"; fileType?: string }
   | { kind: "variant"; org: string; by: "lab" | "converter" | "unknown"; base: string; relation: BaseRelation | null }
   | { kind: "converter"; org: string }
   | { kind: "unofficial" };
 
+/** Full-precision weights: what the lab released, not a quantization of it. */
+const FULL_PRECISION = new Set(["F32", "F16", "BF16"]);
+export function isFullPrecision(fileType: string): boolean {
+  return FULL_PRECISION.has(fileType.toUpperCase());
+}
+
 /**
  * Where a source stands. `base` is the repository's declared base model: null when it declares
  * none, undefined when that couldn't be read (then a lab's account is only "lab", never "original").
+ * `fileType` is an Ollama release's precision, from its config layer.
  */
-export function sourceStanding(up: { source: string; repo: string }, base?: BaseModel | null): SourceStanding {
-  if (up.source === "ollama") return up.repo.startsWith("library/") ? { kind: "library" } : { kind: "unofficial" };
+export function sourceStanding(up: { source: string; repo: string }, base?: BaseModel | null, fileType?: string | null): SourceStanding {
+  if (up.source === "ollama") return up.repo.startsWith("library/") ? { kind: "library", ...(fileType ? { fileType } : {}) } : { kind: "unofficial" };
   const org = up.repo.split("/")[0] ?? "";
   const who = isLabOrg(org) ? "lab" : isConverterOrg(org) ? "converter" : "unknown";
   // Its own account's model as the base (a lab's own GGUF of its own model) is not somebody else's work.
@@ -99,7 +107,12 @@ export function standingLabel(s: SourceStanding): StandingLabel {
     case "lab":
       return { text: `Lab account · ${s.org}`, by: null, tone: "official", note: `${s.org} is the account of the lab that makes its models. ${NOT_FILES}` };
     case "library":
-      return { text: "Ollama library", by: null, tone: "official", note: `The Ollama library's own namespace. ${NOT_FILES}` };
+      return {
+        text: s.fileType ? `Ollama library · ${s.fileType}` : "Ollama library",
+        by: null,
+        tone: "official",
+        note: `The Ollama library's own namespace.${s.fileType ? (isFullPrecision(s.fileType) ? ` Full precision (${s.fileType}), as the lab released it.` : ` Quantized to ${s.fileType} by Ollama, not the lab's own weights.`) : ""} ${NOT_FILES}`,
+      };
     case "variant": {
       const by = s.by === "lab" ? "lab account" : s.by === "converter" ? "known converter" : "unofficial account";
       const tone = s.by === "unknown" ? "unknown" : "known";
@@ -127,11 +140,14 @@ export function standingText(s: SourceStanding): string {
 export type OriginFilter = "any" | "original" | "quantized";
 
 /**
- * "original": a lab's own repository. "quantized": a repository that says it is a quantization of
- * another account's model, or sits under a well-known converter's account.
+ * "original": a lab's own repository, or an Ollama library release at full precision.
+ * "quantized": a repository that says it is a quantization of another account's model, one under a
+ * well-known converter's account, or a quantized Ollama library release. A library release whose
+ * precision isn't known is neither.
  */
 export function matchesOrigin(s: SourceStanding, want: OriginFilter): boolean {
-  if (want === "original") return s.kind === "original" || s.kind === "lab";
-  if (want === "quantized") return s.kind === "converter" || (s.kind === "variant" && s.relation === "quantized");
+  const lib = s.kind === "library" && s.fileType ? (isFullPrecision(s.fileType) ? "full" : "quantized") : null;
+  if (want === "original") return s.kind === "original" || s.kind === "lab" || lib === "full";
+  if (want === "quantized") return s.kind === "converter" || (s.kind === "variant" && s.relation === "quantized") || lib === "quantized";
   return true;
 }

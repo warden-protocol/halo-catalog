@@ -11,6 +11,7 @@ import { offlineIndexer } from "../src/client.js";
 import { confusableSkeleton, editDistance, latinize, lookalikeOrg, lookalikeWarning, wrapsKnownOrg } from "../src/lookalike.js";
 import { buildFilesManifest, buildOllamaManifest, buildRevocation, signManifest, signRevocation, type SignedManifest } from "../src/manifest.js";
 import { blobPath, manifestPath, parseModelName } from "../src/ollama.js";
+import { matchesOrigin, standingText } from "../src/standing.js";
 import { parseHfSearch } from "../src/sources/hfsearch.js";
 import { assess, checkOllamaLibrary, checkUpstreamMatch, findSource, nameAgreesWithUpstream, parseTrustedList, rankEntries, trustMap, unverifiedExplanation, upstreamManifest, verifiedSet } from "../src/trust.js";
 
@@ -25,10 +26,10 @@ async function writeBlob(root: string, buf: Buffer) {
 }
 
 /** One tiny Ollama model; returns its raw manifest too (stands in for the library's). */
-async function model(name: string) {
+async function model(name: string, configJson = '{"model_format":"gguf"}') {
   const root = await mkdtemp(join(tmpdir(), "halo-trust-"));
   const weights = await writeBlob(root, Buffer.concat([Buffer.from("GGUF"), Buffer.alloc(2048, 3)]));
-  const config = await writeBlob(root, Buffer.from('{"model_format":"gguf"}'));
+  const config = await writeBlob(root, Buffer.from(configJson));
   const raw = JSON.stringify({
     schemaVersion: 2,
     mediaType: "application/vnd.docker.distribution.manifest.v2+json",
@@ -38,7 +39,7 @@ async function model(name: string) {
   const ref = parseModelName(name);
   await mkdir(join(manifestPath(root, ref), ".."), { recursive: true });
   await writeFile(manifestPath(root, ref), raw);
-  return { root, raw, weightsSha: weights.digest.slice(7) };
+  return { root, raw, weightsSha: weights.digest.slice(7), configJson };
 }
 
 function entryFor(manifests: Array<{ m: SignedManifest; revoked?: boolean; attesters?: string[] }>): CatalogEntry {
@@ -198,6 +199,21 @@ test("upstream checks run here: the Ollama library's digests and Hugging Face li
   assert.equal(await checkOllamaLibrary(m.body, library("", 503)), null);
   const check = await checkUpstreamMatch(m.body, { fetchImpl: library(fx.raw) });
   assert.equal(check?.match, true);
+  assert.deepEqual(check?.standing, { kind: "library" }, "no precision when the config can't be read");
+
+  // The release's precision comes from its config layer, fetched by digest and hashed: quantized or full precision.
+  for (const [fileType, origin] of [["Q4_K_M", "quantized"], ["F16", "original"]] as const) {
+    const rel = await model("llama3.2:3b", JSON.stringify({ model_format: "gguf", model_family: "llama", file_type: fileType }));
+    const signed = await signManifest(await buildOllamaManifest(rel.root, "llama3.2:3b", stranger.address, { license: "llama3.2" }), stranger);
+    const registry = (async (url: string | URL | Request) => new Response(String(url).includes("/blobs/") ? rel.configJson : rel.raw, { status: 200 })) as typeof fetch;
+    const c = await checkUpstreamMatch(signed.body, { fetchImpl: registry });
+    assert.deepEqual(c?.standing, { kind: "library", fileType });
+    assert.equal(standingText(c!.standing!), `Ollama library · ${fileType}`);
+    assert.deepEqual((["original", "quantized"] as const).filter((o) => matchesOrigin(c!.standing!, o)), [origin]);
+    // A config whose bytes aren't the ones the release names is ignored.
+    const forged = (async (url: string | URL | Request) => new Response(String(url).includes("/blobs/") ? rel.configJson.replace(fileType, "F32") : rel.raw, { status: 200 })) as typeof fetch;
+    assert.deepEqual((await checkUpstreamMatch(signed.body, { fetchImpl: forged }))?.standing, { kind: "library" });
+  }
 
   // Hugging Face: a declared upstream is checked against the listing at the signed commit, with the token sent to huggingface.co only.
   const commit = "a".repeat(40);

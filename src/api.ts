@@ -117,6 +117,8 @@ export interface EntryWitness {
    * nothing can check. null when the source names none; absent when this indexer hasn't read it.
    */
   sourceBase?: { repo: string; relation: "quantized" | "finetune" | "merge" | "adapter" | null } | null;
+  /** An Ollama library release's precision from its config layer ("Q4_K_M", "F16"). Absent when not read. */
+  sourceFileType?: string;
 }
 
 export interface CatalogEntry {

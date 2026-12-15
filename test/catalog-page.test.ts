@@ -408,7 +408,7 @@ test("catalog page: logos and whose-model labels are worked out in the page exac
   const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${BRANDS_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, modelBrand, sourceStanding, standingText, matchesOrigin })`) as {
     describe(e: unknown): { standing: { kind: string } | null; official: boolean };
     modelBrand(...names: Array<string | null>): { id: string; label: string } | null;
-    sourceStanding(up: unknown, base?: unknown): never;
+    sourceStanding(up: unknown, base?: unknown, fileType?: unknown): never;
     standingText(s: unknown): string;
     matchesOrigin(s: unknown, want: string): boolean;
   };
@@ -431,7 +431,7 @@ test("catalog page: logos and whose-model labels are worked out in the page exac
 
   // Whose model it is, and the search filter built on it.
   const hf = (repo: string) => ({ source: "huggingface" as const, repo });
-  const cases: Array<[{ source: "huggingface" | "ollama"; repo: string }, { repo: string; relation: "quantized" | "finetune" | "merge" | "adapter" | null } | null | undefined]> = [
+  const cases: Array<[{ source: "huggingface" | "ollama"; repo: string }, { repo: string; relation: "quantized" | "finetune" | "merge" | "adapter" | null } | null | undefined, string?]> = [
     [hf("Qwen/Qwen3-4B"), null],
     [hf("Qwen/Qwen3-4B"), undefined],
     [hf("Qwen/Qwen3-4B-GGUF"), { repo: "Qwen/Qwen3-4B", relation: "quantized" }],
@@ -441,11 +441,15 @@ test("catalog page: logos and whose-model labels are worked out in the page exac
     [hf("unsloth/something"), null],
     [hf("someone/their-own-model"), null],
     [{ source: "ollama", repo: "library/llama3.2" }, undefined],
+    [{ source: "ollama", repo: "library/llama3.2" }, undefined, "Q4_K_M"],
+    [{ source: "ollama", repo: "library/llama3.2" }, undefined, "F16"],
+    [{ source: "ollama", repo: "library/llama3.2" }, undefined, "BF16"],
     [{ source: "ollama", repo: "someone/llama3.2" }, undefined],
+    [{ source: "ollama", repo: "someone/llama3.2" }, undefined, "F16"],
   ];
-  for (const [up, base] of cases) {
-    const here = sourceStanding(up, base);
-    const there = base === undefined ? page.sourceStanding(up) : page.sourceStanding(up, base);
+  for (const [up, base, fileType] of cases) {
+    const here = sourceStanding(up, base, fileType);
+    const there = fileType ? page.sourceStanding(up, base, fileType) : base === undefined ? page.sourceStanding(up) : page.sourceStanding(up, base);
     assert.equal(page.standingText(there), standingText(here), `label for ${up.repo}`);
     for (const want of ["any", "original", "quantized"] as const) assert.equal(page.matchesOrigin(there, want), matchesOrigin(here, want), `${want} for ${up.repo}`);
   }
@@ -459,6 +463,11 @@ test("catalog page: logos and whose-model labels are worked out in the page exac
   assert.equal(page.standingText(page.describe(entry("huggingface:unsloth/Tiny-GGUF")).standing), "Known converter", "base model not read yet");
   assert.equal(page.standingText(page.describe(entry("huggingface:Qwen/Tiny", { sourceBase: null })).standing), "Original · Qwen");
   assert.equal(page.standingText(page.describe(entry("huggingface:Qwen/Tiny")).standing), "Lab account · Qwen");
+  // An Ollama library listing: its precision, as this indexer read it from the release's config layer.
+  assert.equal(page.standingText(page.describe(entry("ollama:library/llama3.2", { sourceFileType: "Q4_K_M" })).standing), "Ollama library · Q4_K_M");
+  assert.equal(page.matchesOrigin(page.describe(entry("ollama:library/llama3.2", { sourceFileType: "Q4_K_M" })).standing, "quantized"), true);
+  assert.equal(page.matchesOrigin(page.describe(entry("ollama:library/llama3.2", { sourceFileType: "F16" })).standing, "original"), true);
+  assert.equal(page.matchesOrigin(page.describe(entry("ollama:library/llama3.2")).standing, "original"), false, "precision not read yet");
   assert.equal(page.describe({ name: "x:1", license: "mit", manifests: [], upstreamVerified: null }).standing, null, "nothing is said of a listing that doesn't match a source");
 });
 

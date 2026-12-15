@@ -47,8 +47,9 @@ function modelBrand(...names) {
 function sourceBrandId(source) { return source === "huggingface" || source === "modelscope" || source === "ollama" ? source : null; }
 
 /** Whose model a source is: a lab's own, a variant of somebody else's (as the source states it), or neither. */
-function sourceStanding(up, base) {
-  if (up.source === "ollama") return up.repo.startsWith("library/") ? { kind: "library" } : { kind: "unofficial" };
+function isFullPrecision(ft) { return ["F32", "F16", "BF16"].includes(String(ft).toUpperCase()); }
+function sourceStanding(up, base, fileType) {
+  if (up.source === "ollama") return up.repo.startsWith("library/") ? (fileType ? { kind: "library", fileType: String(fileType) } : { kind: "library" }) : { kind: "unofficial" };
   const org = up.repo.split("/")[0] || "";
   const who = isLabOrg(org) ? "lab" : isConverterOrg(org) ? "converter" : "unknown";
   if (base && String(base.repo).split("/")[0].toLowerCase() !== org.toLowerCase()) return { kind: "variant", org, by: who, base: String(base.repo), relation: base.relation || null };
@@ -62,7 +63,10 @@ function standingLabel(s) {
   switch (s.kind) {
     case "original": return { text: "Original · " + s.org, by: null, tone: "official", note: "Published under " + s.org + "'s own account, and it names no other account's model as its base. " + NOT_FILES };
     case "lab": return { text: "Lab account · " + s.org, by: null, tone: "official", note: s.org + " is the account of the lab that makes its models. " + NOT_FILES };
-    case "library": return { text: "Ollama library", by: null, tone: "official", note: "The Ollama library's own namespace. " + NOT_FILES };
+    case "library": return {
+      text: s.fileType ? "Ollama library · " + s.fileType : "Ollama library", by: null, tone: "official",
+      note: "The Ollama library's own namespace." + (s.fileType ? (isFullPrecision(s.fileType) ? " Full precision (" + s.fileType + "), as the lab released it." : " Quantized to " + s.fileType + " by Ollama, not the lab's own weights.") : "") + " " + NOT_FILES,
+    };
     case "variant": {
       const by = s.by === "lab" ? "lab account" : s.by === "converter" ? "known converter" : "unofficial account";
       return {
@@ -76,8 +80,9 @@ function standingLabel(s) {
 }
 function standingText(s) { const l = standingLabel(s); return l.by ? l.text + " · " + l.by : l.text; }
 function matchesOrigin(s, want) {
-  if (want === "original") return !!s && (s.kind === "original" || s.kind === "lab");
-  if (want === "quantized") return !!s && (s.kind === "converter" || (s.kind === "variant" && s.relation === "quantized"));
+  const lib = s && s.kind === "library" && s.fileType ? (isFullPrecision(s.fileType) ? "full" : "quantized") : null;
+  if (want === "original") return !!s && (s.kind === "original" || s.kind === "lab" || lib === "full");
+  if (want === "quantized") return !!s && (s.kind === "converter" || (s.kind === "variant" && s.relation === "quantized") || lib === "quantized");
   return true;
 }
 `;

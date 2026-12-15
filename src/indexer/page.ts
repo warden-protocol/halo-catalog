@@ -346,7 +346,7 @@ function describe(e) {
     status = { cls: "b-ok", text: ref ? "Matches " + ref : "Matches source", title: MATCH_NOTE };
     official = officialSource(up);
     // Whose model the source is. The base model is the source's own statement, when this indexer has read it.
-    if (up) standing = sourceStanding(up, w.sourceBase);
+    if (up) standing = sourceStanding(up, w.sourceBase, w.sourceFileType);
     notes.push({ cls: "", text: MATCH_NOTE + (when ? " Checked by this indexer on " + when + "." : "") });
   } else if (w && w.state === "source-gone") {
     status = { cls: "b-warn", text: "Source no longer available" + (when ? " \u2014 matched on " + when : ""), title: "The source this listing names has been removed, renamed or made private since it was checked" };
