@@ -10,6 +10,7 @@ import {
   type ModelOnChain,
   type PointsRow,
   type SeederView,
+  type AliasView,
 } from "./api.js";
 
 /**
@@ -178,6 +179,17 @@ export class IndexerClient implements IndexerApi {
     );
   }
 
+  /** Tie the files of a torrent made elsewhere to the catalog files they hold (POST /aliases). */
+  async postAlias(torrent: Buffer) {
+    return this.all((b) =>
+      this.json<{ infohash: string; aliases: Array<{ fileIndex: number; sha256: string; state: string }> }>(b, "/aliases", {
+        method: "POST",
+        headers: { "content-type": TORRENT_CONTENT_TYPE },
+        body: new Uint8Array(torrent),
+      }),
+    );
+  }
+
   /** Public IP as each indexer sees this machine (the address other testers should dial). */
   whoami() {
     return this.all((b) => this.json<{ ip: string }>(b, "/whoami"));
@@ -306,7 +318,13 @@ export function mergeDetails(details: ModelDetail[]): ModelDetail {
   const revocations = new Map<string, SignedRevocation>();
   const seeders = new Map<string, SeederView>();
   let torrents: string[] = [];
+  const aliases = new Map<string, AliasView>();
   for (const d of details) {
+    for (const a of d.aliases ?? []) {
+      const k = `${a.infohash}:${a.fileIndex}:${a.sha256}`;
+      // Root first: the stronger reason wins.
+      if (!aliases.has(k) || a.verified === "root") aliases.set(k, { ...a });
+    }
     for (const m of d.manifests) if (!manifests.has(m.manifestHash)) manifests.set(m.manifestHash, m);
     for (const r of d.revocations ?? []) if (!revocations.has(r.manifestHash)) revocations.set(r.manifestHash, r);
     // By endpoint (newer indexers don't say whose it is); an older indexer's address is dropped.
@@ -330,6 +348,7 @@ export function mergeDetails(details: ModelDetail[]): ModelDetail {
     ...(onChain ? { onChain } : {}),
     seeders: [...seeders.values()],
     torrents,
+    ...(aliases.size ? { aliases: [...aliases.values()] } : {}),
   };
 }
 

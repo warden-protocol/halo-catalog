@@ -1,3 +1,4 @@
+import { MAX_EXTERNAL_TORRENT_BYTES } from "../external.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -181,7 +182,7 @@ function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boo
   });
 }
 
-const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/challenges?limit=", "/snapshot"];
+const API_INDEX = ["/health", "/catalog?q=", "/models/:filesId", "/files/:sha256", "/fingerprint?block=", "/torrents/:infohash", "/aliases", "/challenges?limit=", "/snapshot"];
 
 /**
  * The catalog snapshot (src/snapshot.ts): JSON lines, built once per synced block and streamed
@@ -360,7 +361,8 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   if (method === "GET" && parts[0] === "torrents" && parts.length === 2) {
     const infohash = parts[1]!.toLowerCase();
     if (!/^[0-9a-f]{40}$/.test(infohash)) throw new HttpError(400, "bad infohash");
-    const bytes = ix.db.getTorrent(infohash);
+    // A catalog torrent, else a usable alias (a torrent made elsewhere that holds a catalog file).
+    const bytes = ix.db.getTorrent(infohash) ?? ix.usableAliasTorrent(infohash);
     if (!bytes) throw new HttpError(404, "unknown torrent");
     // The name is the infohash (already checked to be 40 hex characters): nothing from a manifest reaches the header.
     return send(res, 200, bytes, TORRENT_CONTENT_TYPE, { "content-disposition": `attachment; filename="${infohash}.torrent"` });
@@ -368,6 +370,10 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
   if (method === "POST" && url.pathname === "/torrents") {
     const body = await readBody(req, MAX_TORRENT_BYTES);
     return send(res, 200, { infohash: await ix.addTorrent(body, callerIp) });
+  }
+  if (method === "POST" && url.pathname === "/aliases") {
+    const body = await readBody(req, MAX_EXTERNAL_TORRENT_BYTES);
+    return send(res, 200, await ix.addAlias(body, callerIp));
   }
   if (method === "POST" && url.pathname === "/seeds") {
     const body = await readBody(req, MAX_JSON_BYTES);

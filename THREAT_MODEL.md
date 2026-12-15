@@ -78,6 +78,7 @@ Not covered: the interface is plain HTTP, so on a network you don't trust the pa
 - **Anyone can list files they don't hold.** Hashes of public files are public. The naming rule and "Publishers disagree" limit what that buys.
 - **Vouch counts mean nothing.** They are shown, never used.
 - **Public seeder counts can be padded, at a price.** A peer only counts if it serves a random piece of the real file, and one network (/24 or /64) counts once. So padding the count means holding the file and serving it from many networks, which is what a seeder does anyway. Indexers keep only the network of these peers, never publish it, and reach them only through peer lists the DHT already makes public.
+- **Aliases are checked by sampling.** A torrent tied to a catalog file by size alone is used after three random pieces match, and is rejected at the first piece that differs. One that differs only in a few pieces can be used until a check finds them. A download from it then fails the whole-file SHA-256 check and is thrown away, so the cost is wasted bandwidth, never a wrong file. The check relies on SHA-1 piece hashes, like BitTorrent v1 itself. An alias tied by its v2 root relies on SHA-256.
 
 ## Tried and defended
 

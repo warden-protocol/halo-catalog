@@ -1,7 +1,7 @@
-import type { CatalogEntry, CatalogProof, EntryWitness, FileMatch, ManifestSummary, ModelDetail, ModelOnChain, SeederView, UpstreamState } from "../api.js";
+import type { AliasView, CatalogEntry, CatalogProof, EntryWitness, FileMatch, ManifestSummary, ModelDetail, ModelOnChain, SeederView, UpstreamState } from "../api.js";
 import { licenseTerms, sameLicense } from "../license.js";
 import { licenseIsRedistributable, upstreamOf, type SignedManifest, type SignedRevocation } from "../manifest.js";
-import type { IndexerDb, ManifestRow, SeedClaimRow } from "./db.js";
+import { ACTIVE_ALIAS_STATES, type IndexerDb, type ManifestRow, type SeedClaimRow } from "./db.js";
 
 /**
  * Read-only views over the indexer database. The indexer is a dumb, verifiable mirror: it
@@ -22,6 +22,8 @@ export interface SeedState {
   passed: Map<string, number>;
   /** infohash → networks of other BitTorrent clients whose latest piece check in the window passed. */
   publicPassed?: Map<string, Set<string>>;
+  /** sha256 → keys ("<infohash>:<file index>") of usable aliases: other torrents holding that file. */
+  aliasKeys?: Map<string, string[]>;
 }
 
 /**
@@ -52,6 +54,12 @@ export function requiredBlobs(db: IndexerDb, filesId: string): Map<string, Set<s
     s.add(r.infohash);
   }
   return bySha;
+}
+
+/** The same files, each also reachable through the other torrents that hold it (for counting public seeders only). */
+export function withAliases(blobs: Map<string, Set<string>>, aliasKeys: Map<string, string[]> | undefined): Map<string, Set<string>> {
+  if (!aliasKeys?.size) return blobs;
+  return new Map([...blobs].map(([sha, hashes]) => [sha, new Set([...hashes, ...(aliasKeys.get(sha) ?? [])])]));
 }
 
 export function coversAll(claim: SeedClaimRow, blobs: Map<string, Set<string>>): boolean {
@@ -171,7 +179,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
     ...(witness ? { witness } : {}),
     seeders,
     claimedSeeders: covering.length - seeders,
-    publicSeeders: publicSeedersOf(blobs, seeds.publicPassed),
+    publicSeeders: publicSeedersOf(withAliases(blobs, seeds.aliasKeys), seeds.publicPassed),
     manifests,
     publishersDisagree: new Set(rows.map((r) => `${r.name}\u0000${r.license}`)).size > 1,
     revoked: live.length === 0,
@@ -222,7 +230,12 @@ export function modelDetail(db: IndexerDb, filesId: string, seeds: SeedState): M
     } else byEndpoint.set(c.endpoint, { endpoint: c.endpoint, infohashes, passed });
   }
   const seeders = [...byEndpoint.values()].sort((a, b) => Number(b.passed) - Number(a.passed) || a.endpoint.localeCompare(b.endpoint));
-  return { entry, manifests, revocations, onChain: onChainFor(db, filesId), seeders, torrents: db.storedTorrents([...allHashes]) };
+  // Other torrents that hold these files: a download may fetch a file from their swarms too (checked against its SHA-256 as always).
+  const aliases: AliasView[] = db
+    .aliases(ACTIVE_ALIAS_STATES)
+    .filter((a) => blobs.has(a.sha256))
+    .map((a) => ({ sha256: a.sha256, infohash: a.infohash, fileIndex: a.file_index, verified: a.state === "root" ? "root" : "pieces" }));
+  return { entry, manifests, revocations, onChain: onChainFor(db, filesId), seeders, torrents: db.storedTorrents([...allHashes]), ...(aliases.length ? { aliases } : {}) };
 }
 
 /** Transactions, blocks and times of a model's manifests, vouches (not the publisher's own) and revocations. */

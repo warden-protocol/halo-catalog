@@ -11,12 +11,14 @@ import { latestBlock, measureBlockSeconds, readRegistryEvents, syncTarget, type 
 import { readTorrent, type TorrentInfo } from "../torrent.js";
 import { deployBlockFor } from "../deployments.js";
 import { buildSnapshot, checkSnapshotReceipts, loadSnapshot, parseSnapshot, toRegistryEvents, type ReceiptCheck, type Snapshot } from "../snapshot.js";
-import { IndexerDb, type SeedClaimRow } from "./db.js";
+import { ACTIVE_ALIAS_STATES, IndexerDb, type AliasRow, type AliasState, type SeedClaimRow } from "./db.js";
 export { HttpError } from "./errors.js";
 import { HttpError } from "./errors.js";
 import { startHttp, type RateLimits } from "./http.js";
 import { netPrefix } from "./net.js";
 import { DEFAULT_LOOKUP_TIMEOUT_MS, type PeerFinder } from "./swarm.js";
+import { checkAliasPiece, type AliasCheckFn } from "../aliascheck.js";
+import { readExternalTorrent, type ExternalFile, type ExternalTorrent } from "../external.js";
 import { SEEDER_WINDOW_SECONDS, type SeedState } from "./views.js";
 import { witnessUpstream, type FetchImpl, type WitnessResult } from "./witness.js";
 
@@ -72,6 +74,8 @@ export interface IndexerConfig {
   publicPeersPerTorrent?: number;
   /** Torrents looked up per round, the longest-unchecked first. Default 32. */
   publicTorrentsPerRound?: number;
+  /** How an alias's piece is checked (tests). Default checkAliasPiece. */
+  checkAlias?: AliasCheckFn | null;
   /** Ask Hugging Face whether the declared upstream really contains the weights. */
   hfWitness?: boolean;
   /**
@@ -128,6 +132,16 @@ const MAX_PROOFS_QUEUED = 256;
 export const MAX_TORRENT_BYTES = 4 * 1024 ** 3;
 export const PUBLIC_PEERS_PER_TORRENT = 8;
 export const PUBLIC_TORRENTS_PER_ROUND = 32;
+/** Matching pieces, from peers of the other swarm, before a same-size alias is used. */
+export const ALIAS_PASSES_TO_USE = 3;
+export const MAX_PENDING_ALIASES_PER_FILE = 16;
+export const MAX_ALIAS_TORRENT_BYTES = 512 * 1024 ** 2;
+export const MAX_ALIAS_TORRENTS = 50_000;
+
+/** How public checks of one file of an alias torrent are keyed (public_checks.infohash). */
+export function aliasKey(infohash: string, fileIndex: number): string {
+  return `${infohash}:${fileIndex}`;
+}
 /** Torrents looked up at once in a public round. */
 const PUBLIC_LOOKUPS_AT_ONCE = 4;
 /** A public peer that can't be reached is common (NAT, gone): don't wait on it as long as on a proven endpoint. */
@@ -181,6 +195,7 @@ export class Indexer {
   private lastEnrichError: string | null = null;
   /** infohash → when its swarm was last looked at (unix seconds), so every torrent gets its turn. */
   private publicScannedAt = new Map<string, number>();
+  private aliasCache = new Map<string, ExternalTorrent>();
   /** How the last sync picked its newest block ("safe", "finalized", "latest", or "time-margin" when the RPC has no such tag). */
   finalityVia: Finality | "time-margin" | null = null;
   /** Seconds per block, measured from recent block timestamps (null until measured). */
@@ -666,7 +681,9 @@ export class Indexer {
 
   seedState(): SeedState {
     const since = this.now() - SEEDER_WINDOW_SECONDS;
-    return { proven: this.liveClaims(), passed: this.db.passedSince(since), publicPassed: this.db.publicPassedSince(since) };
+    const aliasKeys = new Map<string, string[]>();
+    for (const a of this.db.aliases(ACTIVE_ALIAS_STATES)) aliasKeys.set(a.sha256, [...(aliasKeys.get(a.sha256) ?? []), aliasKey(a.infohash, a.file_index)]);
+    return { proven: this.liveClaims(), passed: this.db.passedSince(since), publicPassed: this.db.publicPassedSince(since), aliasKeys };
   }
 
   /**
@@ -839,12 +856,14 @@ export class Indexer {
   // ---- public seeders ---------------------------------------------------------------
 
   /**
-   * Check other BitTorrent clients in each torrent's swarm: anyone who holds the same file and
-   * announced it on the DHT, with or without this project's app. A peer counts as a public
-   * seeder when it says it has every piece and serves a random one that matches the torrent.
-   * Only torrents whose .torrent this indexer holds are checked (other clients can't prove a
-   * piece against the manifest's root). Hosts that are proven Halo seeders are left out, so no
-   * one is counted twice. Nothing about these peers is published but counts per network.
+   * Check other BitTorrent clients: anyone who holds a catalog file and announced it on the DHT,
+   * with or without this project's app, in the catalog torrent's own swarm or in the swarm of a
+   * torrent made elsewhere that holds the same file (an alias). A peer counts as a public seeder
+   * when it says it has the whole file and serves a random piece that matches the catalog
+   * torrent. Only files whose .torrent this indexer holds are checked. Hosts that are proven Halo
+   * seeders are left out, so no one is counted twice. Nothing about these peers is published but
+   * counts per network. Alias checks also decide the alias: three matching pieces make a
+   * same-size alias usable, one piece that provably differs rejects it for good.
    */
   async publicRound(): Promise<void> {
     const fn = this.config.challenge;
@@ -862,21 +881,20 @@ export class Indexer {
         /* not an endpoint */
       }
     }
-    const standing = this.db.storedTorrents([...this.db.standingInfohashes()]);
-    const standingSet = new Set(standing);
-    for (const h of this.publicScannedAt.keys()) if (!standingSet.has(h)) this.publicScannedAt.delete(h);
-    const turn = standing
-      .sort((a, b) => (this.publicScannedAt.get(a) ?? 0) - (this.publicScannedAt.get(b) ?? 0))
+    const ours = this.db.storedTorrents([...this.db.standingInfohashes()]);
+    const external = [...new Set(this.db.aliases(["root", "pending", "sampled"]).map((a) => a.infohash))];
+    const all = [...ours.map((h) => ({ kind: "ours" as const, infohash: h })), ...external.map((h) => ({ kind: "alias" as const, infohash: h }))];
+    const keep = new Set(all.map((t) => t.infohash));
+    for (const h of this.publicScannedAt.keys()) if (!keep.has(h)) this.publicScannedAt.delete(h);
+    const turn = all
+      .sort((a, b) => (this.publicScannedAt.get(a.infohash) ?? 0) - (this.publicScannedAt.get(b.infohash) ?? 0))
       .slice(0, this.config.publicTorrentsPerRound ?? PUBLIC_TORRENTS_PER_ROUND);
     const perTorrent = this.config.publicPeersPerTorrent ?? PUBLIC_PEERS_PER_TORRENT;
     const timeoutMs = Math.min(this.config.challengeTimeoutMs ?? PUBLIC_CHALLENGE_TIMEOUT_MS, PUBLIC_CHALLENGE_TIMEOUT_MS);
 
-    const one = async (infohash: string) => {
-      this.publicScannedAt.set(infohash, now);
-      const info = await this.torrentInfo(infohash).catch(() => undefined);
-      if (!info?.pieces.length) return;
+    /** Peers of a swarm worth checking: one at random per network, at most perTorrent networks, in random order. */
+    const sample = async (infohash: string): Promise<Array<{ net: string; endpoint: string }>> => {
       const found = await finder.find(infohash, { max: 200, timeoutMs: DEFAULT_LOOKUP_TIMEOUT_MS }).catch(() => [] as string[]);
-      // One peer per network, chosen at random: a hundred ports on one connection are one seeder.
       const byNet = new Map<string, string[]>();
       for (const endpoint of found) {
         let host: string;
@@ -899,10 +917,18 @@ export class Indexer {
         const j = randomInt(i + 1);
         [nets[i], nets[j]] = [nets[j]!, nets[i]!];
       }
+      return nets.slice(0, perTorrent).map((net) => {
+        const list = byNet.get(net)!;
+        return { net, endpoint: list[randomInt(list.length)]! };
+      });
+    };
+
+    const checkOurs = async (infohash: string) => {
+      const info = await this.torrentInfo(infohash).catch(() => undefined);
+      if (!info?.pieces.length) return;
+      const peers = await sample(infohash);
       await Promise.all(
-        nets.slice(0, perTorrent).map(async (net) => {
-          const list = byNet.get(net)!;
-          const endpoint = list[randomInt(list.length)]!;
+        peers.map(async ({ net, endpoint }) => {
           let ok = false;
           try {
             ok = (await fn({ endpoint, info, pieceIndex: randomInt(info.pieces.length), timeoutMs, complete: true })).ok;
@@ -914,12 +940,136 @@ export class Indexer {
       );
     };
 
+    const checkAlias = async (infohash: string) => {
+      const ext = await this.aliasTorrentInfo(infohash);
+      if (!ext) return;
+      // Each file of the other torrent this indexer can check: against the catalog file's own torrent.
+      const targets: Array<{ alias: AliasRow; file: ExternalFile; ours: TorrentInfo }> = [];
+      for (const alias of this.db.aliases(["root", "pending", "sampled"]).filter((a) => a.infohash === infohash)) {
+        const file = ext.files[alias.file_index];
+        const ourInfohashes = this.db.standingTorrentFiles().filter((r) => r.sha256 === alias.sha256).map((r) => r.infohash);
+        const held = this.db.storedTorrents(ourInfohashes)[0];
+        const ours = held ? await this.torrentInfo(held).catch(() => undefined) : undefined;
+        if (file && ours && ours.length === file.length) targets.push({ alias, file, ours });
+      }
+      if (!targets.length) return;
+      const check = this.config.checkAlias ?? checkAliasPiece;
+      const peers = await sample(infohash);
+      await Promise.all(
+        peers.map(async ({ net, endpoint }) => {
+          for (const { alias, file, ours } of targets) {
+            const key = aliasKey(alias.infohash, alias.file_index);
+            const r = await check({ endpoint, ext, file, ours, ourPiece: randomInt(ours.pieces.length), timeoutMs, complete: true }).catch((err: Error) => ({ outcome: "fail" as const, error: err.message }));
+            const current = this.db.getAlias(alias.infohash, alias.file_index, alias.sha256);
+            if (!current || current.state === "rejected") continue;
+            if (r.outcome === "mismatch") {
+              this.db.setAliasState(alias.infohash, alias.file_index, alias.sha256, "rejected");
+              this.log(`alias rejected: file ${alias.file_index} of ${alias.infohash} is not ${alias.sha256} (${r.error ?? "a piece differs"})`);
+              continue;
+            }
+            this.db.insertPublicCheck(key, net, r.outcome === "match", this.now());
+            if (r.outcome === "match") {
+              const passes = this.db.addAliasPass(alias.infohash, alias.file_index, alias.sha256);
+              if (current.state === "pending" && passes >= ALIAS_PASSES_TO_USE) this.db.setAliasState(alias.infohash, alias.file_index, alias.sha256, "sampled");
+            }
+          }
+        }),
+      );
+    };
+
     const queue = [...turn];
     await Promise.all(
       Array.from({ length: Math.min(PUBLIC_LOOKUPS_AT_ONCE, queue.length) }, async () => {
-        for (let h = queue.shift(); h; h = queue.shift()) await one(h).catch((err) => this.log(`public peers of ${h}: ${(err as Error).message}`));
+        for (let t = queue.shift(); t; t = queue.shift()) {
+          this.publicScannedAt.set(t.infohash, now);
+          await (t.kind === "ours" ? checkOurs(t.infohash) : checkAlias(t.infohash)).catch((err) => this.log(`public peers of ${t!.infohash}: ${(err as Error).message}`));
+        }
       }),
     );
+  }
+
+  // ---- aliases ------------------------------------------------------------------------
+
+  /** A stored alias torrent, read (cached). */
+  async aliasTorrentInfo(infohash: string): Promise<ExternalTorrent | undefined> {
+    const cached = this.aliasCache.get(infohash);
+    if (cached) return cached;
+    const bytes = this.db.getAliasTorrent(infohash);
+    if (!bytes) return undefined;
+    const ext = await readExternalTorrent(bytes).catch(() => undefined);
+    if (ext) this.aliasCache.set(infohash, ext);
+    return ext;
+  }
+
+  /** The .torrent of an alias that downloads may use (root or sampled), for GET /torrents/:infohash. */
+  usableAliasTorrent(infohash: string): Buffer | undefined {
+    if (!this.db.aliases(ACTIVE_ALIAS_STATES).some((a) => a.infohash === infohash)) return undefined;
+    return this.db.getAliasTorrent(infohash);
+  }
+
+  /**
+   * Take a torrent made elsewhere and tie each of its files to the catalog file it holds. Anyone
+   * may post one: nothing is believed on their word. A file whose v2 pieces root is a catalog
+   * file's is that file ("root"). A file of the same size as a catalog file is only a candidate
+   * ("pending") until its pieces are checked against the catalog torrent in the public rounds;
+   * that needs the catalog torrent's .torrent here. Returns what became of each match.
+   */
+  async addAlias(bytes: Buffer, ip: string | null = null): Promise<{ infohash: string; aliases: Array<{ fileIndex: number; sha256: string; state: AliasState }> }> {
+    let ext: ExternalTorrent;
+    try {
+      ext = await readExternalTorrent(bytes);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    const files = this.db.standingTorrentFiles();
+    if (files.some((f) => f.infohash === ext.infohash)) throw new HttpError(400, "that is a catalog torrent already");
+    const bySize = new Map<number, Array<{ infohash: string; sha256: string }>>();
+    for (const f of files) {
+      const list = bySize.get(f.size) ?? [];
+      list.push(f);
+      bySize.set(f.size, list);
+    }
+    const now = this.now();
+    const found: Array<{ fileIndex: number; sha256: string; state: AliasState }> = [];
+    for (const file of ext.files) {
+      if (file.pad || file.length === 0) continue;
+      const candidates = bySize.get(file.length) ?? [];
+      for (const sha256 of new Set(candidates.map((c) => c.sha256))) {
+        const existing = this.db.getAlias(ext.infohash, file.index, sha256);
+        if (existing) {
+          found.push({ fileIndex: file.index, sha256, state: existing.state });
+          continue;
+        }
+        const ourHashes = candidates.filter((c) => c.sha256 === sha256).map((c) => c.infohash);
+        const root = file.piecesRoot && ourHashes.some((h) => this.db.rootRef(h)?.pieces_root === file.piecesRoot);
+        if (root) {
+          found.push({ fileIndex: file.index, sha256, state: "root" });
+          continue;
+        }
+        // Different roots: provably different bytes.
+        if (file.piecesRoot && ourHashes.some((h) => !!this.db.rootRef(h)?.pieces_root)) continue;
+        if (!this.db.storedTorrents(ourHashes).length) continue; // nothing to check its pieces against
+        if (this.db.aliasesForSha(sha256).filter((a) => a.state === "pending").length >= MAX_PENDING_ALIASES_PER_FILE) continue;
+        found.push({ fileIndex: file.index, sha256, state: "pending" });
+      }
+    }
+    const fresh = found.filter((f) => !this.db.getAlias(ext.infohash, f.fileIndex, f.sha256));
+    if (!found.length) throw new HttpError(400, "no file in this torrent can be tied to a catalog file (same size, and a .torrent or pieces root to check it against)");
+    if (fresh.length && !this.db.getAliasTorrent(ext.infohash)) {
+      if (ip) {
+        const day = Math.floor(now / 86400);
+        const used = this.torrentUploads.get(ip);
+        const sofar = used && used.day === day ? used.bytes : 0;
+        if (sofar + bytes.length > (this.config.maxTorrentBytesPerIp ?? MAX_TORRENT_BYTES_PER_IP)) throw new HttpError(429, "too many torrents uploaded from this address today");
+        if (this.torrentUploads.size > 50_000) this.torrentUploads.clear();
+        this.torrentUploads.set(ip, { day, bytes: sofar + bytes.length });
+      }
+      const usage = this.db.aliasTorrentUsage();
+      if (usage.bytes + bytes.length > MAX_ALIAS_TORRENT_BYTES || usage.count + 1 > MAX_ALIAS_TORRENTS) throw new HttpError(507, "this indexer's alias store is full");
+      this.db.putAliasTorrent(ext.infohash, bytes, now);
+    }
+    for (const f of fresh) this.db.insertAlias(ext.infohash, f.fileIndex, f.sha256, f.state, now);
+    return { infohash: ext.infohash, aliases: found };
   }
 }
 

@@ -89,6 +89,26 @@ CREATE TABLE IF NOT EXISTS public_checks (
 );
 CREATE INDEX IF NOT EXISTS public_checks_at ON public_checks(at);
 
+-- Torrents made elsewhere that hold a catalog file (aliases). One row per (torrent, file,
+-- catalog file). state: "root" (its v2 pieces root is the catalog file's), "pending" (same
+-- size, not checked enough yet), "sampled" (pieces checked against the catalog torrent),
+-- "rejected" (a piece provably differs; kept so it isn't taken again).
+CREATE TABLE IF NOT EXISTS aliases (
+  infohash TEXT NOT NULL,
+  file_index INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  state TEXT NOT NULL,
+  passes INTEGER NOT NULL DEFAULT 0,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (infohash, file_index, sha256)
+);
+CREATE INDEX IF NOT EXISTS aliases_sha ON aliases(sha256);
+CREATE TABLE IF NOT EXISTS alias_torrents (
+  infohash TEXT PRIMARY KEY,
+  bytes BLOB NOT NULL,
+  added_at INTEGER NOT NULL
+);
+
 -- Signed revocations (kind "revoke"). Applied at read time, and only to manifests whose
 -- publisher is the revocation's signer.
 CREATE TABLE IF NOT EXISTS revocations (
@@ -228,6 +248,20 @@ export interface TorrentRefRow {
   infohash_v2?: string | null;
   pieces_root?: string | null;
 }
+
+export type AliasState = "root" | "pending" | "sampled" | "rejected";
+
+export interface AliasRow {
+  infohash: string;
+  file_index: number;
+  sha256: string;
+  state: AliasState;
+  passes: number;
+  added_at: number;
+}
+
+/** Aliases that downloads may use and public seeders are counted through. */
+export const ACTIVE_ALIAS_STATES: readonly AliasState[] = ["root", "sampled"];
 
 export interface SeedClaimRow {
   address: string;
@@ -796,6 +830,56 @@ export class IndexerDb {
     const out = new Map<string, number>();
     for (const r of rows) if (r.ok === 1) out.set(`${r.address}|${r.endpoint}`, r.at);
     return out;
+  }
+
+  // ---- aliases ----
+
+  /** Every (size, sha256, infohash) a standing manifest names a torrent for. */
+  standingTorrentFiles(): Array<{ infohash: string; sha256: string; size: number }> {
+    const live = this.standingInfohashes();
+    return (this.db.prepare("SELECT DISTINCT infohash, sha256, size FROM torrent_refs").all() as Array<{ infohash: string; sha256: string; size: number }>).filter((r) => live.has(r.infohash));
+  }
+
+  putAliasTorrent(infohash: string, bytes: Buffer, now: number): void {
+    this.db.prepare("INSERT OR IGNORE INTO alias_torrents (infohash, bytes, added_at) VALUES (?, ?, ?)").run(infohash, bytes, now);
+  }
+
+  getAliasTorrent(infohash: string): Buffer | undefined {
+    const row = this.db.prepare("SELECT bytes FROM alias_torrents WHERE infohash = ?").get(infohash) as { bytes: Uint8Array } | undefined;
+    return row ? Buffer.from(row.bytes) : undefined;
+  }
+
+  aliasTorrentUsage(): { count: number; bytes: number } {
+    const r = this.db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(bytes)), 0) AS b FROM alias_torrents").get() as { n: number; b: number };
+    return { count: Number(r.n), bytes: Number(r.b) };
+  }
+
+  getAlias(infohash: string, fileIndex: number, sha256: string): AliasRow | undefined {
+    return this.db.prepare("SELECT * FROM aliases WHERE infohash = ? AND file_index = ? AND sha256 = ?").get(infohash, fileIndex, sha256) as AliasRow | undefined;
+  }
+
+  insertAlias(infohash: string, fileIndex: number, sha256: string, state: AliasState, now: number): void {
+    this.db.prepare("INSERT OR IGNORE INTO aliases (infohash, file_index, sha256, state, passes, added_at) VALUES (?, ?, ?, ?, 0, ?)").run(infohash, fileIndex, sha256, state, now);
+  }
+
+  /** Aliases in these states (all states when none are given). */
+  aliases(states?: readonly AliasState[]): AliasRow[] {
+    const rows = this.db.prepare("SELECT * FROM aliases ORDER BY added_at, infohash, file_index").all() as unknown as AliasRow[];
+    return states ? rows.filter((r) => states.includes(r.state)) : rows;
+  }
+
+  aliasesForSha(sha256: string): AliasRow[] {
+    return this.db.prepare("SELECT * FROM aliases WHERE sha256 = ? ORDER BY added_at, infohash, file_index").all(sha256) as unknown as AliasRow[];
+  }
+
+  setAliasState(infohash: string, fileIndex: number, sha256: string, state: AliasState): void {
+    this.db.prepare("UPDATE aliases SET state = ? WHERE infohash = ? AND file_index = ? AND sha256 = ?").run(state, infohash, fileIndex, sha256);
+  }
+
+  /** Count one more matching piece; returns the new count. */
+  addAliasPass(infohash: string, fileIndex: number, sha256: string): number {
+    this.db.prepare("UPDATE aliases SET passes = passes + 1 WHERE infohash = ? AND file_index = ? AND sha256 = ?").run(infohash, fileIndex, sha256);
+    return this.getAlias(infohash, fileIndex, sha256)?.passes ?? 0;
   }
 
   insertPublicCheck(infohash: string, net: string, ok: boolean, at: number): void {

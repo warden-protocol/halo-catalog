@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -6,6 +6,7 @@ import type { CatalogEntry, ModelDetail } from "../api.js";
 import { IndexerClient, offlineIndexer, type IndexerApi } from "../client.js";
 import { assess, attestersByHash, canonicalManifest, checkUpstreamMatch, describeAssessment, parseTrustedList, upstreamManifest, rankEntries, trustMap, unverifiedExplanation, verifiedSet, type Assessment, type TrustMap } from "../trust.js";
 import { createEngine, listFlag, WebTorrentEngine, type TorrentEngine } from "../engine/index.js";
+import type { DownloadOptions } from "../engine/types.js";
 import { sha256File } from "../hash.js";
 import { downloadVerified } from "../download.js";
 import { guessLfs, hfHubCache, hfRepoFolderName, installIntoHfCache } from "../hfcache.js";
@@ -178,7 +179,8 @@ export class PeersStalledError extends Error {}
  */
 export async function peerDownload(
   engine: TorrentEngine,
-  source: Buffer | { name: string; length: number },
+  /** The .torrent, the file to ask peers for by infohash, or a download to run (another torrent's file). */
+  source: Buffer | { name: string; length: number } | ((o: DownloadOptions) => Promise<void>),
   infohash: string,
   dir: string,
   timeoutMs: number,
@@ -189,7 +191,9 @@ export async function peerDownload(
   let last = Date.now();
   let timer: NodeJS.Timeout | undefined;
   const o = { timeoutMs, onProgress: () => (last = Date.now()) };
-  const download: Promise<void> = Buffer.isBuffer(source)
+  const download: Promise<void> = typeof source === "function"
+    ? source(o)
+    : Buffer.isBuffer(source)
     ? engine.download(source, dir, o)
     : engine instanceof WebTorrentEngine
       ? engine.downloadByInfohash(infohash, source, dir, o)
@@ -299,8 +303,12 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
 
   const dhtOn = opts.engine instanceof WebTorrentEngine ? opts.engine.dhtEnabled : true;
   const staticPeers = opts.engine instanceof WebTorrentEngine ? opts.engine.knownPeers : 1;
-  /** Other BitTorrent clients passed a check on every file lately: the DHT will find someone. */
-  const publicLive = dhtOn && (entry.publicSeeders ?? 0) > 0;
+  /**
+   * Other BitTorrent clients passed a check on every file lately: the DHT will find someone. Not
+   * said of a file that other torrents also hold: those clients may be in that torrent's swarm
+   * instead, so this one gets the short wait and the other torrent is tried next.
+   */
+  const publicLive = (f: ManifestFile) => dhtOn && (entry.publicSeeders ?? 0) > 0 && !(detail.aliases ?? []).some((a) => a.sha256 === f.sha256);
   const seedersOf = (f: ManifestFile) => (f.torrent ? detail.seeders.filter((s) => s.infohashes.includes(f.torrent!.infohash)) : []);
   /** Set once peers have sent nothing for a whole stall: the rest of the model goes straight to the upstream. */
   let peersStalled = false;
@@ -317,6 +325,38 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
     return b.kind === "ollama" && up && up.source !== "ollama"
       ? `${f.path} isn't a file of ${src.label}: Ollama made it when the model was installed there, so this listing can only come from people sharing it, and ${who}. Nothing was installed.`
       : `${f.path} isn't a file of ${src.label}, so it can only come from people sharing it, and ${who}. Nothing was installed.`;
+  };
+  /**
+   * Fetch a file from the swarm of another torrent that holds it (an alias the indexer checked),
+   * into `staged`. True when it arrived and matches the signed SHA-256. Needs the built-in engine
+   * and the DHT (the only way to find that swarm's peers).
+   */
+  const fromAliases = async (f: ManifestFile, staged: string): Promise<boolean> => {
+    const aliases = (detail.aliases ?? []).filter((a) => a.sha256 === f.sha256).slice(0, 3);
+    const engine = opts.engine;
+    if (!aliases.length || !(engine instanceof WebTorrentEngine) || (!dhtOn && staticPeers === 0)) return false;
+    for (const a of aliases) {
+      const buf = await opts.indexer.torrent(a.infohash).catch(() => null);
+      if (!buf) continue;
+      const work = await mkdtemp(join(staging, ".other-"));
+      try {
+        log(`  fetching ${f.path} from another torrent that holds the same file (${a.infohash})`);
+        let landed = "";
+        const run = (o: DownloadOptions) => engine.downloadFileOf(buf, a.fileIndex, f.size, work, o).then((p) => void (landed = p));
+        await peerDownload(engine, run, a.infohash, work, opts.timeoutMs ?? 30 * 60 * 1000, opts.stallMs ?? 120_000, opts.signal);
+        await rename(landed, staged);
+        if ((await verifiedCopy(b.kind, staged, f)) === true) return true;
+        await unlink(staged).catch(() => undefined);
+        log(`  the other torrent's copy of ${f.path} does not match the signed sha256 (deleted it)`);
+      } catch (err) {
+        if (opts.signal?.aborted) throw err;
+        log(`  the other torrent failed for ${f.path}: ${(err as Error).message}`);
+      } finally {
+        await engine.remove(a.infohash).catch(() => undefined);
+        await rm(work, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+    return false;
   };
   /** After a stall: stop now if a file that is still needed has neither a live seeder nor a copy at the upstream. */
   const checkReachable = async (stalledFile: ManifestFile): Promise<void> => {
@@ -429,14 +469,14 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       }
       throw new Error(`no indexer serves the .torrent for ${f.torrent.infohash}`);
     }
-    const live = seeders.some(isLive) || staticPeers > 0 || publicLive;
+    const live = seeders.some(isLive) || staticPeers > 0 || publicLive(f);
     // Without the .torrent (indexers offline), the built-in engine gets its metadata from peers.
     if (byInfohash) log(`  no indexer serves the .torrent for ${f.path}; asking ${dhtOn ? "peers on the DHT" : live ? "the peers it knows" : "peers on this network"}`);
     const checked = buf ? await checkTorrent(buf, f) : f.torrent.infohash;
     if (opts.engine instanceof WebTorrentEngine) {
       for (const s of seeders) opts.engine.addPeer(s.endpoint);
     }
-    log(`  fetching ${f.path} (${f.size} bytes)${seeders.length ? (live ? "" : " (its seeders haven't passed a check lately)") : publicLive ? " (from other BitTorrent clients)" : " (nobody claims to share it right now)"}`);
+    log(`  fetching ${f.path} (${f.size} bytes)${seeders.length ? (live ? "" : " (its seeders haven't passed a check lately)") : publicLive(f) ? " (from other BitTorrent clients)" : " (nobody claims to share it right now)"}`);
     const staged = join(staging, `sha256-${f.sha256}`);
     const stallMs = peerStallMs({ live, mayUpstream, byInfohash, dhtOn, stallMs: opts.stallMs });
     let failure: string | null = null;
@@ -459,9 +499,15 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       if (stalled) {
         peersStalled = true;
         await unlink(staged).catch(() => undefined);
-        // Before fetching anything big from the upstream: can every file still missing come from somewhere?
-        await checkReachable(f);
       }
+      // Another torrent that holds the same file (an alias): its swarm may have what this one lacks.
+      if (await fromAliases(f, staged)) {
+        sources.set(digest, staged);
+        downloaded.push(f.sha256);
+        continue;
+      }
+      // Before fetching anything big from the upstream: can every file still missing come from somewhere?
+      if (stalled) await checkReachable(f);
       const path = mayUpstream ? await fetchUpstream(f, failure) : null;
       if (!path) {
         if (stalled) throw new Error(await nobodyHasIt(f, live));

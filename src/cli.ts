@@ -66,6 +66,9 @@ Commands:
   find <file|sha256> [--indexer <url>] [--trusted <0xaddr[:label],...>]
                                         Which shared models contain this file, and whether it is identical
                                         to the source a listing names (checked from here against that source)
+  alias <file.torrent> [...] [--indexer <url>]
+                                        Tell indexers about a torrent made elsewhere that holds catalog files
+                                        (same bytes, another swarm). They check it before anyone uses it
   indexer --rpc <url> --registry <addr> [--from-block N] [--db file] [--port P] [--hf-witness]
                                         Run an indexer (anyone can; they all rebuild from the chain). It starts
                                         at the registry's deploy block unless --from-block says otherwise;
@@ -283,6 +286,28 @@ async function main(argv: string[]): Promise<number> {
       console.log(`revocation ${signed.manifestHash}`);
       console.log(await publishManifest(values.registry, signer, signed));
       return 0;
+    }
+    case "alias": {
+      if (!positionals.length) throw new Error("usage: alias <file.torrent> [...] [--indexer <url>]");
+      const urls = listFlag(values.indexer);
+      const indexer = new IndexerClient(urls.length ? urls : undefined);
+      let anyTaken = false;
+      for (const file of positionals) {
+        const buf = await readFile(file);
+        for (const r of await indexer.postAlias(buf)) {
+          if (!r.ok || !r.value) {
+            console.log(`${file}: ${r.url}: ${r.error ?? "no answer"}`);
+            continue;
+          }
+          anyTaken = true;
+          console.log(`${file}: ${r.url}: ${r.value.infohash}`);
+          for (const a of r.value.aliases) {
+            const what = a.state === "root" ? "same SHA-256 tree" : a.state === "sampled" ? "pieces checked" : a.state === "pending" ? "same size, pieces to be checked" : "rejected (different bytes)";
+            console.log(`  file ${a.fileIndex} → sha256 ${a.sha256}: ${what}`);
+          }
+        }
+      }
+      return anyTaken ? 0 : 1;
     }
     case "find": {
       const what = positionals[0];
