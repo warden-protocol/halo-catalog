@@ -124,7 +124,8 @@ export interface SafetensorsHeader {
 
 /**
  * Check a safetensors header: 8-byte little-endian length N, then N bytes of JSON (an object
- * of tensors {dtype, shape, data_offsets} plus an optional "__metadata__" string map). The
+ * of tensors {dtype, shape, data_offsets} plus an optional "__metadata__" string map, which
+ * some exporters write as null; the reference reader takes that as no metadata). The
  * tensor data must fit in the file. `head` holds at least the first 8 + N bytes.
  */
 export function parseSafetensorsHeader(head: Buffer, fileSize: number): SafetensorsHeader {
@@ -148,6 +149,7 @@ export function parseSafetensorsHeader(head: Buffer, fileSize: number): Safetens
   let metadata: Record<string, string> | null = null;
   for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
     if (k === "__metadata__") {
+      if (v === null) continue;
       if (!v || typeof v !== "object" || Array.isArray(v) || Object.values(v).some((x) => typeof x !== "string")) throw new Error("safetensors metadata must be a string map");
       metadata = v as Record<string, string>;
       continue;

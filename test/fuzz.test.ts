@@ -148,6 +148,11 @@ function expectCleanSafetensors(buf: Buffer, label: string): void {
 test("fuzz safetensors: hostile headers are refused, valid ones accepted", async () => {
   const ok = st(JSON.stringify({ w: { dtype: "F16", shape: [2, 2], data_offsets: [0, 8] }, __metadata__: { format: "pt" } }), 8);
   assert.equal(parseSafetensorsHeader(ok, ok.length).tensors, 1);
+  // Some exporters write "__metadata__": null; the reference reader accepts it as no metadata.
+  const nullMeta = st(JSON.stringify({ __metadata__: null, w: { dtype: "F32", shape: [1, 2], data_offsets: [0, 8] } }), 8);
+  const nh = parseSafetensorsHeader(nullMeta, nullMeta.length);
+  assert.equal(nh.tensors, 1);
+  assert.equal(nh.metadata, null);
   const cases: Array<[string, Buffer]> = [
     ["empty", Buffer.alloc(0)],
     ["length only", u64(2n)],
@@ -160,6 +165,7 @@ test("fuzz safetensors: hostile headers are refused, valid ones accepted", async
     ["reversed offsets", st(JSON.stringify({ w: { dtype: "F16", shape: [1], data_offsets: [4, 2] } }), 4)],
     ["unsafe integers", st(JSON.stringify({ w: { dtype: "F16", shape: [1e300], data_offsets: [0, 2] } }), 4)],
     ["metadata not strings", st(JSON.stringify({ __metadata__: { a: 1 } }))],
+    ["metadata a string", st(JSON.stringify({ __metadata__: "pt" }))],
     ["proto key", st('{"__proto__": {"dtype":"F16","shape":[1],"data_offsets":[0,2]}}', 2)],
     ["deep json", st("[".repeat(5000) + "]".repeat(5000))],
   ];
