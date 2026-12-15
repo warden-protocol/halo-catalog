@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { challengePiece } from "../challenge.js";
 import { proveEndpoint } from "../proof.js";
 import { startIndexer, type IndexerConfig } from "../indexer/index.js";
+import { dhtPeerFinder } from "../indexer/swarm.js";
 import type { Finality } from "../registry.js";
 
 const USAGE = `halo-share indexer --rpc <url> --registry <address> [options]
@@ -29,6 +30,11 @@ Options:
   --poll <ms>                 Chain poll interval (default 4000)
   --hf-witness                Check declared Hugging Face upstreams
   --challenge-interval <ms>   Piece challenge interval, 0 disables (default 300000)
+  --no-public-seeders         Don't look for other BitTorrent clients seeding the catalog's files.
+                              By default the indexer joins the mainline DHT (UDP), finds the peers
+                              of each torrent it holds, and counts those that pass the same piece
+                              check as public seeders. Only counts are published.
+  --dht-port <n>              UDP port of that DHT node (default: any free port)
   --finality <tag>            Read up to the chain's "safe" block (default), its "finalized" block, or
                               "latest" (the head; local chains only). If the RPC doesn't serve the tag,
                               the indexer stays about a minute of blocks behind the head instead.
@@ -48,7 +54,7 @@ Options:
 
 Every option can also be set by a variable, and the flag wins: HALO_MODELS_RPC, HALO_MODELS_REGISTRY,
 HALO_INDEXER_FROM_BLOCK, _SNAPSHOT, _SNAPSHOT_PEERS (comma-separated), _SNAPSHOT_SKIP_RECEIPTS, _DB,
-_PORT, _HOST, _POLL, _HF_WITNESS, _CHALLENGE_INTERVAL, _FINALITY, _CONFIRMATIONS,
+_PORT, _HOST, _POLL, _HF_WITNESS, _CHALLENGE_INTERVAL, _PUBLIC_SEEDERS, _DHT_PORT, _FINALITY, _CONFIRMATIONS,
 _ALLOW_PRIVATE_ENDPOINTS, _PROXY_SECRET, _PROXY_SECRET_FILE, _TRUST_PROXY_HEADERS. On/off ones take 1 or 0.
 `;
 
@@ -68,7 +74,7 @@ function flag(value: string | undefined, name: string): boolean {
 type Env = Record<string, string | undefined>;
 
 /** What the indexer is started with, minus the functions and the log. */
-export type IndexerSettings = Omit<IndexerConfig, "challenge" | "prove" | "log"> & { challengeIntervalMs: number };
+export type IndexerSettings = Omit<IndexerConfig, "challenge" | "prove" | "log" | "findPeers"> & { challengeIntervalMs: number; publicSeeders: boolean; dhtPort?: number };
 
 /**
  * Read the command line and the environment. A flag wins over its variable, so one image or one
@@ -91,6 +97,8 @@ export function indexerSettings(args: string[], env: Env = process.env): Indexer
       poll: { type: "string" },
       "hf-witness": { type: "boolean" },
       "challenge-interval": { type: "string" },
+      "no-public-seeders": { type: "boolean" },
+      "dht-port": { type: "string" },
       confirmations: { type: "string" },
       finality: { type: "string" },
       "allow-private-endpoints": { type: "boolean" },
@@ -124,6 +132,8 @@ export function indexerSettings(args: string[], env: Env = process.env): Indexer
     pollMs: int(values.poll ?? set(env.HALO_INDEXER_POLL), "--poll", 4000),
     hfWitness: values["hf-witness"] ?? flag(env.HALO_INDEXER_HF_WITNESS, "HALO_INDEXER_HF_WITNESS"),
     challengeIntervalMs: int(values["challenge-interval"] ?? set(env.HALO_INDEXER_CHALLENGE_INTERVAL), "--challenge-interval", 300_000),
+    publicSeeders: values["no-public-seeders"] ? false : set(env.HALO_INDEXER_PUBLIC_SEEDERS) === undefined ? true : flag(env.HALO_INDEXER_PUBLIC_SEEDERS, "HALO_INDEXER_PUBLIC_SEEDERS"),
+    ...(values["dht-port"] ?? set(env.HALO_INDEXER_DHT_PORT) ? { dhtPort: int(values["dht-port"] ?? set(env.HALO_INDEXER_DHT_PORT), "--dht-port", 0) } : {}),
     confirmations: int(values.confirmations ?? set(env.HALO_INDEXER_CONFIRMATIONS), "--confirmations", 10),
     finality,
     allowPrivateEndpoints: values["allow-private-endpoints"] ?? flag(env.HALO_INDEXER_ALLOW_PRIVATE_ENDPOINTS, "HALO_INDEXER_ALLOW_PRIVATE_ENDPOINTS"),
@@ -143,13 +153,17 @@ export async function cmdIndexer(args: string[]): Promise<number> {
     console.error(USAGE);
     return 2;
   }
-  const { registry } = settings;
+  const { registry, publicSeeders, dhtPort, ...rest } = settings;
+  const log = (m: string) => console.error(`${new Date().toISOString()} [indexer] ${m}`);
+  const challenges = settings.challengeIntervalMs > 0;
   const ix = await startIndexer({
-    ...settings,
-    challenge: settings.challengeIntervalMs > 0 ? challengePiece : null,
+    ...rest,
+    registry,
+    challenge: challenges ? challengePiece : null,
+    findPeers: challenges && publicSeeders ? dhtPeerFinder({ port: dhtPort, log }) : null,
     prove: proveEndpoint,
     // Sync and challenge failures go to stderr with a timestamp, so a rate-limited RPC is visible.
-    log: (m) => console.error(`${new Date().toISOString()} [indexer] ${m}`),
+    log,
   });
   console.log(`indexer listening on ${ix.url} (registry ${registry})`);
 

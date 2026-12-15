@@ -257,6 +257,7 @@ export function mergeCatalogs(lists: CatalogEntry[][]): CatalogEntry[] {
       prev.attesters = union(prev.attesters, e.attesters);
       prev.seeders = Math.max(prev.seeders, e.seeders);
       prev.claimedSeeders = Math.max(prev.claimedSeeders ?? 0, e.claimedSeeders ?? 0);
+      if (e.publicSeeders !== undefined) prev.publicSeeders = Math.max(prev.publicSeeders ?? 0, e.publicSeeders);
       prev.upstreamVerified =
         prev.upstreamVerified === true || e.upstreamVerified === true
           ? true

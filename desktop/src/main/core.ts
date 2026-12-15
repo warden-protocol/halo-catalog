@@ -196,6 +196,11 @@ export interface CoreOptions {
 }
 
 /** "5.9 GB": the same sizes the interface shows (formatBytes in the renderer). */
+/** Everyone sharing a listing who passed a check lately: this network's seeders and other BitTorrent clients the indexer found. */
+function sharing(e: CatalogEntry): number {
+  return e.seeders + (e.publicSeeders ?? 0);
+}
+
 function sizeText(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -1189,7 +1194,7 @@ export class Core {
         gated: (check?.gated ?? e.witness?.sourceGated) === true,
         upstreamReason: check && check.match !== true ? (check.reason ?? null) : null,
         size: e.totalSize,
-        seeders: e.seeders,
+        seeders: sharing(e),
         claimedSeeders: e.claimedSeeders ?? 0,
         upstream: e.upstream ?? null,
         trust,
@@ -1332,7 +1337,7 @@ export class Core {
       upstreamTemplate,
       templateDiffers: template && upstreamTemplate ? (template.text ?? "") !== (upstreamTemplate.text ?? "") : null,
       explanation: a.verified ? null : unverifiedExplanation(a),
-      seeders: detail.entry.seeders,
+      seeders: sharing(detail.entry),
       claimedSeeders: detail.entry.claimedSeeders ?? 0,
       format: b.kind === "files" ? "gguf" : b.kind === "repo" ? "safetensors" : "ollama",
       size,
@@ -3046,15 +3051,15 @@ export class Core {
     if ("filesId" in key) {
       const detail = await this.detail(key.filesId, CATALOG_STATUS_MAX_AGE_MS / 2);
       if (!detail) return { state: "unlisted", checkedAt };
-      return { state: "listed", seeders: detail.entry.seeders, claimedSeeders: detail.entry.claimedSeeders ?? 0, filesId: detail.entry.filesId, name: detail.entry.name, checkedAt };
+      return { state: "listed", seeders: sharing(detail.entry), claimedSeeders: detail.entry.claimedSeeders ?? 0, filesId: detail.entry.filesId, name: detail.entry.name, checkedAt };
     }
     const ids = [...new Set((await indexer.files(key.sha256)).filter((m) => !m.revoked).map((m) => m.filesId))].slice(0, 4);
     if (ids.length === 0) return { state: "unlisted", checkedAt };
     // The same file can be in several listings: show the one with the most people sharing.
     const details = (await Promise.all(ids.map((f) => this.detail(f, CATALOG_STATUS_MAX_AGE_MS / 2).catch(() => null)))).filter((d) => d !== null);
-    const best = details.sort((a, b) => b.entry.seeders - a.entry.seeders || (b.entry.claimedSeeders ?? 0) - (a.entry.claimedSeeders ?? 0))[0];
+    const best = details.sort((a, b) => sharing(b.entry) - sharing(a.entry) || (b.entry.claimedSeeders ?? 0) - (a.entry.claimedSeeders ?? 0))[0];
     if (!best) return { state: "listed", filesId: ids[0]!, checkedAt };
-    return { state: "listed", seeders: best.entry.seeders, claimedSeeders: best.entry.claimedSeeders ?? 0, filesId: best.entry.filesId, name: best.entry.name, checkedAt };
+    return { state: "listed", seeders: sharing(best.entry), claimedSeeders: best.entry.claimedSeeders ?? 0, filesId: best.entry.filesId, name: best.entry.name, checkedAt };
   }
 
   private emitDownload(s: DownloadStatus) {

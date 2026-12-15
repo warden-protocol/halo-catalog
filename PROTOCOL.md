@@ -135,6 +135,8 @@ The seeder answers only when `token` is one it issued (compared in constant time
 
 **Challenges.** Every few minutes the indexer asks each proven endpoint for one random piece of one torrent over the plain BitTorrent wire protocol and checks it: against the SHA-256 hash tree for a hybrid torrent, against the SHA-1 piece hash for a v1 torrent. A seeder counts when its latest challenge in the last 30 minutes passed.
 
+**Public seeders.** Any BitTorrent client that adds a catalog torrent joins the same swarm, because the infohash depends only on the file. An indexer may count those clients too. For each torrent whose `.torrent` it holds, it looks the infohash up on the mainline DHT (BEP 5), takes one peer per network (/24 for IPv4, /64 for IPv6), and runs the same piece challenge. A peer passes only if it also says it has every piece (a full bitfield, or BEP 6 have-all), which leaves out clients that are still downloading. It counts when its latest check in the last 30 minutes passed. A model's `publicSeeders` is the lowest count over its files. Hosts that are proven seeders are left out, so nobody is counted twice. Only counts are published, never addresses, and these checks award nothing.
+
 An indexer that does not hold a hybrid torrent's `.torrent` checks the piece against the `piecesRoot` in the signed manifest. It asks the seeder for the proof over a BEP 10 extension named `halo_hashes`:
 
 ```json

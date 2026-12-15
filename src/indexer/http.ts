@@ -232,6 +232,11 @@ function seedersOnline(ix: Indexer): number {
   return new Set(proven.filter((c) => passed.has(`${c.address}|${c.endpoint}`)).map((c) => c.address.toLowerCase())).size;
 }
 
+/** Distinct networks of other BitTorrent clients whose latest piece check in the seeder window passed. */
+function publicSeedersOnline(ix: Indexer): number {
+  return new Set([...(ix.seedState().publicPassed ?? new Map<string, Set<string>>()).values()].flatMap((s) => [...s])).size;
+}
+
 /** The static catalog page, with its CSP and a conditional-GET short cut. */
 function sendPage(req: IncomingMessage, res: ServerResponse, head: boolean): void {
   const { body, etag, headers } = CATALOG_PAGE;
@@ -318,6 +323,7 @@ async function route(ix: Indexer, ctx: HttpContext, req: IncomingMessage, res: S
       fingerprint: fp.fingerprint,
       fingerprintBlock: fp.block,
       seedersOnline: seedersOnline(ix),
+      publicSeedersOnline: publicSeedersOnline(ix),
       skippedEvents: ix.db.skippedEvents(),
       fromBlock: ix.fromBlock,
       ...(ix.snapshotOrigin() ? { snapshot: ix.snapshotOrigin() } : {}),

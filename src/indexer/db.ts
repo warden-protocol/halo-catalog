@@ -77,6 +77,18 @@ CREATE TABLE IF NOT EXISTS challenges (
 );
 CREATE INDEX IF NOT EXISTS challenges_addr_at ON challenges(address, at);
 
+-- Piece checks of other BitTorrent clients found over the DHT (public seeders). Only the
+-- network (/24 or /64) is kept, never the address or port, and none of it is published:
+-- the API only gives counts.
+CREATE TABLE IF NOT EXISTS public_checks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  infohash TEXT NOT NULL,
+  net TEXT NOT NULL,
+  ok INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS public_checks_at ON public_checks(at);
+
 -- Signed revocations (kind "revoke"). Applied at read time, and only to manifests whose
 -- publisher is the revocation's signer.
 CREATE TABLE IF NOT EXISTS revocations (
@@ -704,6 +716,17 @@ export class IndexerDb {
    * infohash was revoked by its publisher (or none names it any more). Returns how many went.
    */
   evictUnreferencedTorrents(): number {
+    const live = this.standingInfohashes();
+    let n = 0;
+    const del = this.db.prepare("DELETE FROM torrents WHERE infohash = ?");
+    for (const row of this.db.prepare("SELECT infohash FROM torrents").all() as { infohash: string }[]) {
+      if (!live.has(row.infohash)) n += Number(del.run(row.infohash).changes);
+    }
+    return n;
+  }
+
+  /** Infohashes named by at least one manifest that its publisher hasn't revoked. */
+  standingInfohashes(): Set<string> {
     const live = new Set<string>();
     const revokedByFiles = new Map<string, Set<string>>();
     for (const r of this.db.prepare("SELECT infohash, files_id, manifest_hash FROM torrent_refs").all() as { infohash: string; files_id: string; manifest_hash: string }[]) {
@@ -711,12 +734,7 @@ export class IndexerDb {
       if (!revoked) revokedByFiles.set(r.files_id, (revoked = this.revokedHashes(r.files_id)));
       if (!revoked.has(r.manifest_hash)) live.add(r.infohash);
     }
-    let n = 0;
-    const del = this.db.prepare("DELETE FROM torrents WHERE infohash = ?");
-    for (const row of this.db.prepare("SELECT infohash FROM torrents").all() as { infohash: string }[]) {
-      if (!live.has(row.infohash)) n += Number(del.run(row.infohash).changes);
-    }
-    return n;
+    return live;
   }
 
   getTorrent(infohash: string): Buffer | undefined {
@@ -778,6 +796,32 @@ export class IndexerDb {
     const out = new Map<string, number>();
     for (const r of rows) if (r.ok === 1) out.set(`${r.address}|${r.endpoint}`, r.at);
     return out;
+  }
+
+  insertPublicCheck(infohash: string, net: string, ok: boolean, at: number): void {
+    this.db.prepare("INSERT INTO public_checks (infohash, net, ok, at) VALUES (?, ?, ?, ?)").run(infohash, net, ok ? 1 : 0, at);
+  }
+
+  /** infohash → networks whose latest check since `since` passed. */
+  publicPassedSince(since: number): Map<string, Set<string>> {
+    const rows = this.db
+      .prepare(
+        `SELECT p.infohash, p.net, p.ok FROM public_checks p
+         JOIN (SELECT infohash, net, MAX(id) AS id FROM public_checks WHERE at >= ? GROUP BY infohash, net) l ON l.id = p.id`,
+      )
+      .all(since) as { infohash: string; net: string; ok: number }[];
+    const out = new Map<string, Set<string>>();
+    for (const r of rows) {
+      if (r.ok !== 1) continue;
+      let s = out.get(r.infohash);
+      if (!s) out.set(r.infohash, (s = new Set()));
+      s.add(r.net);
+    }
+    return out;
+  }
+
+  prunePublicChecks(before: number): void {
+    this.db.prepare("DELETE FROM public_checks WHERE at < ?").run(before);
   }
 
   awardedToNetSince(net: string, since: number): number {

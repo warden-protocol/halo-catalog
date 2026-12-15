@@ -592,6 +592,12 @@ function licenceTextNode(e) {
 }
 
 // ── Header stats ────────────────────────────────────────────────────────────
+/** Seeders of this network plus other BitTorrent clients, both checked in the last 30 minutes. */
+function seedTotal(e) { return (e.seeders || 0) + (e.publicSeeders || 0); }
+function seedTitle(e) {
+  const pub = e.publicSeeders || 0;
+  return (e.seeders || 0) + " in Halo Catalog" + (typeof e.publicSeeders === "number" ? " · " + pub + " other BitTorrent " + (pub === 1 ? "client" : "clients") : "") + ". Each served a random piece in the last 30 minutes.";
+}
 function stat(k, v, cls, title) { return h("div", { class: "stat" }, h("span", { class: "k", text: k }), h("span", { class: "v" + (cls ? " " + cls : ""), text: v, title: title || null })); }
 /** The registry contract, linked to its Basescan page when the chain has one (plain text otherwise). */
 function registryStat(hl) {
@@ -611,7 +617,9 @@ function renderStats() {
     stat("Synced block", Number(hl.syncedBlock).toLocaleString("en-US")),
     stat("Fingerprint", hl.fingerprint ? short(hl.fingerprint, 8, 4) : "n/a", "", hl.fingerprint || ""),
     stat("Models", cat ? String(cat.filter((e) => !e.revoked).length) : "…"),
-    stat("Seeders online", typeof hl.seedersOnline === "number" ? String(hl.seedersOnline) : cat ? String(cat.filter((e) => e.seeders > 0).length) + " models seeded" : "…"),
+    typeof hl.seedersOnline === "number"
+      ? stat("Seeders online", String(hl.seedersOnline + (hl.publicSeedersOnline || 0)), "", hl.seedersOnline + " in Halo Catalog" + (typeof hl.publicSeedersOnline === "number" ? " · " + hl.publicSeedersOnline + " other BitTorrent clients (by network)" : ""))
+      : stat("Seeders online", cat ? String(cat.filter((e) => seedTotal(e) > 0).length) + " models seeded" : "…"),
     registryStat(hl),
   );
 }
@@ -654,7 +662,7 @@ function filtered() {
   });
   const byName = (a, b) => String(a.name).localeCompare(String(b.name));
   const live = (e) => (e.revoked ? 1 : 0);
-  if (state.sort === "seeded") list.sort((a, b) => live(a) - live(b) || b.seeders - a.seeders || (b.upstreamVerified === true) - (a.upstreamVerified === true) || byName(a, b));
+  if (state.sort === "seeded") list.sort((a, b) => live(a) - live(b) || seedTotal(b) - seedTotal(a) || (b.upstreamVerified === true) - (a.upstreamVerified === true) || byName(a, b));
   else if (state.sort === "recent") list.sort((a, b) => firstBlock(b) - firstBlock(a) || byName(a, b));
   else if (state.sort === "name") list.sort(byName);
   else if (state.sort === "size") list.sort((a, b) => b.totalSize - a.totalSize || byName(a, b));
@@ -675,7 +683,7 @@ function rowFor(e) {
       h("span", { text: size(e.totalSize) }),
       licenceNode(e, info),
       termsNode(e),
-      h("span", { class: e.seeders > 0 ? "seeded" : "", text: e.seeders + (e.seeders === 1 ? " seeder" : " seeders"), title: "Seeders that passed a piece challenge in the last 30 minutes" }),
+      h("span", { class: seedTotal(e) > 0 ? "seeded" : "", text: seedTotal(e) + (seedTotal(e) === 1 ? " seeder" : " seeders"), title: seedTitle(e) }),
       h("span", { class: "fid", title: "Files ID: one fingerprint for the whole set of files. " + e.filesId }, "Files ID " + short(e.filesId, 8, 6), copyButton(e.filesId, "Files ID")),
       h("span", { text: "published " + publishedText(firstBlock(e), firstTime(e)), title: (exactTime(firstTime(e)) ? "First published " + exactTime(firstTime(e)) + ", block " : "First published at block ") + firstBlock(e) + (lastBlock(e) !== firstBlock(e) ? "; latest signature at block " + lastBlock(e) : "") }),
     ),
@@ -877,7 +885,7 @@ async function renderModel(filesId) {
       h("span", null, h("b", { text: size(e.totalSize) }), " · " + files.length + (files.length === 1 ? " file" : " files")),
       licenceNode(e, info),
       termsNode(e),
-      h("span", { class: e.seeders > 0 ? "seeded" : "" }, e.seeders + (e.seeders === 1 ? " proven seeder" : " proven seeders")),
+      h("span", { class: seedTotal(e) > 0 ? "seeded" : "", title: seedTitle(e) }, seedTotal(e) + (seedTotal(e) === 1 ? " seeder" : " seeders")),
       h("span", { title: exactTime(firstTime(e)) || null }, "published " + publishedText(firstBlock(e), firstTime(e))),
     ),
     proofLine(e, d),
@@ -975,12 +983,16 @@ async function renderModel(filesId) {
   // Counts and freshness only: no wallet addresses or endpoints on the page.
   const seeders = d.seeders || [];
   const fresh = seeders.filter((s) => s.passed === true || (typeof s.passedAt === "number" && s.passedAt > 0)).length;
+  const pub = e.publicSeeders || 0;
+  const pubRow = typeof e.publicSeeders === "number"
+    ? [h("dt", { title: "Found over the DHT: any BitTorrent client holding the whole file, counted by network" }, "other clients"), h("dd", { class: pub ? "seeded" : "", text: String(pub) })]
+    : [];
   const seedCard = card("Seeders", { cls: "c-seed", sub: null },
-    seeders.length ? h("div", { class: "body" }, h("dl", { class: "kv" },
-      h("dt", null, "passed a check"), h("dd", { class: fresh ? "seeded" : "", text: fresh + (fresh === 1 ? " seeder" : " seeders") + " in the last 30 min" }),
-      h("dt", null, "proven"), h("dd", { text: seeders.length + (seeders.length === 1 ? " endpoint" : " endpoints") + " proven to belong to their seeder" }),
-    ), h("p", { class: "small-note seed-note" }, "The app and the CLI get the endpoints to connect to; who runs them isn't shown."))
-    : h("div", { class: "body muted" }, "No proven seeders right now. Clients can still fetch from the named source while it is online, or from peers found over the DHT."));
+    seeders.length || pub ? h("div", { class: "body" }, h("dl", { class: "kv" },
+      h("dt", { title: "Passed a piece check in the last 30 minutes" }, "Halo Catalog"), h("dd", { class: fresh ? "seeded" : "", text: String(fresh), title: seeders.length + (seeders.length === 1 ? " endpoint" : " endpoints") + " proven to belong to their seeder" }),
+      ...pubRow,
+    ))
+    : h("div", { class: "body muted" }, "No seeders right now. Clients can still fetch from the named source, or from peers found over the DHT."));
   const proof = proofOf(e);
   const FILES_ID_HELP = "Fingerprint of this exact set of files (same files, same ID)";
   const LISTING_HELP = "Fingerprint of the signed listing (name, licence, files, source); the publisher signs this";

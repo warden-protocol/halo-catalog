@@ -22,6 +22,8 @@ test("indexer settings: variables alone configure it", () => {
     HALO_INDEXER_SNAPSHOT: "https://a.example/snapshot",
     HALO_INDEXER_SNAPSHOT_PEERS: "https://b.example, https://c.example",
     HALO_INDEXER_TRUST_PROXY_HEADERS: "true",
+    HALO_INDEXER_PUBLIC_SEEDERS: "0",
+    HALO_INDEXER_DHT_PORT: "6999",
   });
   assert.ok(s && s !== "help");
   assert.equal(s.rpcUrl, "http://rpc.example");
@@ -38,6 +40,8 @@ test("indexer settings: variables alone configure it", () => {
   assert.equal(s.trustProxyHeaders, true);
   assert.equal(s.points, false);
   assert.equal(s.allowPrivateEndpoints, false);
+  assert.equal(s.publicSeeders, false);
+  assert.equal(s.dhtPort, 6999);
 });
 
 test("indexer settings: defaults are unchanged, and empty variables count as unset", () => {
@@ -54,6 +58,11 @@ test("indexer settings: defaults are unchanged, and empty variables count as uns
   assert.equal(s.snapshot, undefined);
   assert.equal(s.fromBlock, undefined);
   assert.equal(s.proxySecret, undefined);
+  assert.equal(s.publicSeeders, true, "other clients' seeders are counted by default");
+  assert.equal(s.dhtPort, undefined);
+  const off = indexerSettings(["--no-public-seeders"], BASE);
+  assert.ok(off && off !== "help");
+  assert.equal(off.publicSeeders, false);
 });
 
 test("indexer settings: a flag wins over its variable", () => {

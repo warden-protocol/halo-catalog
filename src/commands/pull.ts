@@ -299,6 +299,8 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
 
   const dhtOn = opts.engine instanceof WebTorrentEngine ? opts.engine.dhtEnabled : true;
   const staticPeers = opts.engine instanceof WebTorrentEngine ? opts.engine.knownPeers : 1;
+  /** Other BitTorrent clients passed a check on every file lately: the DHT will find someone. */
+  const publicLive = dhtOn && (entry.publicSeeders ?? 0) > 0;
   const seedersOf = (f: ManifestFile) => (f.torrent ? detail.seeders.filter((s) => s.infohashes.includes(f.torrent!.infohash)) : []);
   /** Set once peers have sent nothing for a whole stall: the rest of the model goes straight to the upstream. */
   let peersStalled = false;
@@ -427,14 +429,14 @@ export async function pullModel(opts: PullOptions): Promise<PullResult> {
       }
       throw new Error(`no indexer serves the .torrent for ${f.torrent.infohash}`);
     }
-    const live = seeders.some(isLive) || staticPeers > 0;
+    const live = seeders.some(isLive) || staticPeers > 0 || publicLive;
     // Without the .torrent (indexers offline), the built-in engine gets its metadata from peers.
     if (byInfohash) log(`  no indexer serves the .torrent for ${f.path}; asking ${dhtOn ? "peers on the DHT" : live ? "the peers it knows" : "peers on this network"}`);
     const checked = buf ? await checkTorrent(buf, f) : f.torrent.infohash;
     if (opts.engine instanceof WebTorrentEngine) {
       for (const s of seeders) opts.engine.addPeer(s.endpoint);
     }
-    log(`  fetching ${f.path} (${f.size} bytes)${seeders.length ? (live ? "" : " (its seeders haven't passed a check lately)") : " (nobody claims to share it right now)"}`);
+    log(`  fetching ${f.path} (${f.size} bytes)${seeders.length ? (live ? "" : " (its seeders haven't passed a check lately)") : publicLive ? " (from other BitTorrent clients)" : " (nobody claims to share it right now)"}`);
     const staged = join(staging, `sha256-${f.sha256}`);
     const stallMs = peerStallMs({ live, mayUpstream, byInfohash, dhtOn, stallMs: opts.stallMs });
     let failure: string | null = null;

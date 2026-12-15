@@ -20,6 +20,23 @@ export interface SeedState {
   proven: SeedClaimRow[];
   /** "address|endpoint" → unix seconds of the latest passed challenge in the window. */
   passed: Map<string, number>;
+  /** infohash → networks of other BitTorrent clients whose latest piece check in the window passed. */
+  publicPassed?: Map<string, Set<string>>;
+}
+
+/**
+ * Public seeders of a model: for each of its files, the networks that passed a check on any of
+ * that file's torrents; the lowest of those counts over the files (0 when a file has none).
+ */
+export function publicSeedersOf(blobs: Map<string, Set<string>>, publicPassed: Map<string, Set<string>> | undefined): number {
+  if (!publicPassed?.size || blobs.size === 0) return 0;
+  let least = Infinity;
+  for (const hashes of blobs.values()) {
+    const nets = new Set<string>();
+    for (const h of hashes) for (const n of publicPassed.get(h) ?? []) nets.add(n);
+    least = Math.min(least, nets.size);
+  }
+  return least === Infinity ? 0 : least;
 }
 
 /**
@@ -154,6 +171,7 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
     ...(witness ? { witness } : {}),
     seeders,
     claimedSeeders: covering.length - seeders,
+    publicSeeders: publicSeedersOf(blobs, seeds.publicPassed),
     manifests,
     publishersDisagree: new Set(rows.map((r) => `${r.name}\u0000${r.license}`)).size > 1,
     revoked: live.length === 0,
@@ -161,10 +179,11 @@ export function buildEntry(db: IndexerDb, filesId: string, seeds: SeedState): Ca
   };
 }
 
-/** Upstream-verified first, then seeders that passed a challenge, then name. Never attester count. */
+/** Upstream-verified first, then seeders that passed a check (this network's and other clients'), then name. Never attester count. */
 export function rankCatalog(entries: CatalogEntry[]): CatalogEntry[] {
   const up = (e: CatalogEntry) => (e.revoked ? -1 : e.upstreamVerified === true ? 1 : 0);
-  return [...entries].sort((a, b) => up(b) - up(a) || b.seeders - a.seeders || a.name.localeCompare(b.name) || a.filesId.localeCompare(b.filesId));
+  const seeded = (e: CatalogEntry) => e.seeders + (e.publicSeeders ?? 0);
+  return [...entries].sort((a, b) => up(b) - up(a) || seeded(b) - seeded(a) || a.name.localeCompare(b.name) || a.filesId.localeCompare(b.filesId));
 }
 
 export function catalog(db: IndexerDb, seeds: SeedState, q?: string): CatalogEntry[] {

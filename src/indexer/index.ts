@@ -16,6 +16,7 @@ export { HttpError } from "./errors.js";
 import { HttpError } from "./errors.js";
 import { startHttp, type RateLimits } from "./http.js";
 import { netPrefix } from "./net.js";
+import { DEFAULT_LOOKUP_TIMEOUT_MS, type PeerFinder } from "./swarm.js";
 import { SEEDER_WINDOW_SECONDS, type SeedState } from "./views.js";
 import { witnessUpstream, type FetchImpl, type WitnessResult } from "./witness.js";
 
@@ -62,6 +63,15 @@ export interface IndexerConfig {
   maxTorrentBytesPerIp?: number;
   challengeIntervalMs: number;
   challengeTimeoutMs?: number;
+  /**
+   * Find other BitTorrent clients in each torrent's swarm (the DHT) and check them with the
+   * same piece challenge, as public seeders. Needs `challenge`. null/undefined: off.
+   */
+  findPeers?: PeerFinder | null;
+  /** Peers (one per network) checked per torrent per round. Default 8. */
+  publicPeersPerTorrent?: number;
+  /** Torrents looked up per round, the longest-unchecked first. Default 32. */
+  publicTorrentsPerRound?: number;
   /** Ask Hugging Face whether the declared upstream really contains the weights. */
   hfWitness?: boolean;
   /**
@@ -90,6 +100,8 @@ export interface RunningIndexer {
   syncOnce(): Promise<void>;
   /** Run one challenge round now (also runs on the challenge timer). */
   challengeOnce(): Promise<void>;
+  /** Run one round of public seeder checks now (also runs on its own timer, when config.findPeers is set). */
+  publicOnce(): Promise<void>;
   /** Resolves when every queued endpoint proof has finished. */
   proofsSettled(): Promise<void>;
 }
@@ -114,6 +126,12 @@ export const RECHECKS_PER_PASS = 5;
 const MAX_PROOFS_QUEUED = 256;
 /** Ceilings for the .torrent store (each file is at most 2 MiB): everything together, the number of files, and per caller IP per day. */
 export const MAX_TORRENT_BYTES = 4 * 1024 ** 3;
+export const PUBLIC_PEERS_PER_TORRENT = 8;
+export const PUBLIC_TORRENTS_PER_ROUND = 32;
+/** Torrents looked up at once in a public round. */
+const PUBLIC_LOOKUPS_AT_ONCE = 4;
+/** A public peer that can't be reached is common (NAT, gone): don't wait on it as long as on a proven endpoint. */
+const PUBLIC_CHALLENGE_TIMEOUT_MS = 10_000;
 export const MAX_TORRENTS = 200_000;
 export const MAX_TORRENT_BYTES_PER_IP = 256 * 1024 ** 2;
 /** Blocks read, stored and committed at a time by the sync. */
@@ -161,6 +179,8 @@ export class Indexer {
   private proofIdle: Array<() => void> = [];
   private torrentUploads = new Map<string, { day: number; bytes: number }>();
   private lastEnrichError: string | null = null;
+  /** infohash → when its swarm was last looked at (unix seconds), so every torrent gets its turn. */
+  private publicScannedAt = new Map<string, number>();
   /** How the last sync picked its newest block ("safe", "finalized", "latest", or "time-margin" when the RPC has no such tag). */
   finalityVia: Finality | "time-margin" | null = null;
   /** Seconds per block, measured from recent block timestamps (null until measured). */
@@ -645,7 +665,8 @@ export class Indexer {
   }
 
   seedState(): SeedState {
-    return { proven: this.liveClaims(), passed: this.db.passedSince(this.now() - SEEDER_WINDOW_SECONDS) };
+    const since = this.now() - SEEDER_WINDOW_SECONDS;
+    return { proven: this.liveClaims(), passed: this.db.passedSince(since), publicPassed: this.db.publicPassedSince(since) };
   }
 
   /**
@@ -814,6 +835,92 @@ export class Indexer {
       }),
     );
   }
+
+  // ---- public seeders ---------------------------------------------------------------
+
+  /**
+   * Check other BitTorrent clients in each torrent's swarm: anyone who holds the same file and
+   * announced it on the DHT, with or without this project's app. A peer counts as a public
+   * seeder when it says it has every piece and serves a random one that matches the torrent.
+   * Only torrents whose .torrent this indexer holds are checked (other clients can't prove a
+   * piece against the manifest's root). Hosts that are proven Halo seeders are left out, so no
+   * one is counted twice. Nothing about these peers is published but counts per network.
+   */
+  async publicRound(): Promise<void> {
+    const fn = this.config.challenge;
+    const finder = this.config.findPeers;
+    if (!fn || !finder) return;
+    const now = this.now();
+    this.db.prunePublicChecks(now - 2 * SEEDER_WINDOW_SECONDS);
+    const haloHosts = new Set<string>();
+    for (const c of this.liveClaims()) {
+      // The address it was reached at too: an endpoint may be a host name, and the DHT only gives addresses.
+      if (c.proven_ip) haloHosts.add(c.proven_ip.replace(/^::ffff:/i, "").toLowerCase());
+      try {
+        haloHosts.add(parseEndpoint(c.endpoint).host.toLowerCase());
+      } catch {
+        /* not an endpoint */
+      }
+    }
+    const standing = this.db.storedTorrents([...this.db.standingInfohashes()]);
+    const standingSet = new Set(standing);
+    for (const h of this.publicScannedAt.keys()) if (!standingSet.has(h)) this.publicScannedAt.delete(h);
+    const turn = standing
+      .sort((a, b) => (this.publicScannedAt.get(a) ?? 0) - (this.publicScannedAt.get(b) ?? 0))
+      .slice(0, this.config.publicTorrentsPerRound ?? PUBLIC_TORRENTS_PER_ROUND);
+    const perTorrent = this.config.publicPeersPerTorrent ?? PUBLIC_PEERS_PER_TORRENT;
+    const timeoutMs = Math.min(this.config.challengeTimeoutMs ?? PUBLIC_CHALLENGE_TIMEOUT_MS, PUBLIC_CHALLENGE_TIMEOUT_MS);
+
+    const one = async (infohash: string) => {
+      this.publicScannedAt.set(infohash, now);
+      const info = await this.torrentInfo(infohash).catch(() => undefined);
+      if (!info?.pieces.length) return;
+      const found = await finder.find(infohash, { max: 200, timeoutMs: DEFAULT_LOOKUP_TIMEOUT_MS }).catch(() => [] as string[]);
+      // One peer per network, chosen at random: a hundred ports on one connection are one seeder.
+      const byNet = new Map<string, string[]>();
+      for (const endpoint of found) {
+        let host: string;
+        try {
+          host = parseEndpoint(endpoint).host;
+        } catch {
+          continue;
+        }
+        host = host.replace(/^::ffff:/i, "");
+        if (!isIP(host) || haloHosts.has(host.toLowerCase())) continue;
+        if (!this.config.allowPrivateEndpoints && isPrivateAddress(host)) continue;
+        const net = netPrefix(host);
+        if (!net) continue;
+        const list = byNet.get(net) ?? [];
+        list.push(endpoint);
+        byNet.set(net, list);
+      }
+      const nets = [...byNet.keys()];
+      for (let i = nets.length - 1; i > 0; i--) {
+        const j = randomInt(i + 1);
+        [nets[i], nets[j]] = [nets[j]!, nets[i]!];
+      }
+      await Promise.all(
+        nets.slice(0, perTorrent).map(async (net) => {
+          const list = byNet.get(net)!;
+          const endpoint = list[randomInt(list.length)]!;
+          let ok = false;
+          try {
+            ok = (await fn({ endpoint, info, pieceIndex: randomInt(info.pieces.length), timeoutMs, complete: true })).ok;
+          } catch {
+            ok = false;
+          }
+          this.db.insertPublicCheck(infohash, net, ok, this.now());
+        }),
+      );
+    };
+
+    const queue = [...turn];
+    await Promise.all(
+      Array.from({ length: Math.min(PUBLIC_LOOKUPS_AT_ONCE, queue.length) }, async () => {
+        for (let h = queue.shift(); h; h = queue.shift()) await one(h).catch((err) => this.log(`public peers of ${h}: ${(err as Error).message}`));
+      }),
+    );
+  }
 }
 
 /**
@@ -903,6 +1010,8 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
     await ix.rewitness();
   }, "sync");
   const challengeOnce = serial(() => ix.challengeRound(), "challenge round");
+  // Its own loop: DHT lookups and unreachable peers are slow, and must never hold back the challenges above.
+  const publicOnce = serial(() => ix.publicRound(), "public seeders round");
 
   const loop = (fn: () => Promise<void>, ms: number) => {
     const tick = () => {
@@ -927,22 +1036,31 @@ export async function startIndexer(config: IndexerConfig): Promise<RunningIndexe
       loop(challengeOnce, config.challengeIntervalMs);
     }, config.challengeIntervalMs);
     timers.add(t);
+    if (config.findPeers) {
+      const p = setTimeout(() => {
+        timers.delete(p);
+        loop(publicOnce, config.challengeIntervalMs);
+      }, Math.min(config.challengeIntervalMs, 60_000));
+      timers.add(p);
+    }
   }
 
   return {
     url: server.url,
     syncOnce,
     challengeOnce,
+    publicOnce,
     proofsSettled: () => ix.proofsSettled(),
     async stop() {
       if (stopped) return;
       // Wait for in-flight passes (they are queued behind these no-ops), then stop.
-      const pending = Promise.all([syncOnce(), challengeOnce()]);
+      const pending = Promise.all([syncOnce(), challengeOnce(), publicOnce()]);
       stopped = true;
       for (const t of timers) clearTimeout(t);
       timers.clear();
       await pending;
       await ix.proofsSettled();
+      await config.findPeers?.close?.().catch(() => undefined);
       await server.close();
       ix.close();
     },
