@@ -556,6 +556,14 @@ async function run(win) {
   assert.equal(await text(js, ".net-idle"), "No traffic in the last 90 s");
   assert.doesNotMatch(await text(js, ".net-axis"), /top/, "no scale label while idle");
   await shot(wc, "activity-idle.png");
+  // A download shows where it comes from: here other people (BitTorrent), as "Torrent" with its mark.
+  await js(`window.haloModels.download(${q(remoteId)}, "halo", true)`);
+  await waitFor(() => js("!!document.querySelector('[data-xfer^=\"dl:\"] [data-source]')"), "download row with its source");
+  assert.equal(await js("document.querySelector('[data-xfer^=\"dl:\"] [data-source]').dataset.source"), "peers");
+  assert.equal(await text(js, "[data-xfer^='dl:'] .xfer-src-label"), "Torrent");
+  assert.equal(await count(js, "[data-xfer^='dl:'] .xfer-src svg[aria-label=Torrent]"), 1);
+  await shot(wc, "activity-download-source.png");
+  await js(`window.haloModels.cancelDownload(${q(remoteId)})`);
   // Speed limits save, show up in the live totals, and bad values are refused.
   const limited = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadLimit: 5000000, uploadLimit: 1000000 }))");
   assert.equal(limited.downloadLimit, 5000000);

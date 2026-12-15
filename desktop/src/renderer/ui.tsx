@@ -134,6 +134,9 @@ const ICON_PATHS = {
   trash: ["M4.5 7h15", "M9.5 7V4.5h5V7", "M6.5 7l1 12.5h9l1-12.5", "M10 11v5.5", "M14 11v5.5"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],
   alert: ["M12 3.5l9 16h-18z", "M12 10v4", "M12 17v.01"],
+  /** Peer to peer (BitTorrent): three connected people. */
+  peers: ["M9.8 6a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0", "M3.8 17.5a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0", "M15.8 17.5a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0", "M10.9 7.9l-3.8 7.7", "M13.1 7.9l3.8 7.7", "M8.2 17.5h7.6"],
+  link: ["M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1", "M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"],
 } as const;
 
 /** Small drawn icons, one stroke weight, coloured by the text around them. */
