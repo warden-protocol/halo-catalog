@@ -10,8 +10,14 @@ if [ "$(id -u)" = "0" ]; then
   if [ "$PUID" = "0" ]; then echo "Refusing to run the server as root: set PUID to an ordinary user's id." >&2; exit 1; fi
   mkdir -p "$HALO_CATALOG_DATA"
   chown -R "$PUID:$PGID" "$HALO_CATALOG_DATA"
-  # The models folder is yours and may be large: it is never re-owned, only made if missing.
-  [ -d "$HALO_CATALOG_MODELS" ] || { mkdir -p "$HALO_CATALOG_MODELS" && chown "$PUID:$PGID" "$HALO_CATALOG_MODELS"; }
+  # The models folder is yours and may be large: its files are never re-owned. The folder itself
+  # is made if missing, and taken over only while it is empty, as when Docker has just created a
+  # missing bind-mount source as root.
+  if [ ! -d "$HALO_CATALOG_MODELS" ]; then
+    mkdir -p "$HALO_CATALOG_MODELS" && chown "$PUID:$PGID" "$HALO_CATALOG_MODELS"
+  elif [ -z "$(ls -A "$HALO_CATALOG_MODELS")" ]; then
+    chown "$PUID:$PGID" "$HALO_CATALOG_MODELS"
+  fi
   exec setpriv --reuid "$PUID" --regid "$PGID" --clear-groups "$@"
 fi
 exec "$@"
