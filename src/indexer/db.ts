@@ -108,6 +108,14 @@ CREATE TABLE IF NOT EXISTS alias_torrents (
   bytes BLOB NOT NULL,
   added_at INTEGER NOT NULL
 );
+-- Info dictionaries fetched from peers (BEP 9) for catalog files whose .torrent nobody uploaded,
+-- kept only to check peers' pieces against. A hybrid torrent's v2 piece layers aren't in the info
+-- dictionary, so these aren't served as .torrent files.
+CREATE TABLE IF NOT EXISTS fetched_infos (
+  infohash TEXT PRIMARY KEY,
+  info BLOB NOT NULL,
+  added_at INTEGER NOT NULL
+);
 
 -- Signed revocations (kind "revoke"). Applied at read time, and only to manifests whose
 -- publisher is the revocation's signer.
@@ -835,6 +843,34 @@ export class IndexerDb {
     const out = new Map<string, number>();
     for (const r of rows) if (r.ok === 1) out.set(`${r.address}|${r.endpoint}`, r.at);
     return out;
+  }
+
+  // ---- fetched info dictionaries ----
+
+  putFetchedInfo(infohash: string, info: Buffer, now: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO fetched_infos (infohash, info, added_at) VALUES (?, ?, ?)").run(infohash, info, now);
+  }
+
+  getFetchedInfo(infohash: string): Buffer | undefined {
+    const row = this.db.prepare("SELECT info FROM fetched_infos WHERE infohash = ?").get(infohash) as { info: Uint8Array } | undefined;
+    return row ? Buffer.from(row.info) : undefined;
+  }
+
+  /** Those of these infohashes with a fetched info dictionary. */
+  fetchedInfos(infohashes: string[]): string[] {
+    const q = this.db.prepare("SELECT 1 FROM fetched_infos WHERE infohash = ?");
+    return infohashes.filter((h) => !!q.get(h));
+  }
+
+  /** Drop fetched info dictionaries no standing manifest refers to, and those a .torrent now covers. */
+  pruneFetchedInfos(): number {
+    const live = this.standingInfohashes();
+    const rows = this.db.prepare("SELECT infohash FROM fetched_infos").all() as Array<{ infohash: string }>;
+    const del = this.db.prepare("DELETE FROM fetched_infos WHERE infohash = ?");
+    const held = this.db.prepare("SELECT 1 FROM torrents WHERE infohash = ?");
+    let n = 0;
+    for (const { infohash } of rows) if (!live.has(infohash) || held.get(infohash)) n += Number(del.run(infohash).changes);
+    return n;
   }
 
   // ---- aliases ----

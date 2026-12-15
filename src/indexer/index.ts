@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { FetchRequest, getAddress, JsonRpcProvider, Network } from "ethers";
@@ -9,6 +10,9 @@ import { SEED_CLAIM_TTL_SECONDS, verifySeedClaim, type SignedSeedClaim } from ".
 import { isPrivateAddress } from "../reach.js";
 import { latestBlock, measureBlockSeconds, readRegistryEvents, syncTarget, type Finality, type RegistryEvent } from "../registry.js";
 import { readTorrent, type TorrentInfo } from "../torrent.js";
+import { BDict, decode } from "../bencode.js";
+import { fetchMetadata, torrentOfInfo, type FetchMetadataFn } from "../metadata.js";
+import parseTorrent from "parse-torrent";
 import { deployBlockFor } from "../deployments.js";
 import { buildSnapshot, checkSnapshotReceipts, loadSnapshot, parseSnapshot, toRegistryEvents, type ReceiptCheck, type Snapshot } from "../snapshot.js";
 import { ACTIVE_ALIAS_STATES, IndexerDb, type AliasRow, type AliasState, type SeedClaimRow } from "./db.js";
@@ -76,6 +80,8 @@ export interface IndexerConfig {
   publicTorrentsPerRound?: number;
   /** How an alias's piece is checked (tests). Default checkAliasPiece. */
   checkAlias?: AliasCheckFn | null;
+  /** How a torrent's info dictionary is fetched from a peer when nobody uploaded its .torrent (tests). Default fetchMetadata; null: never. */
+  fetchMetadata?: FetchMetadataFn | null;
   /** Ask Hugging Face whether the declared upstream really contains the weights. */
   hfWitness?: boolean;
   /**
@@ -146,6 +152,8 @@ export function aliasKey(infohash: string, fileIndex: number): string {
 const PUBLIC_LOOKUPS_AT_ONCE = 4;
 /** A public peer that can't be reached is common (NAT, gone): don't wait on it as long as on a proven endpoint. */
 const PUBLIC_CHALLENGE_TIMEOUT_MS = 10_000;
+/** Peers asked for a torrent's info dictionary per round, one after another, until one gives it. */
+const FETCH_METADATA_TRIES = 3;
 export const MAX_TORRENTS = 200_000;
 export const MAX_TORRENT_BYTES_PER_IP = 256 * 1024 ** 2;
 /** Blocks read, stored and committed at a time by the sync. */
@@ -196,6 +204,8 @@ export class Indexer {
   /** infohash → when its swarm was last looked at (unix seconds), so every torrent gets its turn. */
   private publicScannedAt = new Map<string, number>();
   private aliasCache = new Map<string, ExternalTorrent>();
+  /** v1 views of fetched info dictionaries (see checkInfo). */
+  private fetchedCache = new Map<string, TorrentInfo>();
   /** How the last sync picked its newest block ("safe", "finalized", "latest", or "time-margin" when the RPC has no such tag). */
   finalityVia: Finality | "time-margin" | null = null;
   /** Seconds per block, measured from recent block timestamps (null until measured). */
@@ -666,6 +676,80 @@ export class Indexer {
     return info;
   }
 
+  /**
+   * What a peer's pieces of a catalog file can be checked against: its .torrent when the indexer
+   * holds one, else an info dictionary fetched from a peer, read on its v1 side (SHA-1 per piece).
+   */
+  async checkInfo(infohash: string): Promise<TorrentInfo | undefined> {
+    const held = await this.torrentInfo(infohash).catch(() => undefined);
+    if (held) return held;
+    const cached = this.fetchedCache.get(infohash);
+    if (cached) return cached;
+    const raw = this.db.getFetchedInfo(infohash);
+    if (!raw) return undefined;
+    const info = await this.fetchedInfoView(infohash, raw).catch(() => undefined);
+    if (info) this.fetchedCache.set(infohash, info);
+    return info;
+  }
+
+  /** The infohashes of these that checkInfo can answer for. */
+  checkable(infohashes: string[]): string[] {
+    const held = new Set(this.db.storedTorrents(infohashes));
+    const fetched = new Set(this.db.fetchedInfos(infohashes.filter((h) => !held.has(h))));
+    return infohashes.filter((h) => held.has(h) || fetched.has(h));
+  }
+
+  /**
+   * An info dictionary fetched from a peer, read on its v1 side, once it is shown to be the
+   * torrent a standing manifest names: same name, size and piece length, and for a hybrid torrent
+   * the manifest's pieces root and v2 infohash. Throws otherwise.
+   */
+  private async fetchedInfoView(infohash: string, raw: Buffer): Promise<TorrentInfo> {
+    if (createHash("sha1").update(raw).digest("hex") !== infohash) throw new Error("info dictionary does not match the infohash");
+    const t = await parseTorrent(torrentOfInfo(raw));
+    if (!t.pieces?.length || !t.pieceLength || t.length === undefined || (t as { files?: unknown[] }).files?.length !== 1) throw new Error("not a single-file torrent");
+    let dict: BDict | undefined;
+    try {
+      const v = decode(raw).value;
+      dict = v instanceof BDict ? v : undefined;
+    } catch {
+      dict = undefined;
+    }
+    const metaVersion = dict?.get("meta version");
+    const tree = dict?.get("file tree");
+    const leaf = tree instanceof BDict && tree.entries.length === 1 ? tree.entries[0]![1] : undefined;
+    const fileNode = leaf instanceof BDict && leaf.entries.length === 1 && leaf.entries[0]![0].length === 0 ? leaf.entries[0]![1] : undefined;
+    const root = fileNode instanceof BDict ? fileNode.get("pieces root") : undefined;
+    const rootHex = Buffer.isBuffer(root) && root.length === 32 ? root.toString("hex") : null;
+    const v2Infohash = createHash("sha256").update(raw).digest("hex");
+    const match = this.db.torrentRefsByInfohash(infohash).find(
+      (r) =>
+        String(t.name) === `sha256-${r.sha256}` &&
+        t.length === r.size &&
+        t.pieceLength === r.piece_length &&
+        (r.pieces_root ? metaVersion === 2 && rootHex === r.pieces_root && v2Infohash === r.infohash_v2 : metaVersion === undefined),
+    );
+    if (!match) throw new Error("info dictionary does not match the manifest file");
+    return { infohash, name: String(t.name), length: t.length, pieceLength: t.pieceLength, lastPieceLength: t.lastPieceLength, pieces: t.pieces.map((p) => p.toLowerCase()), announce: [] };
+  }
+
+  /**
+   * Keep an info dictionary fetched from a peer for a catalog file. When it makes a whole .torrent
+   * (a v1 torrent, or a hybrid of one piece), it goes in the torrent store and is served like an
+   * uploaded one; otherwise (a hybrid's piece layers aren't in it) it is kept only to check pieces.
+   */
+  async addFetchedInfo(infohash: string, raw: Buffer): Promise<"torrent" | "info"> {
+    const view = await this.fetchedInfoView(infohash, raw);
+    try {
+      await this.addTorrent(torrentOfInfo(raw));
+      return "torrent";
+    } catch {
+      this.db.putFetchedInfo(infohash, raw, this.now());
+      this.fetchedCache.set(infohash, view);
+      return "info";
+    }
+  }
+
   // ---- seed claims ------------------------------------------------------------------
 
   /** Every live claim, proven or not (internal: caps, proofs). */
@@ -881,9 +965,19 @@ export class Indexer {
         /* not an endpoint */
       }
     }
-    const ours = this.db.storedTorrents([...this.db.standingInfohashes()]);
+    if (this.db.pruneFetchedInfos()) this.fetchedCache.clear();
+    const standing = [...this.db.standingInfohashes()];
+    const ours = this.checkable(standing);
+    const have = new Set(ours);
+    // Catalog files whose .torrent nobody uploaded: their info dictionary is fetched from a peer first.
+    const fetcher = this.config.fetchMetadata === undefined ? fetchMetadata : this.config.fetchMetadata;
+    const missing = fetcher ? standing.filter((h) => !have.has(h)) : [];
     const external = [...new Set(this.db.aliases(["root", "pending", "sampled"]).map((a) => a.infohash))];
-    const all = [...ours.map((h) => ({ kind: "ours" as const, infohash: h })), ...external.map((h) => ({ kind: "alias" as const, infohash: h }))];
+    const all = [
+      ...ours.map((h) => ({ kind: "ours" as const, infohash: h })),
+      ...missing.map((h) => ({ kind: "fetch" as const, infohash: h })),
+      ...external.map((h) => ({ kind: "alias" as const, infohash: h })),
+    ];
     const keep = new Set(all.map((t) => t.infohash));
     for (const h of this.publicScannedAt.keys()) if (!keep.has(h)) this.publicScannedAt.delete(h);
     const turn = all
@@ -892,9 +986,13 @@ export class Indexer {
     const perTorrent = this.config.publicPeersPerTorrent ?? PUBLIC_PEERS_PER_TORRENT;
     const timeoutMs = Math.min(this.config.challengeTimeoutMs ?? PUBLIC_CHALLENGE_TIMEOUT_MS, PUBLIC_CHALLENGE_TIMEOUT_MS);
 
-    /** Peers of a swarm worth checking: one at random per network, at most perTorrent networks, in random order. */
-    const sample = async (infohash: string): Promise<Array<{ net: string; endpoint: string }>> => {
-      const found = await finder.find(infohash, { max: 200, timeoutMs: DEFAULT_LOOKUP_TIMEOUT_MS }).catch(() => [] as string[]);
+    const lookup = (infohash: string) => finder.find(infohash, { max: 200, timeoutMs: DEFAULT_LOOKUP_TIMEOUT_MS }).catch(() => [] as string[]);
+    /**
+     * Peers of a swarm worth checking: one at random per network, at most perTorrent networks, in
+     * random order. Halo seeders are left out (they are counted already) unless withHalo.
+     */
+    const sample = async (infohash: string, found?: string[], withHalo = false): Promise<Array<{ net: string; endpoint: string }>> => {
+      found ??= await lookup(infohash);
       const byNet = new Map<string, string[]>();
       for (const endpoint of found) {
         let host: string;
@@ -904,7 +1002,7 @@ export class Indexer {
           continue;
         }
         host = host.replace(/^::ffff:/i, "");
-        if (!isIP(host) || haloHosts.has(host.toLowerCase())) continue;
+        if (!isIP(host) || (!withHalo && haloHosts.has(host.toLowerCase()))) continue;
         if (!this.config.allowPrivateEndpoints && isPrivateAddress(host)) continue;
         const net = netPrefix(host);
         if (!net) continue;
@@ -923,10 +1021,10 @@ export class Indexer {
       });
     };
 
-    const checkOurs = async (infohash: string) => {
-      const info = await this.torrentInfo(infohash).catch(() => undefined);
+    const checkOurs = async (infohash: string, found?: string[]) => {
+      const info = await this.checkInfo(infohash);
       if (!info?.pieces.length) return;
-      const peers = await sample(infohash);
+      const peers = await sample(infohash, found);
       await Promise.all(
         peers.map(async ({ net, endpoint }) => {
           let ok = false;
@@ -948,8 +1046,8 @@ export class Indexer {
       for (const alias of this.db.aliases(["root", "pending", "sampled"]).filter((a) => a.infohash === infohash)) {
         const file = ext.files[alias.file_index];
         const ourInfohashes = this.db.standingTorrentFiles().filter((r) => r.sha256 === alias.sha256).map((r) => r.infohash);
-        const held = this.db.storedTorrents(ourInfohashes)[0];
-        const ours = held ? await this.torrentInfo(held).catch(() => undefined) : undefined;
+        const held = this.checkable(ourInfohashes)[0];
+        const ours = held ? await this.checkInfo(held) : undefined;
         if (file && ours && ours.length === file.length) targets.push({ alias, file, ours });
       }
       if (!targets.length) return;
@@ -977,12 +1075,28 @@ export class Indexer {
       );
     };
 
+    /** Fetch the info dictionary of a catalog file nobody uploaded a .torrent for, from any peer (Halo's too), then check its swarm. */
+    const fetchThenCheck = async (infohash: string) => {
+      const found = await lookup(infohash);
+      for (const { endpoint } of (await sample(infohash, found, true)).slice(0, FETCH_METADATA_TRIES)) {
+        const r = await fetcher!({ endpoint, infohash, timeoutMs }).catch((err: Error) => ({ ok: false as const, error: err.message }));
+        if (!r.ok) continue;
+        try {
+          await this.addFetchedInfo(infohash, r.info);
+        } catch (err) {
+          this.log(`metadata of ${infohash} from a peer: ${(err as Error).message}`);
+          continue;
+        }
+        return checkOurs(infohash, found);
+      }
+    };
+
     const queue = [...turn];
     await Promise.all(
       Array.from({ length: Math.min(PUBLIC_LOOKUPS_AT_ONCE, queue.length) }, async () => {
         for (let t = queue.shift(); t; t = queue.shift()) {
           this.publicScannedAt.set(t.infohash, now);
-          await (t.kind === "ours" ? checkOurs(t.infohash) : checkAlias(t.infohash)).catch((err) => this.log(`public peers of ${t!.infohash}: ${(err as Error).message}`));
+          await (t.kind === "ours" ? checkOurs(t.infohash) : t.kind === "fetch" ? fetchThenCheck(t.infohash) : checkAlias(t.infohash)).catch((err) => this.log(`public peers of ${t!.infohash}: ${(err as Error).message}`));
         }
       }),
     );
