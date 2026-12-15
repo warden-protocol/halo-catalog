@@ -6,6 +6,7 @@ import { haloHashesExtension, PIECE_PROOF_EXTENSION } from "../hashproof.js";
 import { clientFromPeerId } from "./peerid.js";
 import { haloProofExtension, ProofTokens } from "../proof.js";
 import { readTorrent } from "../torrent.js";
+import { readExternalTorrent } from "../external.js";
 import { Sha256Store } from "./sha256store.js";
 import type { DownloadOptions, PeerInfo, TorrentEngine, TorrentStats } from "./types.js";
 
@@ -181,6 +182,61 @@ export class WebTorrentEngine implements TorrentEngine {
       throw new Error(`peers sent metadata for ${infohash} that doesn't match the signed file`);
     }
     await this.waitDone(torrent, infohash, expect.name, expect.length, opts);
+  }
+
+  /**
+   * Download one file of a torrent made elsewhere (an alias: other name, other pieces, maybe
+   * other files around it) into `dir`, and return where it landed. Only the pieces that hold it
+   * are fetched; every piece is checked against that torrent's SHA-1 hashes, and the caller checks
+   * the whole file against its SHA-256. The torrent is dropped afterwards; `dir` is the caller's to
+   * clean (bits of neighbouring files end up there).
+   */
+  async downloadFileOf(buf: Buffer, fileIndex: number, expectLength: number, dir: string, opts: DownloadOptions = {}): Promise<string> {
+    const ext = await readExternalTorrent(buf);
+    const file = ext.files[fileIndex];
+    if (!file || file.pad || file.length !== expectLength) throw new Error("that torrent has no such file");
+    await this.listening;
+    if (this.torrents.has(ext.infohash)) throw new Error(`torrent ${ext.infohash} is already active`);
+    const torrent = await this.add(buf, dir, ext.infohash, { deselect: true });
+    try {
+      await new Promise((r) => setImmediate(r));
+      const tf = torrent.files?.[fileIndex];
+      if (!tf || tf.length !== expectLength) throw new Error("the torrent's files are not what its index says");
+      tf.select();
+      await new Promise<void>((resolve, reject) => {
+        let timer: NodeJS.Timeout | undefined;
+        const report = () => opts.onProgress?.({ infohash: ext.infohash, downloaded: Number(tf.downloaded) || 0, total: expectLength, peers: torrent.numPeers });
+        const cleanup = () => {
+          if (timer) clearTimeout(timer);
+          torrent.removeListener("download", report);
+          tf.removeListener("done", onDone);
+          torrent.removeListener("error", onError);
+          torrent.removeListener("close", onClose);
+        };
+        const onDone = () => {
+          cleanup();
+          report();
+          resolve();
+        };
+        const onError = (err: Error) => {
+          cleanup();
+          reject(err);
+        };
+        const onClose = () => {
+          cleanup();
+          reject(new Error(`torrent ${ext.infohash} was closed before completing`));
+        };
+        if (opts.timeoutMs) timer = setTimeout(() => onError(new Error(`download of ${file.path} timed out after ${opts.timeoutMs} ms (${torrent.numPeers} peers)`)), opts.timeoutMs);
+        torrent.on("download", report);
+        tf.once("done", onDone);
+        torrent.once("error", onError);
+        torrent.once("close", onClose);
+        if (tf.done) onDone();
+      });
+      return join(dir, tf.path);
+    } finally {
+      await this.remove(ext.infohash);
+    }
   }
 
   private async waitDone(torrent: any, infohash: string, name: string, length: number, opts: DownloadOptions): Promise<void> {

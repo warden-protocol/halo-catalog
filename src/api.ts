@@ -12,6 +12,7 @@ import type { TorrentInfo } from "./torrent.js";
  *   GET  /health                     → Health: { ok, registry, chainId, syncedBlock, finality, confirmations, blockSeconds, fingerprint, fingerprintBlock, seedersOnline, publicSeedersOnline, skippedEvents }
  *   GET  /fingerprint?block=<n>      → { block, fingerprint }  (n <= syncedBlock), to compare indexers at one block
  *   GET  /catalog?q=<text>           → CatalogEntry[]
+ *   POST /aliases                    ← a .torrent made elsewhere → { infohash, aliases: [{ fileIndex, sha256, state }] }
  *   GET  /models/:filesId            → ModelDetail            (404 if unknown; a request that asks for
  *                                      text/html is redirected to /m/:filesId, every other client gets JSON)
  *   GET  /files/:sha256              → FileMatch[]: every manifest that contains this file
@@ -261,6 +262,20 @@ export interface ModelDetail {
   /** Only endpoints that proved they belong to the claiming wallet. */
   seeders: SeederView[];
   torrents: string[]; // infohashes whose .torrent file this indexer can serve
+  /** Torrents made elsewhere that hold one of these files, whose .torrent this indexer serves. Absent from older indexers and when there are none. */
+  aliases?: AliasView[];
+}
+
+/**
+ * One file of a torrent made elsewhere that holds a catalog file: the same bytes, another swarm.
+ * "root": its v2 pieces root is the catalog file's; "pieces": pieces fetched from its swarm
+ * matched the catalog torrent. A download checks the whole file against its SHA-256 either way.
+ */
+export interface AliasView {
+  sha256: string;
+  infohash: string;
+  fileIndex: number;
+  verified: "root" | "pieces";
 }
 
 /** A row of the optional developer tally at /points (off by default). */

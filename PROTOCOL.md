@@ -137,6 +137,13 @@ The seeder answers only when `token` is one it issued (compared in constant time
 
 **Public seeders.** Any BitTorrent client that adds a catalog torrent joins the same swarm, because the infohash depends only on the file. An indexer may count those clients too. For each torrent whose `.torrent` it holds, it looks the infohash up on the mainline DHT (BEP 5), takes one peer per network (/24 for IPv4, /64 for IPv6), and runs the same piece challenge. A peer passes only if it also says it has every piece (a full bitfield, or BEP 6 have-all), which leaves out clients that are still downloading. It counts when its latest check in the last 30 minutes passed. A model's `publicSeeders` is the lowest count over its files. Hosts that are proven seeders are left out, so nobody is counted twice. Only counts are published, never addresses, and these checks award nothing.
 
+**Aliases.** The same bytes can sit in a torrent made elsewhere: another name, another piece length, other files beside them. That is another infohash and another swarm. Anyone can send such a `.torrent` to an indexer (`POST /aliases`, or `halo-share alias <file.torrent>`). The indexer ties a file of it to a catalog file in one of two ways:
+
+- **root**: the file's v2 `pieces root` (in a v2 or hybrid torrent) equals the catalog file's. The root covers only the bytes, not the name or piece length.
+- **pieces**: the file has the catalog file's size. It is pending until a peer of that swarm serves, three times, the other torrent's pieces covering one random piece of the catalog file's own torrent. Each fetched piece must match the other torrent's SHA-1 hash, so they are its real bytes. The catalog piece cut out of them must then match the catalog torrent. This needs the catalog torrent's `.torrent` at the indexer.
+
+One piece that provably differs rejects the alias for good. Checks go on for as long as an alias stands. Its swarm's peers are counted as public seeders of the file when they hold all of it, and the indexer serves its `.torrent` at `/torrents/<infohash>`. `/models/:filesId` lists usable aliases as `aliases: [{ sha256, infohash, fileIndex, verified: "root" | "pieces" }]`. When a file's own swarm sends nothing, a download fetches just that file from an alias's swarm, checks every piece against that torrent, and checks the whole file against the signed SHA-256 before installing it.
+
 An indexer that does not hold a hybrid torrent's `.torrent` checks the piece against the `piecesRoot` in the signed manifest. It asks the seeder for the proof over a BEP 10 extension named `halo_hashes`:
 
 ```json
