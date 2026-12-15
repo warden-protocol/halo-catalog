@@ -62,6 +62,7 @@ import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
 import { modelBrand, POPULAR_FAMILIES } from "../shared/brands.js";
 import { baseModelOf, matchesOrigin, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
+import { AutoCatalog, type AutoHost, type AutoTimings } from "./autocatalog.js";
 import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
 import {
@@ -181,6 +182,12 @@ export interface CoreOptions {
    * nothing is sent. Without one (tests driving the core directly) nothing is asked.
    */
   confirmSpend?: (req: SpendRequest) => Promise<boolean>;
+  /** Remember a model as switched on or off for sharing (Settings.shared), for Auto Catalog. */
+  setShared?: (id: string, on: boolean) => Promise<void>;
+  /** A system notification (the Mac and Windows apps); a server has none and shows it on screen only. */
+  notify?: (title: string, body: string) => void;
+  /** Auto Catalog's waits (tests shorten them). */
+  autoTimings?: AutoTimings;
   /** How often a listing this app just published is looked for on the indexers (tests shorten it). Default 10 s. */
   listingPollMs?: number;
   /** First wait before a failed share is tried again (it doubles, up to five minutes; tests shorten it). Default 30 s. */
@@ -473,9 +480,12 @@ export class Core {
   private ownListingsLoaded: Promise<void>;
   private listingWatchers = new Map<string, NodeJS.Timeout>();
   private stopped = false;
+  /** Auto Catalog: catalogues popular models that aren't in the catalog yet. Started by the app with auto.start(). */
+  readonly auto: AutoCatalog;
 
   constructor(private readonly opts: CoreOptions) {
     this.log = opts.log ?? ((m) => console.log(`[core] ${m}`));
+    this.auto = new AutoCatalog(opts.dataDir, this.autoHost(), opts.autoTimings);
     this.transferTimer = setInterval(() => this.sampleTransfer(), 1000);
     this.transferTimer.unref?.();
     this.peerTimer = setInterval(() => void this.samplePeers(), PEER_SAMPLE_MS);
@@ -915,6 +925,7 @@ export class Core {
     const chain = fetched.head?.chainId ?? this.chainId;
     const me = await this.myAddress().catch(() => null);
     const trusted = this.trusted();
+    const autoIds = this.auto.ids();
     for (const lm of out) {
       const k = known.get(lm.id);
       let source: UpstreamInfo | null = null;
@@ -940,6 +951,7 @@ export class Core {
       const sentSource = st?.tx ?? null;
       const listed = (h: string) => !!entry?.manifests?.some((m) => m.txHash?.toLowerCase() === h.toLowerCase());
       lm.sentTx = sentSource && !listed(sentSource.txHash) ? { ...sentSource, kind: "source" } : sent && !listed(sent.txHash) ? { ...sent, kind: "publish" } : null;
+      if (autoIds.has(lm.id)) lm.auto = true;
       if (!entry || entry.revoked || !k) continue;
       const verified = this.entryVerified(this.withMyVouches(entry, me).entry, trusted);
       if (verified || entry.upstream) continue;
@@ -1777,6 +1789,7 @@ export class Core {
 
   async applySettings(prev: Settings, next: Settings): Promise<void> {
     await this.applySpeedLimits(next);
+    this.auto.settingsChanged(prev.autoCatalog, next.autoCatalog);
     this.catalogCache = null;
     this.detailCache.clear();
     const engineKey = (s: Settings) => JSON.stringify([s.engine, s.listenPort, s.advertiseHost, s.dht]);
@@ -2022,17 +2035,18 @@ export class Core {
   private sharing = new Set<string>();
 
   /** Share a local model. Idempotent: a second call while one is running does nothing, and a listing this wallet already published is reused, never published again. */
-  async share(id: string, license?: string): Promise<void> {
+  async share(id: string, license?: string, unattended = false): Promise<void> {
     if (this.sharing.has(id)) return;
     this.sharing.add(id);
     try {
-      await this.shareOnce(id, license);
+      await this.shareOnce(id, license, unattended);
     } finally {
       this.sharing.delete(id);
     }
   }
 
-  private async shareOnce(id: string, license?: string): Promise<void> {
+  /** `unattended`: Auto Catalog publishing; switching it on was the person's consent, so nothing is asked. */
+  private async shareOnce(id: string, license?: string, unattended = false): Promise<void> {
     const src = await this.shareSource(id);
     const indexer = this.indexer();
     if (!indexer) throw new Error("Add at least one indexer in Settings first, so other people can find what you share.");
@@ -2106,8 +2120,10 @@ export class Core {
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
-          beforeSend: async (signed) =>
-            this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
+          beforeSend: async (signed) => {
+            if (unattended) return;
+            await this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry });
+          },
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
@@ -3425,6 +3441,60 @@ export class Core {
     })();
   }
 
+  // ── Auto Catalog ─────────────────────────────────────────────────────────
+
+  /** The licence a Hugging Face repository's page states (its card's licence field), or null. Never a guess. */
+  async hfLicense(repo: string): Promise<string | null> {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+    const res = await fetch(`${HF_ORIGIN}/api/models/${repo}`, { headers: { accept: "application/json", ...hfAuthHeaders(this.opts.hfToken?.()) }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    return cardLicenseOf(((await res.json()) as { cardData?: { license?: unknown; license_name?: unknown } }).cardData) ?? null;
+  }
+
+  /** What Auto Catalog drives: the same steps a person takes in Get a model and My models. */
+  private autoHost(): AutoHost {
+    return {
+      settings: () => this.opts.settings().autoCatalog,
+      popular: async (f) => (await this.hfSearch({ query: "", format: f.format, origin: f.origin, sort: "trending" })).results,
+      onCatalog: (repos) => this.hfOnHalo(repos),
+      license: (repo) => this.hfLicense(repo),
+      lookup: (repo) => this.sourceLookup({ source: "huggingface", input: repo }),
+      listed: async (key, optionId) => (await this.sourceCatalogStatus({ key, optionId })).state === "listed",
+      download: (key, optionId) => {
+        this.sourceDownload({ key, optionId, target: "halo" });
+        return `get:${key}:${optionId}`;
+      },
+      downloadStatus: (id) => this.downloadsById.get(id),
+      resumeDownload: async (id) => {
+        await this.resumeDownload(id);
+        return true;
+      },
+      share: async (id, license) => {
+        await this.opts.setShared?.(id, true);
+        await this.share(id, license, true);
+        const e = this.shares.get(id);
+        return { state: e?.state ?? "off", message: e?.message ?? null };
+      },
+      canPay: async () => (await this.balance((await this.opts.signer()).address)).enoughForPublish,
+      uploaded: (id) => {
+        const stats = this.engineStats();
+        return (this.shares.get(id)?.infohashes ?? []).reduce((n, h) => n + (stats.byInfohash.get(h)?.uploaded ?? 0), 0);
+      },
+      remove: async (id) => {
+        await this.opts.setShared?.(id, false);
+        // For good, not to the Trash: the point is to free the space.
+        await this.removeModel(id, (path) => rm(path, { force: true }));
+      },
+      exists: async (id) => {
+        const path = id.replace(/^(gguf|repo):/, "");
+        return path === id ? true : !!(await stat(path).catch(() => null));
+      },
+      notify: (title, body) => this.opts.notify?.(title, body),
+      changed: () => this.opts.onModelsChanged(),
+      log: (m) => this.log(m),
+    };
+  }
+
   // ── Get a model (Hugging Face, Ollama library, ModelScope, a link) ──────
 
   /** Search Hugging Face as the user types; empty words show popular models; a pasted id or link comes back as `ref`. */
@@ -3635,6 +3705,7 @@ export class Core {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.auto.stop();
     for (const r of this.shareRetries.values()) clearTimeout(r.timer);
     this.shareRetries.clear();
     for (const t of this.listingWatchers.values()) clearTimeout(t);

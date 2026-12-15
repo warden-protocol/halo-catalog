@@ -1,0 +1,194 @@
+/**
+ * Auto Catalog's decisions, against a fake core: what it skips, what it downloads, publishing
+ * without asking, waiting for ETH, pruning, and the space it may use. Run from unit.ts.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AutoCatalog, pickOption, type AutoHost } from "../src/main/autocatalog.js";
+import { defaultAutoCatalog, validateAutoCatalog } from "../src/main/settings.js";
+import type { AutoCatalogSettings, DownloadStatus, GetOptionView, HfSearchItem, ShareState } from "../src/shared/api.js";
+
+const GB = 1024 ** 3;
+const DAY = 86_400_000;
+
+function item(id: string, extra: Partial<HfSearchItem> = {}): HfSearchItem {
+  return { id, author: id.split("/")[0]!, official: true, standing: "original", downloads: 1000, likes: 10, lastModified: null, gated: false, formats: ["safetensors"], params: null, sizeBytes: 4 * GB, sizeBasis: "weights", fit: "fits", ...extra } as HfSearchItem;
+}
+
+function snapshot(size: number): GetOptionView {
+  return { id: "snap", kind: "snapshot", label: "Full model", size, files: [], targets: ["halo", "hf-cache", "folder"] };
+}
+
+function gguf(id: string, size: number, recommended = false): GetOptionView {
+  return { id, kind: "gguf", label: id, size, files: [], targets: ["halo", "ollama", "folder"], quant: id, recommended };
+}
+
+/** A fake core: Hugging Face, the catalog, downloads, the wallet and the engine, all in memory. */
+class FakeCore implements AutoHost {
+  cfg: AutoCatalogSettings = { ...defaultAutoCatalog({}), enabled: true };
+  popularList: HfSearchItem[] = [];
+  catalogued = new Set<string>();
+  licenses = new Map<string, string>();
+  options = new Map<string, GetOptionView[]>();
+  downloads = new Map<string, DownloadStatus>();
+  started: string[] = [];
+  funded = true;
+  published: string[] = [];
+  removed: string[] = [];
+  notes: string[] = [];
+  up = new Map<string, number>();
+  settings = () => this.cfg;
+  popular = async () => this.popularList;
+  onCatalog = async (repos: string[]) => Object.fromEntries(repos.filter((r) => this.catalogued.has(r)).map((r) => [r, { listings: 1, names: [r], sizes: [] }]));
+  license = async (repo: string) => this.licenses.get(repo) ?? null;
+  lookup = async (repo: string) => ({ key: `hf:${repo}`, source: "huggingface" as const, repo, pinned: "abc", options: this.options.get(repo) ?? [snapshot(4 * GB)], refused: [], incomplete: [], memory: 32 * GB });
+  listed = async () => false;
+  download = (key: string, optionId: string) => {
+    const id = `get:${key}:${optionId}`;
+    this.started.push(key.slice(3));
+    const total = (this.options.get(key.slice(3)) ?? [snapshot(4 * GB)]).find((o) => o.id === optionId)!.size!;
+    // Finishes at once: the files are "on disk".
+    this.downloads.set(id, { filesId: id, name: key, source: "huggingface", phase: "done", downloaded: total, total, peers: 0, shareId: `repo:/models/${key.slice(3)}` });
+    return id;
+  };
+  downloadStatus = (id: string) => this.downloads.get(id);
+  resumeDownload = async () => false;
+  share = async (id: string): Promise<{ state: ShareState; message: string | null }> => {
+    if (!this.funded) return { state: "needs-gas", message: "needs ETH" };
+    this.published.push(id);
+    return { state: "sharing", message: null };
+  };
+  canPay = async () => this.funded;
+  uploaded = (id: string) => this.up.get(id) ?? 0;
+  remove = async (id: string) => {
+    this.removed.push(id);
+  };
+  exists = async (id: string) => !this.removed.includes(id);
+  notify = (title: string) => {
+    this.notes.push(title);
+  };
+  changed = () => {};
+  log = () => {};
+}
+
+export async function autoCatalogChecks(check: (name: string, fn: () => void | Promise<void>) => Promise<void>): Promise<void> {
+  const fast = (now: () => number = Date.now) => ({ idleMs: 3_600_000, nextMs: 3_600_000, gasMs: 3_600_000, pollMs: 5, firstMs: 3_600_000, now });
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+
+  await check("auto catalog: settings default to off, originals in any format, and a server can set them by environment", () => {
+    const d = defaultAutoCatalog({});
+    assert.deepEqual(d, { enabled: false, maxModelGB: 20, spaceGB: 100, prune: true, pruneDays: 14, format: "any", origin: "original" });
+    const env = defaultAutoCatalog({ HALO_CATALOG_AUTO: "1", HALO_CATALOG_AUTO_SPACE_GB: "500", HALO_CATALOG_AUTO_MAX_MODEL_GB: "40", HALO_CATALOG_AUTO_PRUNE_DAYS: "0", HALO_CATALOG_AUTO_FORMAT: "gguf" });
+    assert.equal(env.enabled, true);
+    assert.equal(env.spaceGB, 500);
+    assert.equal(env.maxModelGB, 40);
+    assert.equal(env.prune, false, "0 days = never prune");
+    assert.equal(env.format, "gguf");
+    assert.throws(() => validateAutoCatalog({ maxModelGB: 200, spaceGB: 100 }), /bigger than its space/);
+    assert.throws(() => validateAutoCatalog({ pruneDays: 0 }), /days/);
+  });
+
+  await check("auto catalog: picks the full model, else the advised GGUF size, within the limit", () => {
+    const opts = [gguf("Q8_0", 9 * GB), gguf("Q4_K_M", 5 * GB, true), snapshot(16 * GB)];
+    assert.equal(pickOption(opts, "any", 20 * GB)?.id, "snap");
+    assert.equal(pickOption(opts, "any", 10 * GB)?.id, "Q4_K_M", "the full model is too big: the advised size");
+    assert.equal(pickOption(opts, "gguf", 20 * GB)?.id, "Q4_K_M");
+    assert.equal(pickOption(opts, "safetensors", 10 * GB), null);
+    assert.equal(pickOption([gguf("Q2", 1 * GB, false), { ...gguf("Q4", 2 * GB, true), unavailable: "parts missing" }], "gguf", 10 * GB)?.id, "Q2", "never an unavailable variant");
+  });
+
+  await check("auto catalog: only catalogues what isn't catalogued, skipping gated, unlicensed and too-big models", async () => {
+    const core = new FakeCore();
+    core.popularList = [item("lab/listed"), item("lab/gated", { gated: true }), item("lab/huge", { sizeBytes: 90 * GB }), item("lab/nolicence"), item("lab/fresh")];
+    core.catalogued.add("lab/listed");
+    for (const r of ["lab/listed", "lab/gated", "lab/huge", "lab/fresh"]) core.licenses.set(r, "apache-2.0");
+    const auto = new AutoCatalog(mkdtempSync(join(tmpdir(), "hm-auto-")), core, fast());
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.started, ["lab/fresh"], "one model, the first that isn't in the catalog and qualifies");
+    assert.deepEqual(core.published, ["repo:/models/lab/fresh"], "published without asking");
+    const st = await auto.status();
+    assert.equal(st.entries.length, 1);
+    assert.equal(st.entries[0]!.state, "shared");
+    assert.equal(st.entries[0]!.license, "apache-2.0", "the licence Hugging Face states");
+    assert.ok(auto.ids().has("repo:/models/lab/fresh"));
+    // The next round takes nothing it already skipped or added.
+    core.popularList = core.popularList.filter((r) => r.id !== "lab/fresh");
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.started, ["lab/fresh"]);
+    auto.stop();
+  });
+
+  await check("auto catalog: without ETH it keeps the download, waits to publish, notifies once, and publishes once funded", async () => {
+    const core = new FakeCore();
+    core.funded = false;
+    core.popularList = [item("lab/a"), item("lab/b")];
+    core.licenses.set("lab/a", "mit");
+    core.licenses.set("lab/b", "mit");
+    const auto = new AutoCatalog(mkdtempSync(join(tmpdir(), "hm-auto-")), core, fast());
+    await auto.runNow();
+    await settle();
+    let st = await auto.status();
+    assert.equal(st.waitingForGas, 1);
+    assert.equal(st.activity, "needs-gas");
+    assert.deepEqual(core.notes, ["Auto Catalog needs ETH"]);
+    assert.deepEqual(core.removed, [], "the download is kept");
+    // Still no ETH: it doesn't download more it can't publish, and doesn't notify again.
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.started, ["lab/a"]);
+    assert.equal(core.notes.length, 1);
+    core.funded = true;
+    await auto.runNow();
+    await settle();
+    st = await auto.status();
+    assert.ok(core.published.includes("repo:/models/lab/a"), "published once there is ETH");
+    assert.equal(st.entries.find((e) => e.repo === "lab/a")!.state, "shared");
+    assert.ok(core.started.includes("lab/b"), "and carries on");
+    auto.stop();
+  });
+
+  await check("auto catalog: prunes only its own models nobody downloaded, and keeps to its space", async () => {
+    let now = Date.now();
+    const core = new FakeCore();
+    core.cfg = { ...core.cfg, spaceGB: 10, maxModelGB: 5, pruneDays: 14 };
+    core.popularList = [item("lab/a"), item("lab/b"), item("lab/c")];
+    for (const r of ["lab/a", "lab/b", "lab/c"]) core.licenses.set(r, "mit");
+    const auto = new AutoCatalog(mkdtempSync(join(tmpdir(), "hm-auto-")), core, fast(() => now));
+    await auto.runNow();
+    await settle();
+    await auto.runNow();
+    await settle();
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.started, ["lab/a", "lab/b"], "8 GB used of 10: a third 4 GB model doesn't fit");
+    assert.equal((await auto.status()).activity, "full");
+    // Ten days on, someone downloads lab/a; five more and lab/b, untouched for 15 days, goes.
+    now += 10 * DAY;
+    core.up.set("repo:/models/lab/a", 1_000_000);
+    await auto.runNow();
+    await settle();
+    now += 5 * DAY;
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.removed, ["repo:/models/lab/b"]);
+    assert.ok(core.started.includes("lab/c"), "the space it freed is used again");
+    assert.ok(!core.started.slice(2).includes("lab/b"), "a pruned model isn't taken again soon");
+    auto.stop();
+  });
+
+  await check("auto catalog: switched off, it does nothing", async () => {
+    const core = new FakeCore();
+    core.cfg = { ...core.cfg, enabled: false };
+    core.popularList = [item("lab/a")];
+    core.licenses.set("lab/a", "mit");
+    const auto = new AutoCatalog(mkdtempSync(join(tmpdir(), "hm-auto-")), core, fast());
+    const st = await auto.runNow();
+    assert.equal(st.activity, "off");
+    assert.deepEqual(core.started, []);
+    auto.stop();
+  });
+}

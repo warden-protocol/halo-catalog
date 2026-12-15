@@ -478,6 +478,19 @@ async function run(win) {
   assert.match(bad, /should start with http/);
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("!!document.querySelector('#save-settings')"), "settings form");
+  // Auto Catalog: off by default, its options appear when switched on (not saved here: it would reach Hugging Face).
+  assert.equal(settings.autoCatalog.enabled, false);
+  assert.deepEqual([settings.autoCatalog.format, settings.autoCatalog.origin], ["any", "original"]);
+  assert.equal(await count(js, "#auto-max-model"), 0);
+  await click(js, "[data-section=auto-catalog] [role=switch]");
+  await waitFor(() => js("!!document.querySelector('#auto-max-model')"), "auto catalog options");
+  assert.equal(await js("document.querySelector('[data-auto-format=any]').getAttribute('aria-checked')"), "true");
+  assert.equal(await js("document.querySelector('[data-auto-origin=original]').getAttribute('aria-checked')"), "true");
+  assert.match(await js(`window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, autoCatalog: { ...s.autoCatalog, maxModelGB: 500, spaceGB: 100 } })).then(() => 'saved', (e) => e.message)`), /bigger than its space/);
+  assert.equal((await js("window.haloModels.autoCatalogStatus()")).activity, "off");
+  await js("document.querySelector('[data-section=auto-catalog]').scrollIntoView()");
+  await shot(wc, "settings-auto-catalog.png");
+  await click(js, "[data-section=auto-catalog] [role=switch]");
   await waitFor(() => js("document.querySelectorAll('[data-testid=trusted-list] li').length === 1"), "trusted publishers listed");
   assert.match(await text(js, "[data-testid=trusted-list] li"), /Test Lab.*Built in/, "a built-in publisher shows its label");
   // Removing a built-in publisher sticks; adding it back clears that.
@@ -539,6 +552,15 @@ async function run(win) {
   await js(`document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"] [data-action=open]').click()`);
   await waitFor(() => js(`document.querySelector('[data-page=model]')?.dataset.filesId === "${remoteId}"`), "a Halo result opens the model's page");
   await js("document.querySelector('[data-tab=get]').click()");
+  // Get a model starts and pauses Auto Catalog (the same setting as in Settings).
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Start Auto Catalog button");
+  await shot(wc, "get-auto-catalog.png");
+  await click(js, "[data-action=auto-start]");
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-pause]')"), "Auto Catalog started");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, true);
+  await click(js, "[data-action=auto-pause]");
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Auto Catalog paused");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false);
   for (const s of ["ollama", "modelscope", "url", "huggingface"]) await js(`document.querySelector('[data-source=${s}]').click()`);
   const badHf = await js("window.haloModels.hfList('not a model').then(() => 'ok', (e) => e.message)");
   assert.match(badHf, /Hugging Face model/);

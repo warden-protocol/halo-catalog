@@ -637,6 +637,7 @@ p {
 }
 .search:focus,
 .field input:focus,
+.auto-prune input:focus,
 .field textarea:focus,
 .field select:focus {
   border-color: var(--action);
@@ -880,7 +881,8 @@ legend {
 }
 .field input,
 .field textarea,
-.field select {
+.field select,
+.auto-prune input {
   min-height: 42px;
   background: var(--paper);
   border: 1px solid var(--border);
@@ -3640,4 +3642,61 @@ code {
 }
 .xfer-details .row-actions {
   justify-content: flex-start;
+}
+
+/* Settings › Auto Catalog */
+.auto-head,
+.auto-prune {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.unit-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--slate);
+}
+.unit-input input {
+  width: 96px;
+}
+.info-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 50%;
+  font-size: 10.5px;
+  color: var(--slate);
+  cursor: help;
+  vertical-align: 1px;
+}
+.auto-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.auto-entries summary {
+  cursor: pointer;
+  color: var(--slate);
+}
+.auto-mark {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--slate);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-tag);
+  padding: 0 5px;
+}
+
+/* Get a model: start or pause Auto Catalog. */
+.auto-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }

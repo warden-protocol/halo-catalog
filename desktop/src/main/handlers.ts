@@ -365,6 +365,8 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     await core.addSource(id);
     return core.listModels();
   });
+  handle(IPC.autoCatalogStatus, () => core.auto.status());
+  handle(IPC.autoCatalogRun, () => core.auto.runNow());
   handle(IPC.sourceLicense, (id) => {
     if (typeof id !== "string" || id.length > 4096) throw new Error("Bad request");
     return core.sourceLicense(id);

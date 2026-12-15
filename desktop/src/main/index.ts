@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, type ConfirmView, type DownloadStatus, type VouchStatus } from "../shared/api.js";
@@ -98,6 +98,21 @@ async function main() {
       const t = confirmText(req);
       return confirmNative(t.view, t.touchId);
     },
+    setShared: async (id: string, on: boolean) => {
+      const current = settings.get();
+      const has = current.shared.includes(id);
+      if (on && !has) await settings.save({ ...current, shared: [...current.shared, id] });
+      if (!on && has) await settings.save({ ...current, shared: current.shared.filter((n) => n !== id) });
+    },
+    notify: (title: string, body: string) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({ title, body });
+      n.on("click", () => {
+        showWindow();
+        send(IPC.openTab, "settings");
+      });
+      n.show();
+    },
   });
 
   void core.applySpeedLimits();
@@ -115,7 +130,10 @@ async function main() {
 
   // Shares start once the window is up, one after another: the first seconds belong to the window.
   // Opened at login (no window), they start at once.
-  const restore = () => void core.restore(settings.get().shared);
+  const restore = () => {
+    void core.restore(settings.get().shared);
+    core.auto.start();
+  };
   if (openedAtLogin || !window) restore();
   else {
     let started = false;

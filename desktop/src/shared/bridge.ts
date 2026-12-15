@@ -76,6 +76,8 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   onVouch: (cb) => subscribe<VouchStatus>(IPC.vouchEvent, cb),
   addSource: (modelId) => invoke(IPC.addSource, String(modelId)),
   sourceLicense: (modelId) => invoke(IPC.sourceLicense, String(modelId)),
+  autoCatalogStatus: () => invoke(IPC.autoCatalogStatus),
+  autoCatalogRun: () => invoke(IPC.autoCatalogRun),
 };
   return api;
 }

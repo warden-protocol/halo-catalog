@@ -44,6 +44,54 @@ export interface Settings {
   /** Speed limits in bytes per second; 0 means no limit. The download limit covers peers and direct downloads together. */
   downloadLimit: number;
   uploadLimit: number;
+  /** Auto Catalog: download popular models that aren't in the catalog yet, publish and share them. */
+  autoCatalog: AutoCatalogSettings;
+}
+
+export interface AutoCatalogSettings {
+  enabled: boolean;
+  /** Largest model it takes, in GB. */
+  maxModelGB: number;
+  /** Disk space for the models it adds, in GB. */
+  spaceGB: number;
+  /** Delete a model it added once nobody has downloaded from this app for `pruneDays` days. */
+  prune: boolean;
+  pruneDays: number;
+  format: "any" | "gguf" | "safetensors";
+  origin: "any" | "original" | "quantized";
+}
+
+/** One model Auto Catalog added (or is adding). */
+export interface AutoCatalogEntry {
+  repo: string;
+  /** The local model's id once downloaded (as in LocalModel.id). */
+  modelId: string | null;
+  /** The download's id while it runs. */
+  downloadId?: string | null;
+  bytes: number;
+  license: string | null;
+  state: "downloading" | "publishing" | "needs-gas" | "shared" | "failed";
+  message: string | null;
+  addedAt: number;
+  /** Last time someone downloaded from this app (ms), or null. */
+  lastUploadAt: number | null;
+  /** Bytes sent to other people in total. */
+  uploaded: number;
+}
+
+export interface AutoCatalogStatus {
+  enabled: boolean;
+  /** What it is doing now, in a few words. */
+  activity: "off" | "idle" | "looking" | "downloading" | "publishing" | "needs-gas" | "full" | "error";
+  message: string | null;
+  /** Bytes used by the models it added, and the space allowed. */
+  usedBytes: number;
+  spaceBytes: number;
+  entries: AutoCatalogEntry[];
+  /** Models waiting for ETH on Base to be published. */
+  waitingForGas: number;
+  lastRunAt: number | null;
+  nextRunAt: number | null;
 }
 
 export interface TrustedPublisher {
@@ -145,6 +193,8 @@ export interface LocalModel {
   inCatalog: boolean;
   shareState: ShareState;
   shareMessage: string | null;
+  /** Added by Auto Catalog (and removed by it when pruning). */
+  auto?: boolean;
   /** With shareState "error": the app tries again by itself, so a fixed cause heals without a restart. */
   shareRetrying?: boolean;
   /** With shareState "sharing": files are served, but the catalog doesn't count this app as a seeder (an outside engine). */
@@ -997,6 +1047,10 @@ export interface HaloModelsApi {
   addSource(modelId: string): Promise<LocalModel[]>;
   /** What the model's own source says its licence is (for the publish form). Never a guess. */
   sourceLicense(modelId: string): Promise<SourceLicenseView>;
+  /** What Auto Catalog is doing, and the models it added. */
+  autoCatalogStatus(): Promise<AutoCatalogStatus>;
+  /** Look for the next model now instead of at the next scheduled run. */
+  autoCatalogRun(): Promise<AutoCatalogStatus>;
   /** Whether a Hugging Face token is saved (the token itself never comes back to the page). */
   hfTokenSet(): Promise<boolean>;
   setHfToken(token: string | null): Promise<boolean>;
@@ -1068,6 +1122,8 @@ export const IPC = {
   vouchEvent: "hm:vouch-event",
   addSource: "hm:add-source",
   sourceLicense: "hm:source-license",
+  autoCatalogStatus: "hm:auto-catalog-status",
+  autoCatalogRun: "hm:auto-catalog-run",
 } as const;
 
 export const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";

@@ -14,6 +14,7 @@ import { Wallet } from "ethers";
 import type { CatalogEntry } from "../../src/api.js";
 import { ggufBytes } from "../../test/gguf-fixture.js";
 import { cameFromText, Core } from "../src/main/core.js";
+import { autoCatalogChecks } from "./autocatalog-checks.js";
 import { executeRemoval, isInside, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf } from "../src/main/remove.js";
 import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
@@ -1096,6 +1097,8 @@ async function main() {
     const { checkAppContents } = require("./verify-signed.cjs") as { checkAppContents: (asar: string) => void };
     assert.equal(typeof checkAppContents, "function");
   });
+
+  await autoCatalogChecks(check);
 
   await check("packaging: the fuse check fails an app whose fuses aren't set", async () => {
     const require = createRequire(join(desktop, "scripts/verify-signed.cjs"));

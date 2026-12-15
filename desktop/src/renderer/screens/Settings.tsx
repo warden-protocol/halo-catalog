@@ -3,6 +3,7 @@ import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, typ
 import { api, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, ON_WINDOWS, PathText, secretKept, thisDevice, trayName } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 import { WalletCard } from "../WalletCard.js";
+import { AutoCatalogSection } from "./AutoCatalog.js";
 
 export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
   const [form, setForm] = useState<Settings | null>(null);
@@ -169,6 +170,8 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           mode={form.checkForUpdates === false ? "off" : form.autoInstallUpdates === false || ON_SERVER ? "tell" : "auto"}
           onMode={(m) => set({ checkForUpdates: m !== "off", ...(ON_SERVER ? {} : { autoInstallUpdates: m === "auto" || (m === "off" && form.autoInstallUpdates !== false) }) })}
         />
+
+        <AutoCatalogSection value={form.autoCatalog} onChange={(autoCatalog) => set({ autoCatalog })} />
 
         <fieldset data-section="speed">
           <legend>Speed limits</legend>

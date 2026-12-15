@@ -202,6 +202,14 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const t = confirmText(req);
       return confirm(t.view, t.message);
     },
+    setShared: async (id: string, on: boolean) => {
+      const current = settings.get();
+      const has = current.shared.includes(id);
+      if (on && !has) await settings.save({ ...current, shared: [...current.shared, id] });
+      if (!on && has) await settings.save({ ...current, shared: current.shared.filter((n) => n !== id) });
+    },
+    // No system notifications on a server: Settings and My models show it.
+    notify: (title: string, body: string) => log(`${title}: ${body}`),
     log,
   });
 
@@ -240,6 +248,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   void core.applySpeedLimits();
   void wallet.signer().catch((err: Error) => log(`wallet: ${err.message}`));
   void core.restore(settings.get().shared);
+  core.auto.start();
 
   const server = createServer((req, res) => {
     route(req, res).catch((err: unknown) => {
