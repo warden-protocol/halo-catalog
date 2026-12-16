@@ -3758,6 +3758,7 @@ code {
 }
 .home-invite p {
   font-size: 14px;
+  text-wrap: balance;
 }
 .home-invite-on {
   padding: 14px 18px;

@@ -66,8 +66,8 @@ function AutoCatalogInvite({ onOpenSettings }: { onOpenSettings: () => void }) {
     return (
       <div className="home-invite" data-home-invite="off">
         <div className="home-invite-text">
-          <h3>Make open AI models permanent</h3>
-          <p className="muted">Lend spare disk space so open-weight models stay available to everyone.</p>
+          <h3>Become a keeper of open intelligence</h3>
+          <p className="muted">Every model you share makes open AI more resilient, persistent and accessible to everyone.</p>
         </div>
         <button
           type="button"
