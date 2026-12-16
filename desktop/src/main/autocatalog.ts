@@ -24,7 +24,10 @@ export interface AutoHost {
   /** Start downloading into the download folder; returns the download's id. */
   download(key: string, optionId: string): string;
   downloadStatus(id: string): DownloadStatus | undefined;
-  resumeDownload(id: string): Promise<boolean>;
+  /** Carry on an unfinished download; returns its id afterwards (a newer revision gets a new one). */
+  resumeDownload(id: string): Promise<string>;
+  /** Stop a download and delete what it has on disk. */
+  cancelDownload(id: string): Promise<void>;
   /** Switch sharing on (remembered across restarts) and publish if new. Never asks: turning Auto Catalog on is the consent. */
   share(modelId: string, license: string): Promise<{ state: ShareState; message: string | null }>;
   /** Enough ETH on Base for a publish? */
@@ -53,6 +56,8 @@ interface Saved {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const GB = 1024 ** 3;
+/** Times in a row a failed download is resumed without getting further before it is given up. */
+const RESUMES = 5;
 
 export interface AutoTimings {
   /** Between looks when there's nothing to do. Default 6 hours. */
@@ -65,6 +70,8 @@ export interface AutoTimings {
   pollMs?: number;
   /** First look after start. Default 1 minute. */
   firstMs?: number;
+  /** After a download fails, before it is resumed (doubling each time). Default 1 minute. */
+  resumeMs?: number;
   now?: () => number;
 }
 
@@ -82,6 +89,7 @@ export class AutoCatalog {
   private lastRunAt: number | null = null;
   private nextRunAt: number | null = null;
   private gasNotified = false;
+  private following = new Set<AutoCatalogEntry>();
   private stopped = false;
   private readonly t: Required<AutoTimings>;
 
@@ -90,7 +98,7 @@ export class AutoCatalog {
     private readonly host: AutoHost,
     timings: AutoTimings = {},
   ) {
-    this.t = { idleMs: 6 * HOUR, nextMs: 60_000, gasMs: 15 * 60_000, pollMs: 5000, firstMs: 60_000, now: Date.now, ...timings };
+    this.t = { idleMs: 6 * HOUR, nextMs: 60_000, gasMs: 15 * 60_000, pollMs: 5000, firstMs: 60_000, resumeMs: 60_000, now: Date.now, ...timings };
     this.file = join(dataDir, "auto-catalog.json");
     this.loaded = readFile(this.file, "utf8").then(
       (raw) => {
@@ -353,20 +361,72 @@ export class AutoCatalog {
 
   /** Wait for an entry's download, then publish it. */
   private async follow(e: AutoCatalogEntry): Promise<void> {
-    const id = e.downloadId ?? "";
+    // One follower per download (a round can start while it is waiting).
+    if (this.following.has(e)) return;
+    this.following.add(e);
+    try {
+      await this.followDownload(e);
+    } finally {
+      this.following.delete(e);
+    }
+  }
+
+  private async followDownload(e: AutoCatalogEntry): Promise<void> {
+    let id = e.downloadId ?? "";
     this.set("downloading", e.repo);
     let st = this.host.downloadStatus(id);
+    const resume = async (): Promise<boolean> => {
+      const next = await this.host.resumeDownload(id).catch((err: Error) => {
+        this.host.log(`auto catalog: resuming ${e.repo}: ${err.message}`);
+        return null;
+      });
+      if (!next) return false;
+      if (next !== id) {
+        id = next;
+        e.downloadId = next;
+        await this.save();
+      }
+      return true;
+    };
     // Interrupted by a restart: carry on from the parts already on disk.
-    if (!st && !(await this.host.resumeDownload(id).catch(() => false))) {
+    if (!st && !(await resume())) {
       return this.fail(e, "The download was interrupted.");
     }
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms).unref?.());
+    let resumes = 0;
+    let reached = st?.downloaded ?? 0;
     for (;;) {
       if (this.stopped) return;
       st = this.host.downloadStatus(id);
-      if (st?.phase === "done" || st?.phase === "error" || !st) break;
-      await new Promise((r) => setTimeout(r, this.t.pollMs).unref?.());
+      if (!st || st.phase === "done") break;
+      if (st.phase === "error") {
+        // Paused by hand: wait for Resume rather than give it up and start another.
+        if (st.paused) {
+          await sleep(this.t.pollMs);
+          continue;
+        }
+        // A dropped connection or a busy server: carry on from what's on disk, a few times.
+        if (st.resumable) {
+          if (st.downloaded > reached) resumes = 0;
+          reached = Math.max(reached, st.downloaded);
+          if (resumes < RESUMES) {
+            const wait = this.t.resumeMs * 2 ** resumes++;
+            this.host.log(`auto catalog: ${e.repo}: ${st.message ?? "the download stopped"}; resuming in ${Math.round(wait / 1000)} s`);
+            await sleep(wait);
+            if (this.stopped) return;
+            if (await resume()) continue;
+          }
+        }
+        break;
+      }
+      await sleep(this.t.pollMs);
     }
-    if (st?.phase !== "done" || !st.shareId) return this.fail(e, st?.phase === "error" ? (st.message ?? "The download failed.") : st?.shareNote ?? "The download can't be shared.");
+    if (st?.phase !== "done" || !st.shareId) {
+      const why = !st ? "The download was cancelled." : st.phase === "error" ? (st.message ?? "The download failed.") : (st.shareNote ?? "The download can't be shared.");
+      // Don't leave a half download behind that nothing will finish and the space doesn't count.
+      if (st && st.phase === "error") await this.host.cancelDownload(id).catch(() => undefined);
+      return this.fail(e, why);
+    }
     e.modelId = st.shareId;
     e.downloadId = null;
     e.bytes = st.total || e.bytes;
