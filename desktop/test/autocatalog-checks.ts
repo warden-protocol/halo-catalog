@@ -245,6 +245,48 @@ export async function autoCatalogChecks(check: (name: string, fn: () => void | P
     auto.stop();
   });
 
+  await check("auto catalog: what it added, and a download in progress, are still its own after a restart, even offline at first", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hm-auto-"));
+    const core = new FakeCore();
+    core.popularList = [item("lab/a"), item("lab/b")];
+    core.licenses.set("lab/a", "mit");
+    core.licenses.set("lab/b", "mit");
+    const first = new AutoCatalog(dir, core, fast());
+    await first.runNow();
+    await settle();
+    // lab/b is still downloading when the app quits.
+    core.download = (key: string, optionId: string) => {
+      const id = `get:${key}:${optionId}`;
+      core.started.push(key.slice(3));
+      core.downloads.set(id, { filesId: id, name: key, source: "huggingface", phase: "downloading", downloaded: GB, total: 4 * GB, peers: 0 });
+      return id;
+    };
+    await first.runNow();
+    await settle();
+    first.stop();
+    assert.equal((await first.status()).entries.length, 2);
+    // A new app: the engine's downloads are gone; the saved list isn't.
+    core.downloads.clear();
+    const resumed: string[] = [];
+    core.resumeDownload = async (id: string) => {
+      resumed.push(id);
+      // No network yet right after start: the first try can't look the model up.
+      if (resumed.length === 1) throw new Error("Couldn't reach Hugging Face.");
+      core.downloads.set(id, { filesId: id, name: id, source: "huggingface", phase: "done", downloaded: 4 * GB, total: 4 * GB, peers: 0, shareId: "repo:/models/lab/b" });
+      return id;
+    };
+    const second = new AutoCatalog(dir, core, { ...fast(), resumeMs: 5 });
+    const before = await second.status();
+    assert.equal(before.entries.length, 2, "both models are counted right after the restart");
+    assert.equal(before.usedBytes, 8 * GB);
+    await second.runNow();
+    await settle();
+    assert.deepEqual(resumed, ["get:hf:lab/b:snap", "get:hf:lab/b:snap"], "the download carries on, after a failed first try");
+    assert.deepEqual(core.cancelled, []);
+    assert.deepEqual((await second.status()).entries.map((e) => e.state).sort(), ["shared", "shared"]);
+    second.stop();
+  });
+
   await check("auto catalog: switched off, it does nothing", async () => {
     const core = new FakeCore();
     core.cfg = { ...core.cfg, enabled: false };

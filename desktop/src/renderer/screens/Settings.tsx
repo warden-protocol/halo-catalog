@@ -650,6 +650,7 @@ type UpdateMode = "auto" | "tell" | "off";
 function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: UpdateMode) => void }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     void api()
@@ -679,7 +680,7 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
       : status.state === "current"
         ? "This is the latest version."
         : status.state === "ready"
-          ? `Version ${status.latest} is ready: restart to install it.`
+          ? `Version ${status.latest} is downloaded and ready.`
           : status.state === "downloading"
             ? `Version ${status.latest} is downloading…`
             : `Version ${status.latest} is available.`;
@@ -700,10 +701,22 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
           {found ?? (mode === "off" ? "Halo Catalog isn't looking for updates." : "Not checked yet.")}
           {status?.checkedAt ? ` Checked ${new Date(status.checkedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.` : ""}
         </span>
-        <button type="button" className="btn btn-ghost btn-small" data-action="check-update" disabled={checking} onClick={check}>
-          {checking ? "Checking…" : "Check now"}
-        </button>
+        {status?.state === "ready" ? (
+          // Already downloaded: the one thing left is to restart into it.
+          <button type="button" className="btn btn-small" data-action="install-update" onClick={() => void api().installUpdate().catch((e) => setUpdateError(errorText(e)))}>
+            Restart to update
+          </button>
+        ) : status?.state === "available" && !ON_SERVER ? (
+          <button type="button" className="btn btn-small" data-action="download-update" onClick={() => void api().downloadUpdate().catch((e) => setUpdateError(errorText(e)))}>
+            Install it
+          </button>
+        ) : (
+          <button type="button" className="btn btn-ghost btn-small" data-action="check-update" disabled={checking} onClick={check}>
+            {checking ? "Checking…" : "Check now"}
+          </button>
+        )}
       </div>
+      {updateError && <div className="small err">{updateError}</div>}
       <small className="hint">Looking for a version asks GitHub once a day. Nothing about {thisDevice} is sent.</small>
     </fieldset>
   );
