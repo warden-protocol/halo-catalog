@@ -6,15 +6,17 @@ import { UpdateNotice } from "./UpdateNotice.js";
 import { DiscoverScreen } from "./screens/Discover.js";
 import { FirstRun } from "./screens/FirstRun.js";
 import { GetModelScreen } from "./screens/GetModel.js";
+import { HomeScreen } from "./screens/Home.js";
 import { ModelsScreen } from "./screens/Models.js";
 import { SettingsScreen } from "./screens/Settings.js";
 import { formatRate, useTransferStats } from "./transfers.js";
 import { api, errorText, Icon, shortAddress, shortcutKey } from "./ui.js";
 
-type Tab = "models" | "get" | "discover" | "activity" | "settings";
+type Tab = "home" | "models" | "get" | "discover" | "activity" | "settings";
 
+// "models" (the full list of my models) isn't in the sidebar: Home leads to it, and Home stays lit while it is open.
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
-  { id: "models", label: "My models", hint: "Share what you have" },
+  { id: "home", label: "Home", hint: "Your models and the network" },
   { id: "get", label: "Get a model", hint: "Halo, Hugging Face, Ollama, links" },
   { id: "discover", label: "Catalog", hint: "Shared peer to peer" },
   { id: "activity", label: "Activity", hint: "Downloads, sharing, spot checks" },
@@ -32,7 +34,7 @@ function readWelcomed(): boolean {
 }
 
 export function App() {
-  const [tab, setTabState] = useState<Tab>("models");
+  const [tab, setTabState] = useState<Tab>("home");
   const contentRef = useRef<HTMLElement>(null);
   // A halo-catalog://model/<id> link opens that model in the Catalog.
   const [linkedModel, setLinkedModel] = useState<string | null>(null);
@@ -111,6 +113,7 @@ export function App() {
     );
   }
 
+  const lit: Tab = tab === "models" ? "home" : tab;
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -127,8 +130,8 @@ export function App() {
               key={t.id}
               type="button"
               data-tab={t.id}
-              className={`nav-item${tab === t.id ? " active" : ""}`}
-              aria-current={tab === t.id ? "page" : undefined}
+              className={`nav-item${lit === t.id ? " active" : ""}`}
+              aria-current={lit === t.id ? "page" : undefined}
               onClick={() => setTab(t.id)}
               title={`${t.label} (${shortcutKey}${TABS.indexOf(t) + 1})`}
             >
@@ -167,8 +170,18 @@ export function App() {
       <main className="content" id="content" ref={contentRef}>
         {walletOpen && wallet && <WalletDialog wallet={wallet} onClose={() => setWalletOpen(false)} />}
         <UpdateNotice />
-        <ErrorBoundary key={tab} onReset={() => setTab("models")}>
-        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} />}
+        <ErrorBoundary key={tab} onReset={() => setTab("home")}>
+        {tab === "home" && (
+          <HomeScreen
+            onOpenModels={() => setTab("models")}
+            onOpenActivity={() => setTab("activity")}
+            onOpenCatalog={() => setTab("discover")}
+            onOpenGet={() => setTab("get")}
+            onOpenSettings={() => setTab("settings")}
+            onOpenModel={openModel}
+          />
+        )}
+        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onBack={() => setTab("home")} />}
         {tab === "get" && <GetModelScreen
             onOpenSettings={() => setTab("settings")}
             onOpenModel={openModel}
@@ -221,7 +234,7 @@ class ErrorBoundary extends Component<{ children: ReactNode; onReset: () => void
               this.props.onReset();
             }}
           >
-            Back to My models
+            Back to Home
           </button>
         </div>
       </section>

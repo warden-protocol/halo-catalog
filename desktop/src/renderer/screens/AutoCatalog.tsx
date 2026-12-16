@@ -256,7 +256,7 @@ export function AutoCatalogButton({ onOpenSettings }: { onOpenSettings?: () => v
 }
 
 /** One short line: what Auto Catalog is doing now. */
-function autoLine(s: AutoCatalogStatus): string {
+export function autoLine(s: AutoCatalogStatus): string {
   const used = `${formatBytes(s.usedBytes)} of ${formatBytes(s.spaceBytes)}`;
   switch (s.activity) {
     case "downloading":
