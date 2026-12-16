@@ -26,7 +26,7 @@ const SOURCES: Array<{ id: Origin; label: string }> = [
 ];
 
 
-export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings: () => void; onOpenModel: (filesId: string) => void }) {
+export function GetModelScreen({ onOpenSettings, onSetupAuto, onOpenModel }: { onOpenSettings: () => void; onSetupAuto?: () => void; onOpenModel: (filesId: string) => void }) {
   const [source, setSource] = useState<Origin>("huggingface");
   const [listing, setListing] = useState<SourceListingView | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export function GetModelScreen({ onOpenSettings, onOpenModel }: { onOpenSettings
             fingerprint before it's saved, and you can share it afterwards.
           </p>
         </div>
-        <AutoCatalogButton onOpenSettings={onOpenSettings} />
+        <AutoCatalogButton onOpenSettings={onOpenSettings} onSetup={onSetupAuto} />
       </header>
       {!listing && (
         <div className="segmented" role="radiogroup" aria-label="Where to get it from">

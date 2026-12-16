@@ -35,6 +35,12 @@ function readWelcomed(): boolean {
 
 export function App() {
   const [tab, setTabState] = useState<Tab>("home");
+  // Set when Settings is opened to set up Auto Catalog's limits before its first start.
+  const [settingsFocus, setSettingsFocus] = useState<"auto-catalog-setup" | undefined>(undefined);
+  const setupAuto = () => {
+    setSettingsFocus("auto-catalog-setup");
+    setTabState("settings");
+  };
   const contentRef = useRef<HTMLElement>(null);
   // A halo-catalog://model/<id> link opens that model in the Catalog.
   const [linkedModel, setLinkedModel] = useState<string | null>(null);
@@ -56,6 +62,7 @@ export function App() {
   };
   // Every section opens at the top; picking the section you're on scrolls it back up.
   const setTab = (next: Tab) => {
+    setSettingsFocus(undefined);
     if (next === tab) contentRef.current?.scrollTo({ top: 0 });
     setTabState(next);
   };
@@ -178,12 +185,14 @@ export function App() {
             onOpenCatalog={() => setTab("discover")}
             onOpenGet={() => setTab("get")}
             onOpenSettings={() => setTab("settings")}
+            onSetupAuto={setupAuto}
             onOpenModel={openModel}
           />
         )}
         {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onBack={() => setTab("home")} />}
         {tab === "get" && <GetModelScreen
             onOpenSettings={() => setTab("settings")}
+            onSetupAuto={setupAuto}
             onOpenModel={openModel}
           />}
         {tab === "discover" && (
@@ -201,7 +210,7 @@ export function App() {
             onOpenModel={openModel}
           />
         )}
-        {tab === "settings" && <SettingsScreen wallet={wallet} />}
+        {tab === "settings" && <SettingsScreen wallet={wallet} focus={settingsFocus} onStarted={() => setTab("home")} />}
         </ErrorBoundary>
       </main>
     </div>

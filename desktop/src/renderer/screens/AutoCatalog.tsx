@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AutoCatalogEntry, AutoCatalogSettings, AutoCatalogStatus } from "../../shared/api.js";
 import { api, errorText, formatBytes, Icon, Notice, timeAgo, Toggle } from "../ui.js";
 
@@ -36,7 +36,35 @@ const ACTIVITY: Record<AutoCatalogStatus["activity"], string> = {
  * Settings › Auto Catalog. The settings are part of the Settings form (saved with it); the status
  * below them is live.
  */
-export function AutoCatalogSection({ value, onChange }: { value: AutoCatalogSettings; onChange: (next: AutoCatalogSettings) => void }) {
+const SET_UP_KEY = "halo-models.auto-catalog-set-up";
+
+/** Has the person seen Auto Catalog's limits before it ran? The first start goes through Settings. */
+export function autoCatalogSetUp(): boolean {
+  try {
+    return localStorage.getItem(SET_UP_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function markAutoCatalogSetUp(): void {
+  try {
+    localStorage.setItem(SET_UP_KEY, "1");
+  } catch {
+    // Only means the limits are shown once more.
+  }
+}
+
+/**
+ * `setup`: opened from a first "Turn on": the section is brought into view and offers to start
+ * with the limits shown, without scrolling to the form's Save.
+ */
+export function AutoCatalogSection({ value, onChange, setup }: { value: AutoCatalogSettings; onChange: (next: AutoCatalogSettings) => void; setup?: { onConfirm: () => Promise<void> } }) {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    if (setup) ref.current?.scrollIntoView({ block: "start" });
+  }, [setup !== undefined]);
   const [status, setStatus] = useState<AutoCatalogStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +86,7 @@ export function AutoCatalogSection({ value, onChange }: { value: AutoCatalogSett
   const pct = status && status.spaceBytes > 0 ? Math.min(100, (status.usedBytes / status.spaceBytes) * 100) : 0;
 
   return (
-    <fieldset data-section="auto-catalog">
+    <fieldset data-section="auto-catalog" ref={ref} className={setup ? "auto-setup" : undefined}>
       <legend>Auto Catalog</legend>
       <div className="auto-head">
         <Toggle on={value.enabled} label="Auto Catalog" onChange={(enabled) => set({ enabled })} />
@@ -75,7 +103,7 @@ export function AutoCatalogSection({ value, onChange }: { value: AutoCatalogSett
         </span>
       </div>
 
-      {value.enabled && (
+      {(value.enabled || setup) && (
         <>
           <div className="field-row">
             <label className="field" htmlFor="auto-max-model">
@@ -186,7 +214,34 @@ export function AutoCatalogSection({ value, onChange }: { value: AutoCatalogSett
           {error && <Notice tone="error">{error}</Notice>}
         </div>
       )}
-      {value.enabled && !live && <small className="hint">Starts when you save.</small>}
+      {setup ? (
+        <div className="auto-setup-confirm" data-auto-setup>
+          <span className="small">Check the limits above, then start.</span>
+          <button
+            type="button"
+            className="btn btn-primary with-icon"
+            data-action="auto-setup-start"
+            disabled={starting}
+            onClick={async () => {
+              setStarting(true);
+              setError(null);
+              try {
+                await setup.onConfirm();
+              } catch (err) {
+                setError(errorText(err));
+              } finally {
+                setStarting(false);
+              }
+            }}
+          >
+            <Icon name="play" />
+            Turn on with these limits
+          </button>
+        </div>
+      ) : (
+        value.enabled && !live && <small className="hint">Starts when you save.</small>
+      )}
+      {setup && error && <Notice tone="error">{error}</Notice>}
     </fieldset>
   );
 }
@@ -202,7 +257,7 @@ function timeUntil(ms: number): string {
  * Start or pause Auto Catalog from Get a model, with what it is doing. The same switch as in
  * Settings (it saves Settings.autoCatalog.enabled); the limits and filters stay in Settings.
  */
-export function AutoCatalogButton({ onOpenSettings }: { onOpenSettings?: () => void }) {
+export function AutoCatalogButton({ onOpenSettings, onSetup }: { onOpenSettings?: () => void; onSetup?: () => void }) {
   const [status, setStatus] = useState<AutoCatalogStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,6 +279,8 @@ export function AutoCatalogButton({ onOpenSettings }: { onOpenSettings?: () => v
         disabled={busy}
         title={on ? "Stop adding models. The ones it added stay and keep being shared." : "Download popular models that aren't in the catalog yet, publish and share them. Limits and filters are in Settings."}
         onClick={async () => {
+          // The first start shows the limits first.
+          if (!on && onSetup && !autoCatalogSetUp()) return onSetup();
           setBusy(true);
           setError(null);
           try {

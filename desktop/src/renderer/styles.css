@@ -3897,3 +3897,24 @@ code {
 .home .net-idle {
   height: 72px;
 }
+/* Opened from a first "Turn on": the limits stand out, with their own start button. */
+fieldset.auto-setup {
+  outline: 2px solid var(--action-tint);
+  outline-offset: 6px;
+  border-radius: var(--radius-control);
+  scroll-margin-top: 24px;
+}
+.auto-setup-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.home-row-meta .brand-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+}

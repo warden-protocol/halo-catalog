@@ -3,9 +3,9 @@ import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, typ
 import { api, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, ON_WINDOWS, PathText, secretKept, thisDevice, trayName } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 import { WalletCard } from "../WalletCard.js";
-import { AutoCatalogSection } from "./AutoCatalog.js";
+import { AutoCatalogSection, markAutoCatalogSetUp } from "./AutoCatalog.js";
 
-export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
+export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInfo | null; focus?: "auto-catalog-setup"; onStarted?: () => void }) {
   const [form, setForm] = useState<Settings | null>(null);
   const [indexerText, setIndexerText] = useState("");
   const [saved, setSaved] = useState(false);
@@ -29,11 +29,12 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
     setForm({ ...form, ...patch });
   };
 
-  const save = async () => {
+  const save = async (patch: Partial<Settings> = {}, rethrow = false) => {
     setError(null);
     try {
       const next = await api().saveSettings({
         ...form,
+        ...patch,
         indexers: indexerText
           .split(/[\s,]+/)
           .map((s) => s.trim())
@@ -42,8 +43,11 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
       setForm(next);
       setIndexerText(next.indexers.join("\n"));
       setSaved(true);
+      if (next.autoCatalog.enabled) markAutoCatalogSetUp();
+      return next;
     } catch (e) {
       setError(errorText(e));
+      if (rethrow) throw e;
     }
   };
 
@@ -171,7 +175,20 @@ export function SettingsScreen({ wallet }: { wallet: WalletInfo | null }) {
           onMode={(m) => set({ checkForUpdates: m !== "off", ...(ON_SERVER ? {} : { autoInstallUpdates: m === "auto" || (m === "off" && form.autoInstallUpdates !== false) }) })}
         />
 
-        <AutoCatalogSection value={form.autoCatalog} onChange={(autoCatalog) => set({ autoCatalog })} />
+        <AutoCatalogSection
+          value={form.autoCatalog}
+          onChange={(autoCatalog) => set({ autoCatalog })}
+          setup={
+            focus === "auto-catalog-setup" && !form.autoCatalog.enabled
+              ? {
+                  onConfirm: async () => {
+                    const next = await save({ autoCatalog: { ...form.autoCatalog, enabled: true } }, true);
+                    if (next?.autoCatalog.enabled) onStarted?.();
+                  },
+                }
+              : undefined
+          }
+        />
 
         <fieldset data-section="speed">
           <legend>Speed limits</legend>

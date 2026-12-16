@@ -558,9 +558,17 @@ async function run(win) {
   // Get a model starts and pauses Auto Catalog (the same setting as in Settings).
   await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Start Auto Catalog button");
   await shot(wc, "get-auto-catalog.png");
+  // The first start opens Settings at Auto Catalog's limits; it starts only from there.
   await click(js, "[data-action=auto-start]");
-  await waitFor(() => js("!!document.querySelector('[data-action=auto-pause]')"), "Auto Catalog started");
+  await waitFor(() => js("!!document.querySelector('#settings [data-section=auto-catalog].auto-setup [data-action=auto-setup-start]')"), "the limits before the first start");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false, "not started before the limits were seen");
+  await sleep(300);
+  await shot(wc, "auto-catalog-setup.png");
+  await click(js, "[data-action=auto-setup-start]");
+  await waitFor(() => js("!!document.querySelector('#home .home-invite-on')"), "started, back on Home");
   assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, true);
+  await click(js, "[data-tab=get]");
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-pause]')"), "Auto Catalog started");
   await click(js, "[data-action=auto-pause]");
   await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Auto Catalog paused");
   assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false);

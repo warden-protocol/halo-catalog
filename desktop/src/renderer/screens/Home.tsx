@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AutoCatalogStatus, CatalogItem, LocalModel } from "../../shared/api.js";
 import { formatRate, useTransferStats } from "../transfers.js";
-import { api, errorText, formatBytes, Icon, ModelLogo, thisDevice, timeAgo } from "../ui.js";
-import { autoLine } from "./AutoCatalog.js";
+import { api, errorText, formatBytes, Icon, ModelLogo, SourceLogo, thisDevice, timeAgo } from "../ui.js";
+import { autoCatalogSetUp, autoLine } from "./AutoCatalog.js";
 import { NetGraph } from "./Downloads.js";
 
 const MY_MODELS_SHOWN = 5;
@@ -12,12 +12,14 @@ const NEW_SHOWN = 6;
  * Home: the one invitation (Auto Catalog), then what is here (my models), what is moving (the
  * network) and what is new in the catalog. Every panel links to its full screen.
  */
-export function HomeScreen({ onOpenModels, onOpenActivity, onOpenCatalog, onOpenGet, onOpenSettings, onOpenModel }: {
+export function HomeScreen({ onOpenModels, onOpenActivity, onOpenCatalog, onOpenGet, onOpenSettings, onSetupAuto, onOpenModel }: {
   onOpenModels: () => void;
   onOpenActivity: () => void;
   onOpenCatalog: () => void;
   onOpenGet: () => void;
   onOpenSettings: () => void;
+  /** The first "Turn on": Settings, at Auto Catalog's limits. */
+  onSetupAuto: () => void;
   onOpenModel: (filesId: string) => void;
 }) {
   return (
@@ -25,7 +27,7 @@ export function HomeScreen({ onOpenModels, onOpenActivity, onOpenCatalog, onOpen
       <header className="screen-head">
         <h2>Home</h2>
       </header>
-      <AutoCatalogInvite onOpenSettings={onOpenSettings} />
+      <AutoCatalogInvite onOpenSettings={onOpenSettings} onSetup={onSetupAuto} />
       <div className="home-grid">
         <MyModelsPanel onOpenModels={onOpenModels} onOpenGet={onOpenGet} />
         <NetworkPanel onOpenActivity={onOpenActivity} />
@@ -36,7 +38,7 @@ export function HomeScreen({ onOpenModels, onOpenActivity, onOpenCatalog, onOpen
 }
 
 /** Off: the invitation and one button. On: what it is doing, in one line. */
-function AutoCatalogInvite({ onOpenSettings }: { onOpenSettings: () => void }) {
+function AutoCatalogInvite({ onOpenSettings, onSetup }: { onOpenSettings: () => void; onSetup: () => void }) {
   const [status, setStatus] = useState<AutoCatalogStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +77,7 @@ function AutoCatalogInvite({ onOpenSettings }: { onOpenSettings: () => void }) {
           data-action="auto-start"
           disabled={busy}
           title={`Uses up to ${space} on ${thisDevice} and a little ETH on Base to publish each model. Models nobody downloads are removed. Limits are in Settings.`}
-          onClick={() => void flip()}
+          onClick={() => (autoCatalogSetUp() ? void flip() : onSetup())}
         >
           <Icon name="play" />
           Turn on Auto Catalog
@@ -151,7 +153,10 @@ function MyModelsPanel({ onOpenModels, onOpenGet }: { onOpenModels: () => void; 
               <button type="button" className="home-row" onClick={onOpenModels}>
                 <ModelLogo names={[m.name, m.upstream]} />
                 <span className="home-row-name">{m.name}</span>
-                <span className="home-row-meta">{formatBytes(m.size)}</span>
+                <span className="home-row-meta">
+                  <SourceLogo where={m.source === "folder" ? m.location : m.source} />
+                  {formatBytes(m.size)}
+                </span>
                 <span className={`share-mark share-${m.shareState === "sharing" ? "on" : "off"}`} title={m.shareState === "sharing" ? "Shared" : "Not shared"} aria-label={m.shareState === "sharing" ? "Shared" : "Not shared"}>
                   <Icon name={m.shareState === "sharing" ? "up" : "pause"} />
                 </span>
@@ -225,6 +230,7 @@ function NewInCatalog({ onOpenCatalog, onOpenModel }: { onOpenCatalog: () => voi
                 <ModelLogo names={[i.name, i.upstream]} />
                 <span className="home-row-name">{i.name}</span>
                 <span className="home-row-meta">
+                  <SourceLogo where={i.upstream} />
                   {formatBytes(i.size)} · {i.format === "safetensors" ? "Safetensors" : "GGUF"}
                 </span>
                 <span className="home-row-meta home-row-when">{i.installed ? <Icon name="check" label="On this device" /> : i.publishedAt ? timeAgo(i.publishedAt) : ""}</span>
