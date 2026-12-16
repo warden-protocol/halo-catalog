@@ -66,8 +66,8 @@ function AutoCatalogInvite({ onOpenSettings }: { onOpenSettings: () => void }) {
     return (
       <div className="home-invite" data-home-invite="off">
         <div className="home-invite-text">
-          <h3>Help keep open models available</h3>
-          <p className="muted">Share popular open models the catalog doesn't have yet.</p>
+          <h3>Make open AI models permanent</h3>
+          <p className="muted">Lend spare disk space so open-weight models stay available to everyone.</p>
         </div>
         <button
           type="button"
