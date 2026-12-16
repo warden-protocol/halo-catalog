@@ -56,6 +56,12 @@ export interface DownloadOptions {
   maxBytes?: number;
   /** Checked for the link and for every redirect before it is opened (src/netguard.ts): throws to refuse a host. */
   guard?: (url: URL) => Promise<void>;
+  /** Tries in a row without new bytes before giving up (default DOWNLOAD_ATTEMPTS). */
+  attempts?: number;
+  /** First wait between tries, doubling each time (default 1 s, at most 30 s). */
+  retryDelayMs?: number;
+  /** Drop and reopen a connection that sends nothing for this long (default IDLE_TIMEOUT_MS). */
+  idleMs?: number;
 }
 
 /** The ceiling for a download whose size the server doesn't state. */
@@ -199,49 +205,116 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
   }
   if (have > 0) have = await hashInto(part, git ? [sha, git] : [sha]);
 
-  const headers: Record<string, string> = { ...(opts.headers ?? {}), ...(have > 0 ? { range: `bytes=${have}-` } : {}) };
-  const res = await fetchFollow(file.url, { headers, authOrigin: opts.authOrigin, signal: opts.signal, guard: opts.guard }, fetchImpl);
-  if (res.status === 401 || res.status === 403) throw new DownloadError(opts.authHint ?? `${label} refused the download (it may need a login).`, res.status);
-  if (res.status === 416 && file.size !== null && have === file.size) {
-    // Range past the end: the partial file is already complete.
-  } else if (!res.ok || !res.body) {
-    throw new DownloadError(`Download failed: ${label} answered ${res.status}.`, res.status);
-  }
-  if (have > 0 && res.status !== 206 && res.status !== 416) {
-    // The server ignored the range: start over.
-    have = 0;
-    sha = createHash("sha256");
-    git = file.gitOid ? gitHasher(file.size!) : null;
-  }
-  const lengthHeader = Number(res.headers.get("content-length") ?? NaN);
-  const total = file.size ?? (Number.isFinite(lengthHeader) ? have + lengthHeader : 0);
+  const total0 = file.size;
+  let total = file.size ?? 0;
   let downloaded = have;
-  if (res.status !== 416) {
-    const fh = await open(part, have > 0 ? "a" : "w");
+  let failures = 0;
+  // A connection that drops or goes quiet partway is normal over hours of downloading: carry on
+  // from the bytes already written instead of failing the whole model. Only giving up after
+  // several tries in a row that brought nothing new.
+  for (;;) {
+    opts.signal?.throwIfAborted();
+    const before = downloaded;
     try {
-      const reader = res.body!.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        await httpDownloadLimiter.take(value.length, opts.signal);
-        downloaded += value.length;
-        if (downloaded > maxBytes) {
-          await reader.cancel().catch(() => undefined);
-          throw new DownloadError(
-            file.size !== null
-              ? `The download is bigger than ${label} said it would be.`
-              : `The download was stopped at ${Math.round(maxBytes / 1024 ** 3)} GiB: ${label} didn't say how big the file is, and nothing that size was expected. If it really is that large, get it from a source that states its size.`,
-          );
-        }
-        sha.update(value);
-        git?.update(value);
-        await fh.write(value);
-        opts.onProgress?.(downloaded, total || downloaded);
-      }
-    } finally {
-      await fh.close();
+      await attempt();
+      break;
+    } catch (err) {
+      if (opts.signal?.aborted) throw opts.signal.reason ?? err;
+      if (!isTransient(err)) throw err;
+      failures = downloaded > before ? 1 : failures + 1;
+      if (failures >= (opts.attempts ?? DOWNLOAD_ATTEMPTS)) throw err instanceof DownloadError ? err : new DownloadError(`The download stopped (${shortReason(err)}). Try again to resume.`);
+      const wait = Math.min(30_000, (opts.retryDelayMs ?? 1000) * 2 ** (failures - 1));
+      await delay(wait, opts.signal);
     }
   }
+
+  /** One request, from the bytes already written onward. */
+  async function attempt(): Promise<void> {
+    const have = downloaded;
+    const idle = new AbortController();
+    const signal = opts.signal ? AbortSignal.any([opts.signal, idle.signal]) : idle.signal;
+    const idleMs = opts.idleMs ?? IDLE_TIMEOUT_MS;
+    let timer: NodeJS.Timeout | null = null;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    // Ends a read that is waiting on a silent connection, whatever the fetch does with the signal.
+    const cut = () => void reader?.cancel(signal.reason).catch(() => undefined);
+    signal.addEventListener("abort", cut, { once: true });
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => idle.abort(new StalledError()), idleMs);
+    };
+    const disarm = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+    try {
+      const headers: Record<string, string> = { ...(opts.headers ?? {}), ...(have > 0 ? { range: `bytes=${have}-` } : {}) };
+      arm();
+      let res: Response;
+      try {
+        res = await fetchFollow(file.url, { headers, authOrigin: opts.authOrigin, signal, guard: opts.guard }, fetchImpl);
+      } catch (err) {
+        throw idle.signal.aborted ? idle.signal.reason : err;
+      }
+      disarm();
+      if (res.status === 401 || res.status === 403) throw new DownloadError(opts.authHint ?? `${label} refused the download (it may need a login).`, res.status);
+      if (res.status === 416 && file.size !== null && have === file.size) {
+        await res.body?.cancel().catch(() => undefined);
+        return; // Range past the end: the partial file is already complete.
+      }
+      if (!res.ok || !res.body) throw new DownloadError(`Download failed: ${label} answered ${res.status}.`, res.status);
+      let from = have;
+      if (have > 0 && res.status !== 206) {
+        // The server ignored the range: start over.
+        from = 0;
+        sha = createHash("sha256");
+        git = file.gitOid ? gitHasher(file.size!) : null;
+      }
+      const lengthHeader = Number(res.headers.get("content-length") ?? NaN);
+      total = total0 ?? (Number.isFinite(lengthHeader) ? from + lengthHeader : 0);
+      downloaded = from;
+      const fh = await open(part, from > 0 ? "a" : "w");
+      reader = res.body.getReader();
+      try {
+        for (;;) {
+          arm();
+          let chunk: Awaited<ReturnType<typeof reader.read>>;
+          try {
+            chunk = await reader.read();
+          } catch (err) {
+            throw signal.aborted ? signal.reason : err;
+          }
+          disarm();
+          if (signal.aborted) throw signal.reason;
+          const { done, value } = chunk;
+          if (done) break;
+          await httpDownloadLimiter.take(value.length, opts.signal);
+          if (downloaded + value.length > maxBytes) {
+            throw new DownloadError(
+              file.size !== null
+                ? `The download is bigger than ${label} said it would be.`
+                : `The download was stopped at ${Math.round(maxBytes / 1024 ** 3)} GiB: ${label} didn't say how big the file is, and nothing that size was expected. If it really is that large, get it from a source that states its size.`,
+            );
+          }
+          await fh.write(value);
+          sha.update(value);
+          git?.update(value);
+          downloaded += value.length;
+          opts.onProgress?.(downloaded, total || downloaded);
+        }
+      } finally {
+        disarm();
+        await reader.cancel().catch(() => undefined);
+        await fh.close();
+      }
+      // The body ended before the expected size: the connection closed early, carry on from here.
+      if (file.size !== null && downloaded < file.size) throw new EarlyEndError(downloaded, file.size);
+    } finally {
+      disarm();
+      signal.removeEventListener("abort", cut);
+    }
+  }
+
   if (file.size !== null && downloaded !== file.size) throw new DownloadError(`The download stopped early (${downloaded} of ${file.size} bytes). Try again to resume.`);
   const actual = sha.digest("hex");
   const refuse = async () => {
@@ -257,4 +330,55 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
     await rename(part, final);
   }
   return { path: final, sha256: actual, size: downloaded };
+}
+
+/** Tries in a row that bring no new bytes before a download gives up. */
+export const DOWNLOAD_ATTEMPTS = 6;
+/** No bytes for this long and the connection is dropped and opened again. */
+export const IDLE_TIMEOUT_MS = 60_000;
+
+class StalledError extends Error {
+  constructor() {
+    super("no data for a while");
+    this.name = "StalledError";
+  }
+}
+
+class EarlyEndError extends Error {
+  constructor(got: number, size: number) {
+    super(`the connection closed at ${got} of ${size} bytes`);
+    this.name = "EarlyEndError";
+  }
+}
+
+/** Worth another try: the connection dropped, went quiet, or the server is busy. Not: refusals, wrong bytes, a bad link. */
+function isTransient(err: unknown): boolean {
+  if (err instanceof StalledError || err instanceof EarlyEndError) return true;
+  if (err instanceof DownloadError) {
+    if (err.status !== undefined) return err.status === 408 || err.status === 425 || err.status === 429 || err.status >= 500;
+    // networkError(): the connection itself failed (but never a certificate problem).
+    return /^(The connection to |Couldn't reach |Couldn't find )/.test(err.message);
+  }
+  if (err instanceof TypeError) return true; // undici: "terminated", "fetch failed" mid-body
+  const code = (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? "";
+  return /^(ECONNRESET|ETIMEDOUT|EPIPE|ECONNABORTED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|UND_ERR_)/.test(code);
+}
+
+function shortReason(err: unknown): string {
+  const e = err as { message?: string; cause?: { code?: string } };
+  return e?.cause?.code ?? e?.message ?? String(err);
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(t);
+      reject(signal!.reason ?? new Error("aborted"));
+    }
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }

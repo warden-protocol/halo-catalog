@@ -2818,17 +2818,23 @@ export class Core {
 
   /** Carry on an unfinished download. The data already on disk is checked and kept; only the rest is fetched. */
   async resumeDownload(id: string): Promise<DownloadStatus[]> {
+    await this.resumeTo(id);
+    return this.downloads();
+  }
+
+  /** Resume a download; returns its id afterwards (a newer revision of the model gets a new one). */
+  private async resumeTo(id: string): Promise<string> {
     await this.unfinishedLoaded;
     const r = this.unfinished.get(id);
     if (!r) throw new Error("This download can't be resumed. Start it again from where you found the model.");
     this.pausedIds.delete(id);
     const current = this.downloadsById.get(id);
-    if (current && current.phase !== "done" && current.phase !== "error") return this.downloads();
+    if (current && current.phase !== "done" && current.phase !== "error") return id;
     if (r.how.kind === "peers") {
       // The catalog cache names it and sizes it; fill it when this is the first thing done after a restart.
       if (!this.catalogCache) await this.fetchCatalog("", 30_000).catch(() => undefined);
       this.download(r.how.filesId, r.how.target, r.how.allowUnverified);
-      return this.downloads();
+      return id;
     }
     // The listing is looked up again: it holds the links, and they may have changed.
     let how = r.how;
@@ -2858,7 +2864,7 @@ export class Core {
       this.forgetUnfinished(id);
       this.downloadsById.delete(id);
     }
-    return this.downloads();
+    return next;
   }
 
   /** Forget an unfinished download and delete the partial data it left. Finished models are never touched. */
@@ -3470,9 +3476,9 @@ export class Core {
         return `get:${key}:${optionId}`;
       },
       downloadStatus: (id) => this.downloadsById.get(id),
-      resumeDownload: async (id) => {
-        await this.resumeDownload(id);
-        return true;
+      resumeDownload: (id) => this.resumeTo(id),
+      cancelDownload: async (id) => {
+        await this.cancelDownload(id);
       },
       share: async (id, license) => {
         await this.opts.setShared?.(id, true);

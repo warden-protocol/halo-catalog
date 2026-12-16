@@ -54,7 +54,14 @@ class FakeCore implements AutoHost {
     return id;
   };
   downloadStatus = (id: string) => this.downloads.get(id);
-  resumeDownload = async () => false;
+  resumeDownload = async (id: string): Promise<string> => {
+    throw new Error(`can't resume ${id}`);
+  };
+  cancelled: string[] = [];
+  cancelDownload = async (id: string) => {
+    this.cancelled.push(id);
+    this.downloads.delete(id);
+  };
   share = async (id: string): Promise<{ state: ShareState; message: string | null }> => {
     if (!this.funded) return { state: "needs-gas", message: "needs ETH" };
     this.published.push(id);
@@ -177,6 +184,64 @@ export async function autoCatalogChecks(check: (name: string, fn: () => void | P
     assert.deepEqual(core.removed, ["repo:/models/lab/b"]);
     assert.ok(core.started.includes("lab/c"), "the space it freed is used again");
     assert.ok(!core.started.slice(2).includes("lab/b"), "a pruned model isn't taken again soon");
+    auto.stop();
+  });
+
+  await check("auto catalog: a download that stops is resumed, waits while paused by hand, and is cleaned up when it can't finish", async () => {
+    const core = new FakeCore();
+    core.popularList = [item("lab/a"), item("lab/b")];
+    core.licenses.set("lab/a", "mit");
+    core.licenses.set("lab/b", "mit");
+    const total = 4 * GB;
+    const fail = (id: string, extra: Partial<DownloadStatus> = {}) =>
+      core.downloads.set(id, { filesId: id, name: id, source: "huggingface", phase: "error", message: "The connection dropped.", downloaded: GB, total, peers: 0, resumable: true, ...extra });
+    // lab/a: starts, then drops; resuming carries on under a new id (a newer revision) and finishes.
+    core.download = (key: string, optionId: string) => {
+      const id = `get:${key}:${optionId}`;
+      core.started.push(key.slice(3));
+      fail(id);
+      return id;
+    };
+    const resumed: string[] = [];
+    core.resumeDownload = async (id: string) => {
+      resumed.push(id);
+      const next = `${id}:rev2`;
+      core.downloads.set(next, { filesId: next, name: id, source: "huggingface", phase: "done", downloaded: total, total, peers: 0, shareId: "repo:/models/lab/a" });
+      return next;
+    };
+    const auto = new AutoCatalog(mkdtempSync(join(tmpdir(), "hm-auto-")), core, { ...fast(), resumeMs: 5 });
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.started, ["lab/a"], "no second model while the first can still finish");
+    assert.deepEqual(resumed, ["get:hf:lab/a:snap"]);
+    assert.deepEqual(core.published, ["repo:/models/lab/a"]);
+    assert.deepEqual(core.cancelled, []);
+
+    // lab/b: paused by hand. It waits (no resume, no next model) until Resume, then gives up after its tries and deletes the part.
+    core.popularList = [item("lab/b"), item("lab/c")];
+    core.licenses.set("lab/c", "mit");
+    core.download = (key: string, optionId: string) => {
+      const id = `get:${key}:${optionId}`;
+      core.started.push(key.slice(3));
+      fail(id, { paused: true, message: "Paused" });
+      return id;
+    };
+    resumed.length = 0;
+    core.resumeDownload = async (id: string) => {
+      resumed.push(id);
+      fail(id); // fails again at once, getting no further
+      return id;
+    };
+    await auto.runNow();
+    await settle();
+    assert.deepEqual(core.started, ["lab/a", "lab/b"]);
+    assert.deepEqual(resumed, [], "a paused download is left alone");
+    const id = "get:hf:lab/b:snap";
+    fail(id); // the person pressed Resume and it dropped
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(resumed.length, 5, "resumed a few times");
+    assert.deepEqual(core.cancelled, [id], "the half download is deleted, not left behind");
+    assert.equal((await auto.status()).entries.length, 1, "only lab/a stays");
     auto.stop();
   });
 
