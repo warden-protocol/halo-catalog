@@ -242,7 +242,6 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
     const arm = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => idle.abort(new StalledError()), idleMs);
-      timer.unref?.();
     };
     const disarm = () => {
       if (timer) clearTimeout(timer);
