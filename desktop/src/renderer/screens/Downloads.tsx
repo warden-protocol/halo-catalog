@@ -223,7 +223,7 @@ export function CatalogLine({ d, onOpenModel }: { d: DownloadStatus; onOpenModel
 }
 
 /** Download and upload speed over the last 90 seconds, Steam style. Calm when nothing moves. */
-function NetGraph({ history }: { history: TransferSample[] }) {
+export function NetGraph({ history }: { history: TransferSample[] }) {
   const W = 600;
   const H = 96;
   const BASE = H - 4;

@@ -3723,3 +3723,198 @@ code {
   height: 13px;
   flex: none;
 }
+
+/* ── Home ─────────────────────────────────────────────────────────────── */
+.home-invite {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 24px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+  overflow: hidden;
+}
+/* The mark's spectrum as a thin ruler along the top: the one place it is used on this screen. */
+.home-invite::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--spectrum);
+}
+.home-invite-text {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.home-invite h3 {
+  font-size: 19px;
+  line-height: 1.2;
+}
+.home-invite p {
+  font-size: 14px;
+  text-wrap: balance;
+}
+.home-invite-on {
+  padding: 14px 18px;
+  gap: 14px;
+}
+.home-invite-on::before {
+  height: 2px;
+}
+.status-square {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: var(--ok);
+}
+.home-invite-on[data-home-invite="needs-gas"] .status-square,
+.home-invite-on[data-home-invite="error"] .status-square {
+  background: var(--warn);
+}
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+.home-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  min-width: 0;
+}
+.home-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.home-panel-head h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+}
+.home-panel-head .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.home-count {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--slate);
+}
+.home-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.home-list li + li {
+  border-top: 1px solid var(--line);
+}
+.home-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.home-row:hover .home-row-name {
+  color: var(--action);
+}
+.home-row-name {
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-row-meta {
+  font-size: 12px;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.home-row-when {
+  min-width: 56px;
+  text-align: right;
+}
+.share-mark {
+  display: inline-flex;
+  color: var(--border);
+}
+.share-mark.share-on {
+  color: var(--ok);
+}
+.home-foot {
+  margin: 0;
+}
+.home-empty {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 0;
+}
+.home-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.home-figures > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.home-value {
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.home .net-graph svg {
+  height: 72px;
+}
+.home .net-idle {
+  height: 72px;
+}
+/* Opened from a first "Turn on": the limits stand out, with their own start button. */
+fieldset.auto-setup {
+  outline: 2px solid var(--action-tint);
+  outline-offset: 6px;
+  border-radius: var(--radius-control);
+  scroll-margin-top: 24px;
+}
+.auto-setup-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.home-row-meta .brand-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+}

@@ -400,6 +400,9 @@ async function run(win) {
   assert.equal(models[0].notShareable, null);
   assert.equal(models[0].shareState, "off");
   localFilesId = models[0].filesId;
+  // Home opens first; its My models panel leads to the full list.
+  await waitFor(() => js("!!document.querySelector('#home [data-home-panel=models] .home-row')"), "Home lists my model");
+  await click(js, "#home [data-home-panel=models] .home-panel-head .link");
   await waitFor(() => js(`!!document.querySelector('[data-model="${fixture.name}"]')`), "model row");
 
   // Discover: catalog from the fake indexer, trust badges, installed detection.
@@ -555,9 +558,17 @@ async function run(win) {
   // Get a model starts and pauses Auto Catalog (the same setting as in Settings).
   await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Start Auto Catalog button");
   await shot(wc, "get-auto-catalog.png");
+  // The first start opens Settings at Auto Catalog's limits; it starts only from there.
   await click(js, "[data-action=auto-start]");
-  await waitFor(() => js("!!document.querySelector('[data-action=auto-pause]')"), "Auto Catalog started");
+  await waitFor(() => js("!!document.querySelector('#settings [data-section=auto-catalog].auto-setup [data-action=auto-setup-start]')"), "the limits before the first start");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false, "not started before the limits were seen");
+  await sleep(300);
+  await shot(wc, "auto-catalog-setup.png");
+  await click(js, "[data-action=auto-setup-start]");
+  await waitFor(() => js("!!document.querySelector('#home .home-invite-on')"), "started, back on Home");
   assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, true);
+  await click(js, "[data-tab=get]");
+  await waitFor(() => js("!!document.querySelector('[data-action=auto-pause]')"), "Auto Catalog started");
   await click(js, "[data-action=auto-pause]");
   await waitFor(() => js("!!document.querySelector('[data-action=auto-start]')"), "Auto Catalog paused");
   assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false);
@@ -622,7 +633,8 @@ async function run(win) {
   await waitFor(() => js("!!document.querySelector('#activity')"), "activity after scroll");
   assert.equal(await js("document.getElementById('content').scrollTop"), 0, "a new section opens at the top");
   await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }))");
-  await waitFor(() => js("document.querySelector('[data-tab=models]').classList.contains('active')"), "⌘1 opens My models");
+  await waitFor(() => js("document.querySelector('[data-tab=home]').classList.contains('active')"), "⌘1 opens Home");
+  await click(js, "#home [data-home-panel=models] .home-panel-head .link");
   // My models: a model this wallet published shows its publish transaction.
   await waitFor(() => js(`!!document.querySelector('[data-model="${fixture.name}"] [data-proof]')`), "own publish transaction in My models");
   assert.equal(await js(`document.querySelector('[data-model="${fixture.name}"] [data-proof]').dataset.proof`), OWN_TX);
@@ -655,7 +667,18 @@ async function run(win) {
   assert.match(await js(`window.haloModels.removeModel(${q(fixture.name)}).then(() => 'removed', (e) => e.message)`), /Cancelled/, "no confirmation, nothing deleted");
   assert.ok((await js("window.haloModels.listModels()")).some((m) => m.id === fixture.name), "the model is still there");
   assert.match(await js("window.haloModels.removeModel('').then(() => 'removed', (e) => e.message)"), /Bad request/);
-  await click(js, "[data-tab=models]");
+  // Home: the Auto Catalog invitation off, then on, with my models, the network and what's new.
+  await click(js, "[data-tab=home]");
+  await waitFor(() => js("!!document.querySelector('#home [data-home-invite=off] [data-action=auto-start]')"), "the invitation");
+  await waitFor(() => js("document.querySelectorAll('#home [data-home-panel=new] .home-row').length > 0"), "new in the catalog");
+  await shot(wc, "home-off.png");
+  await click(js, "#home [data-action=auto-start]");
+  await waitFor(() => js("!!document.querySelector('#home .home-invite-on')"), "Auto Catalog on");
+  await sleep(300);
+  await shot(wc, "home-on.png");
+  await click(js, "#home [data-action=auto-pause]");
+  await waitFor(() => js("!!document.querySelector('#home [data-home-invite=off]')"), "Auto Catalog off again");
+  await click(js, "#home [data-home-panel=models] .home-panel-head .link");
   await waitFor(() => js("document.querySelectorAll('#models [data-action=delete-model]').length > 0"), "a Delete button on each model");
   assert.match(await js("document.querySelector('#models [data-action=delete-model]').getAttribute('aria-label')"), /^Delete /, "the icon has a name for screen readers");
   // The library's size and the room left on its disk, as one line and a three-part bar.

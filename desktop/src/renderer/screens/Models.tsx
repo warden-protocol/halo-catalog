@@ -22,7 +22,7 @@ export const LICENSES = [
 
 const BUSY = new Set(["checking", "publishing", "starting"]);
 
-export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: OllamaStatus | null }) {
+export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ollama: OllamaStatus | null; onBack?: () => void }) {
   const reach = useReach();
   const [models, setModels] = useState<LocalModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +104,12 @@ export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: Ol
   return (
     <section className="screen" id="models">
       <header className="screen-head">
+        {onBack && (
+          <button type="button" className="link small with-icon back-link" data-action="back-home" onClick={onBack}>
+            <Icon name="back" />
+            Home
+          </button>
+        )}
         <div>
           <h2>My models</h2>
           <p className="sub">
