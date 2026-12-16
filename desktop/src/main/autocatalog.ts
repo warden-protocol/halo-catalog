@@ -388,11 +388,20 @@ export class AutoCatalog {
       }
       return true;
     };
-    // Interrupted by a restart: carry on from the parts already on disk.
-    if (!st && !(await resume())) {
-      return this.fail(e, "The download was interrupted.");
-    }
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms).unref?.());
+    // Interrupted by a restart: carry on from the parts already on disk. Resuming looks the model
+    // up again, which can fail for a while after start (no network yet), so it is tried a few times.
+    if (!st) {
+      let ok = false;
+      for (let i = 0; i < RESUMES && !(ok = await resume()); i++) {
+        await sleep(this.t.resumeMs * 2 ** i);
+        if (this.stopped) return;
+      }
+      if (!ok) {
+        await this.host.cancelDownload(id).catch(() => undefined);
+        return this.fail(e, "The download was interrupted.");
+      }
+    }
     let resumes = 0;
     let reached = st?.downloaded ?? 0;
     for (;;) {
