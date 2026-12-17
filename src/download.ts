@@ -18,6 +18,8 @@ import { SHA256_HEX } from "./hash.js";
 export type FetchImpl = typeof fetch;
 
 export class DownloadError extends Error {
+  /** Gave up on a connection that kept failing: worth resuming later, when the network or server is back. */
+  retryable = false;
   constructor(
     message: string,
     readonly status?: number,
@@ -62,6 +64,8 @@ export interface DownloadOptions {
   retryDelayMs?: number;
   /** Drop and reopen a connection that sends nothing for this long (default IDLE_TIMEOUT_MS). */
   idleMs?: number;
+  /** While the network is down (no DNS, no route), keep waiting for it this long before counting tries (default OFFLINE_WAIT_MS). */
+  offlineMs?: number;
 }
 
 /** The ceiling for a download whose size the server doesn't state. */
@@ -209,6 +213,7 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
   let total = file.size ?? 0;
   let downloaded = have;
   let failures = 0;
+  let offlineSince: number | null = null;
   // A connection that drops or goes quiet partway is normal over hours of downloading: carry on
   // from the bytes already written instead of failing the whole model. Only giving up after
   // several tries in a row that brought nothing new.
@@ -221,8 +226,21 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
     } catch (err) {
       if (opts.signal?.aborted) throw opts.signal.reason ?? err;
       if (!isTransient(err)) throw err;
+      // No network at all (Wi-Fi gone, a router restarting, a computer waking up): wait for it to
+      // come back rather than use up the tries in the first half minute.
+      if (isOffline(err)) {
+        offlineSince ??= Date.now();
+        if (Date.now() - offlineSince < (opts.offlineMs ?? OFFLINE_WAIT_MS)) {
+          await delay(opts.retryDelayMs ?? 15_000, opts.signal);
+          continue;
+        }
+      } else offlineSince = null;
       failures = downloaded > before ? 1 : failures + 1;
-      if (failures >= (opts.attempts ?? DOWNLOAD_ATTEMPTS)) throw err instanceof DownloadError ? err : new DownloadError(`The download stopped (${shortReason(err)}). Try again to resume.`);
+      if (failures >= (opts.attempts ?? DOWNLOAD_ATTEMPTS)) {
+        const out = err instanceof DownloadError ? err : new DownloadError(`The download stopped (${shortReason(err)}). Try again to resume.`);
+        out.retryable = true;
+        throw out;
+      }
       const wait = Math.min(30_000, (opts.retryDelayMs ?? 1000) * 2 ** (failures - 1));
       await delay(wait, opts.signal);
     }
@@ -336,6 +354,13 @@ export async function downloadVerified(file: RemoteFile, dir: string, opts: Down
 export const DOWNLOAD_ATTEMPTS = 6;
 /** No bytes for this long and the connection is dropped and opened again. */
 export const IDLE_TIMEOUT_MS = 60_000;
+/** How long a download waits for a network that is down before it starts counting tries. */
+export const OFFLINE_WAIT_MS = 10 * 60_000;
+
+/** Is this error one a later resume can get past (the connection, not the file or a refusal)? */
+export function isRetryable(err: unknown): boolean {
+  return (err instanceof DownloadError && err.retryable) || isTransient(err);
+}
 
 class StalledError extends Error {
   constructor() {
@@ -362,6 +387,13 @@ function isTransient(err: unknown): boolean {
   if (err instanceof TypeError) return true; // undici: "terminated", "fetch failed" mid-body
   const code = (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? "";
   return /^(ECONNRESET|ETIMEDOUT|EPIPE|ECONNABORTED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|UND_ERR_)/.test(code);
+}
+
+/** The network itself is down: no name lookup, no route. */
+function isOffline(err: unknown): boolean {
+  if (err instanceof DownloadError) return err.status === undefined && /^(Couldn't reach |Couldn't find )/.test(err.message);
+  const code = (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? "";
+  return /^(ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN)$/.test(code);
 }
 
 function shortReason(err: unknown): string {

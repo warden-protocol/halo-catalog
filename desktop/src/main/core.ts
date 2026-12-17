@@ -31,7 +31,7 @@ import { createEngine, type DownloadOptions, type PeerInfo, type TorrentEngine }
 import { httpDownloadLimiter } from "../../../src/throttle.js";
 import { detectModelFolders, HashCache, hashesKnown, hashModelFiles, scanGgufFolder, type LocalGgufModel } from "../../../src/folders.js";
 import { downloadHfModel, HF_ORIGIN, hfAuthHeaders, hfResolveUrl, listHfGguf, parseHfRef, type HfListing } from "../../../src/hf.js";
-import { fetchFollow } from "../../../src/download.js";
+import { fetchFollow, isRetryable } from "../../../src/download.js";
 import { MODELSCOPE_ORIGIN, modelScopeLicense, modelScopeResolveUrl } from "../../../src/sources/modelscope.js";
 import { executeRemoval, isInside, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf, type RemovalPlan } from "./remove.js";
 import { hfHubCache } from "../../../src/hfcache.js";
@@ -188,6 +188,8 @@ export interface CoreOptions {
   notify?: (title: string, body: string) => void;
   /** Auto Catalog's waits (tests shorten them). */
   autoTimings?: AutoTimings;
+  /** Waits before the app resumes a stopped download by itself (tests shorten them). */
+  resumeTimings?: { firstMs?: number; afterStartMs?: number };
   /** How often a listing this app just published is looked for on the indexers (tests shorten it). Default 10 s. */
   listingPollMs?: number;
   /** First wait before a failed share is tried again (it doubles, up to five minutes; tests shorten it). Default 30 s. */
@@ -281,7 +283,20 @@ interface UnfinishedDownload {
     | { kind: "source"; lookup: SourceLookupRequest; optionId: string; target: GetTarget; folder?: string; sha256?: string };
   /** Staging files of this download (whole and partial), to count and to delete. */
   parts: string[];
+  /** Stopped with Pause: it stays stopped across a restart, until Resume. */
+  paused?: boolean;
 }
+
+/**
+ * A download that stops partway (the network went, the server was busy, the app restarted) is
+ * resumed by itself after these waits, doubling up to the last; tries that bring nothing new in a
+ * row stop it after RESUME_TRIES, until someone presses Resume.
+ */
+const RESUME_FIRST_MS = 60_000;
+const RESUME_MAX_MS = 30 * 60_000;
+const RESUME_TRIES = 8;
+/** After a start, before unfinished downloads are resumed (the network may still be coming up). */
+const RESUME_AFTER_START_MS = 20_000;
 
 /** A download's "in the catalog? anyone sharing?" answer is asked again after this long. */
 const CATALOG_STATUS_MAX_AGE_MS = 60_000;
@@ -449,8 +464,14 @@ export class Core {
   private lookupByKey = new Map<string, SourceLookupRequest>();
   /** Downloads that started and haven't finished, kept on disk so they can carry on after a restart. */
   private unfinished = new Map<string, UnfinishedDownload>();
-  /** Downloads stopped with Pause (this session): they read "Paused", not "Not finished". */
+  /** Downloads stopped with Pause: they read "Paused", not "Not finished", and aren't resumed by themselves. */
   private pausedIds = new Set<string>();
+  /** Downloads whose last stop was the connection's (not a refusal or wrong data): worth resuming by themselves. */
+  private retryableIds = new Set<string>();
+  /** Resumes planned by the app itself, by download. */
+  private resumePlans = new Map<string, { timer: NodeJS.Timeout | null; tries: number; reached: number }>();
+  /** Set by startResuming(): the app resumes unfinished downloads by itself. Off in tests that drive downloads by hand. */
+  private resuming = false;
   private unfinishedFile: string;
   private unfinishedLoaded: Promise<void>;
   private unfinishedSaving: Promise<void> = Promise.resolve();
@@ -2731,6 +2752,10 @@ export class Core {
         continue;
       }
       if (this.downloadsById.has(r.id)) continue;
+      if (r.paused) this.pausedIds.add(r.id);
+      // When it stopped: the last time anything was written to its files.
+      let stoppedAt = 0;
+      for (const p of r.parts) stoppedAt = Math.max(stoppedAt, (await stat(p).catch(() => null))?.mtimeMs ?? 0);
       const row: DownloadStatus = {
         filesId: r.id,
         name: String(r.name),
@@ -2739,11 +2764,12 @@ export class Core {
         downloaded: Math.min(await this.partBytes(r), r.total || Number.MAX_SAFE_INTEGER),
         total: Number(r.total) || 0,
         peers: 0,
-        message: r.id.startsWith("found:") ? FOUND_MESSAGE : UNFINISHED_MESSAGE,
+        message: r.paused ? "Paused" : r.id.startsWith("found:") ? FOUND_MESSAGE : UNFINISHED_MESSAGE,
         resumable: true,
+        paused: !!r.paused,
         ...(r.destination ? { destination: r.destination } : {}),
         startedAt: r.startedAt,
-        finishedAt: r.startedAt,
+        finishedAt: Math.round(stoppedAt) || r.startedAt,
         updatedAt: Date.now(),
       };
       this.downloadsById.set(r.id, row);
@@ -2828,6 +2854,10 @@ export class Core {
     const r = this.unfinished.get(id);
     if (!r) throw new Error("This download can't be resumed. Start it again from where you found the model.");
     this.pausedIds.delete(id);
+    if (r.paused) {
+      r.paused = false;
+      void this.saveUnfinished();
+    }
     const current = this.downloadsById.get(id);
     if (current && current.phase !== "done" && current.phase !== "error") return id;
     if (r.how.kind === "peers") {
@@ -2867,6 +2897,84 @@ export class Core {
     return next;
   }
 
+  /**
+   * From now on, resume stopped downloads without being asked: the ones a restart cut off (after a
+   * moment for the network to come up) and the ones whose connection gave up. Not the ones paused
+   * by hand, Auto Catalog's own (it resumes them itself), or data found on disk without a record.
+   */
+  startResuming(): void {
+    if (this.resuming) return;
+    this.resuming = true;
+    void Promise.all([this.unfinishedLoaded, this.auto.ready()]).then(() => {
+      if (this.stopped) return;
+      for (const id of this.unfinished.keys()) {
+        const d = this.downloadsById.get(id);
+        if (d && d.phase === "error") this.retryableIds.add(id);
+        if (d && d.phase === "error") {
+          const at = this.planResume(d, this.opts.resumeTimings?.afterStartMs ?? RESUME_AFTER_START_MS);
+          if (at) this.downloadsById.set(id, { ...d, resumeAt: at });
+          const row = this.downloadsById.get(id);
+          if (row) this.opts.onDownload(row);
+        }
+      }
+    });
+  }
+
+  /** Plan the next resume of a stopped download, when it should have one; returns when. */
+  private planResume(d: DownloadStatus, waitMs?: number): number | undefined {
+    const id = d.filesId;
+    if (!this.resuming || this.stopped) return undefined;
+    if (!this.unfinished.has(id) || this.pausedIds.has(id) || !this.retryableIds.has(id) || id.startsWith("found:") || d.message === "Cancelled") return undefined;
+    if (this.auto.owns(id)) return undefined;
+    const plan = this.resumePlans.get(id) ?? { timer: null, tries: 0, reached: 0 };
+    if (d.downloaded > plan.reached) plan.tries = 0;
+    plan.reached = Math.max(plan.reached, d.downloaded);
+    if (plan.tries >= RESUME_TRIES) {
+      this.log(`download ${d.name}: not resumed again after ${RESUME_TRIES} tries without getting further`);
+      this.resumePlans.delete(id);
+      return undefined;
+    }
+    const wait = waitMs ?? Math.min(RESUME_MAX_MS, (this.opts.resumeTimings?.firstMs ?? RESUME_FIRST_MS) * 2 ** plan.tries);
+    plan.tries++;
+    if (plan.timer) clearTimeout(plan.timer);
+    plan.timer = setTimeout(() => void this.resumeByItself(id), wait);
+    plan.timer.unref?.();
+    this.resumePlans.set(id, plan);
+    this.log(`download ${d.name}: resuming in ${Math.round(wait / 1000)} s`);
+    return Date.now() + wait;
+  }
+
+  private async resumeByItself(id: string): Promise<void> {
+    const plan = this.resumePlans.get(id);
+    if (plan) plan.timer = null;
+    const d = this.downloadsById.get(id);
+    if (this.stopped || !d || d.phase !== "error" || this.pausedIds.has(id) || !this.unfinished.has(id)) return;
+    try {
+      const next = await this.resumeTo(id);
+      if (next !== id && plan) {
+        this.resumePlans.delete(id);
+        this.resumePlans.set(next, plan);
+        this.retryableIds.add(next);
+      }
+    } catch (err) {
+      // Couldn't even start (the source can't be reached yet, say): try again later.
+      this.log(`download ${d.name}: resuming: ${(err as Error).message}`);
+      const at = this.planResume(d);
+      const row = this.downloadsById.get(id);
+      if (row && row.phase === "error") {
+        const out = { ...row, resumeAt: at };
+        this.downloadsById.set(id, out);
+        this.opts.onDownload(out);
+      }
+    }
+  }
+
+  private dropResumePlan(id: string): void {
+    const plan = this.resumePlans.get(id);
+    if (plan?.timer) clearTimeout(plan.timer);
+    this.resumePlans.delete(id);
+  }
+
   /** Forget an unfinished download and delete the partial data it left. Finished models are never touched. */
   async removeDownload(id: string): Promise<DownloadStatus[]> {
     await this.unfinishedLoaded;
@@ -2891,6 +2999,7 @@ export class Core {
       }
     }
     this.forgetUnfinished(id);
+    this.dropResumePlan(id);
     this.downloadsById.delete(id);
     this.catalogKeyById.delete(id);
     this.catalogById.delete(id);
@@ -3105,6 +3214,14 @@ export class Core {
       this.speedById.delete(s.filesId);
       this.abortById.delete(s.filesId);
     }
+    if (prev?.phase !== out.phase && (fresh || finished)) {
+      this.log(`download ${out.name}: ${out.phase === "done" ? "finished" : finished ? `stopped at ${out.downloaded} of ${out.total} bytes: ${out.message ?? "no reason given"}` : "started"}`);
+    }
+    if (out.phase === "error" && prev?.phase !== "error") {
+      const at = this.planResume(out);
+      if (at) out.resumeAt = at;
+    } else if (!finished) this.retryableIds.delete(s.filesId);
+    if (out.phase === "done") this.dropResumePlan(s.filesId);
     this.downloadsById.set(s.filesId, out);
     this.opts.onDownload(out);
     // While it runs the answer is kept at most a minute old; when it ends it is asked once more.
@@ -3208,6 +3325,12 @@ export class Core {
     const ctl = this.abortById.get(id);
     if (!ctl) throw new Error("This download can't be paused.");
     this.pausedIds.add(id);
+    this.dropResumePlan(id);
+    const r = this.unfinished.get(id);
+    if (r) {
+      r.paused = true;
+      void this.saveUnfinished();
+    }
     ctl.abort();
   }
 
@@ -3228,6 +3351,7 @@ export class Core {
         await new Promise((r) => setTimeout(r, 100));
       }
     }
+    this.dropResumePlan(id);
     const last = this.downloadsById.get(id);
     if (last?.phase === "done") return this.downloads(); // it finished before it could be stopped
     if (last && last.phase !== "error") throw new Error("The download didn't stop. Try again in a moment.");
@@ -3652,6 +3776,7 @@ export class Core {
         });
         this.opts.onModelsChanged();
       } catch (err) {
+        if (!ctl.signal.aborted && isRetryable(err)) this.retryableIds.add(id);
         emit({ phase: "error", message: ctl.signal.aborted ? "Cancelled" : shortError(err) });
       }
     })();
@@ -3717,6 +3842,7 @@ export class Core {
   async stop(): Promise<void> {
     this.stopped = true;
     this.auto.stop();
+    for (const id of [...this.resumePlans.keys()]) this.dropResumePlan(id);
     for (const r of this.shareRetries.values()) clearTimeout(r.timer);
     this.shareRetries.clear();
     for (const t of this.listingWatchers.values()) clearTimeout(t);

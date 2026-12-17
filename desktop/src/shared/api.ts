@@ -576,6 +576,8 @@ export interface DownloadStatus {
   cancellable?: boolean;
   /** Stopped with Pause: what was downloaded is kept, and Resume carries on from it. */
   paused?: boolean;
+  /** Stopped partway and the app will resume it by itself at this time (ms). */
+  resumeAt?: number;
   /** The last word about a download that was cancelled: it is gone from the list, and so is what it had downloaded. */
   removed?: boolean;
   /** A download that stopped before the end and can carry on from the data already on disk (after a restart too). */

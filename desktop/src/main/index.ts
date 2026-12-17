@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, type ConfirmView, type DownloadStatus, type VouchStatus } from "../shared/api.js";
@@ -27,6 +27,23 @@ const hidden = process.env.HALO_MODELS_HIDDEN === "1";
 
 // halo-catalog://model/<filesId> links (from the public catalog page) open that model in the app.
 const LINK_SCHEME = "halo-catalog";
+
+/**
+ * While anything downloads, the system isn't allowed to suspend the app (the screen can still
+ * sleep): a sleeping computer drops every connection, and a long download stops with them.
+ */
+const downloadingIds = new Set<string>();
+let awakeBlocker: number | null = null;
+function keepAwake(d: DownloadStatus): void {
+  if (d.phase === "done" || d.phase === "error") downloadingIds.delete(d.filesId);
+  else downloadingIds.add(d.filesId);
+  if (downloadingIds.size > 0 && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start("prevent-app-suspension");
+  else if (downloadingIds.size === 0 && awakeBlocker !== null) {
+    powerSaveBlocker.stop(awakeBlocker);
+    awakeBlocker = null;
+  }
+}
+
 let pendingModel: string | null = null;
 function modelFromLink(url: string): string | null {
   const m = /^halo-catalog:\/\/model\/(0x[0-9a-fA-F]{64})\/?$/.exec(String(url).trim());
@@ -92,7 +109,10 @@ async function main() {
         () => {},
       );
     },
-    onDownload: (status: DownloadStatus) => send(IPC.downloadEvent, status),
+    onDownload: (status: DownloadStatus) => {
+      keepAwake(status);
+      send(IPC.downloadEvent, status);
+    },
     onVouch: (status: VouchStatus) => send(IPC.vouchEvent, status),
     confirmSpend: (req: SpendRequest) => {
       const t = confirmText(req);
@@ -133,6 +153,7 @@ async function main() {
   const restore = () => {
     void core.restore(settings.get().shared);
     core.auto.start();
+    core.startResuming();
   };
   if (openedAtLogin || !window) restore();
   else {

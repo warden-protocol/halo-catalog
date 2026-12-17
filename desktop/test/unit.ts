@@ -739,6 +739,56 @@ async function main() {
     }
   });
 
+  await check("unfinished downloads: the app resumes them by itself after a restart and after a dropped connection, but never a paused one", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const record = (id: string, paused?: boolean) => ({ id, name: `model ${id.slice(0, 4)}`, source: "peers", total: 1000, startedAt: Date.now() - 3_600_000, how: { kind: "peers", filesId: id, target: { kind: "halo" }, allowUnverified: false }, parts: [], ...(paused ? { paused } : {}) });
+    const running = "ab".repeat(32);
+    const paused = "cd".repeat(32);
+    const data = join(work, "data-keep-going");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "unfinished-downloads.json"), JSON.stringify([record(running), record(paused, true)]));
+    const rows: DownloadStatus[] = [];
+    const logs: string[] = [];
+    const s4: Settings = { ...settings, downloadDir: join(work, "downloads-keep-going") };
+    const c4 = new Core({ dataDir: data, settings: () => s4, signer: async () => wallet, onModelsChanged: () => {}, onDownload: (d) => rows.push(d), log: (m) => logs.push(m), resumeTimings: { firstMs: 20, afterStartMs: 20 } });
+    try {
+      await (c4 as unknown as { unfinishedLoaded: Promise<void> }).unfinishedLoaded;
+      const before = new Map(c4.downloads().map((d) => [d.filesId, d]));
+      assert.deepEqual([before.get(running)!.resumable, !!before.get(running)!.paused], [true, false]);
+      assert.deepEqual([before.get(paused)!.paused, before.get(paused)!.message], [true, "Paused"], "Pause is remembered across a restart");
+      c4.startResuming();
+      for (let i = 0; i < 100 && !rows.some((r) => r.filesId === running && r.phase === "finding"); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(rows.some((r) => r.filesId === running && r.resumeAt), "the row says when it resumes");
+      assert.ok(rows.some((r) => r.filesId === running && r.phase === "finding"), "the one a restart cut off is resumed by itself");
+      assert.ok(!rows.some((r) => r.filesId === paused && r.phase !== "error"), "the paused one stays paused");
+      assert.ok(logs.some((l) => /download ababababab: started/.test(l)) && logs.some((l) => /download ababababab: stopped at 0 of 0 bytes: Add an indexer/.test(l)), "starts and stops are logged");
+
+      // A connection that gave up partway: resumed again later, with a growing wait, until it gets nowhere.
+      type Internals = { retryableIds: Set<string>; resumePlans: Map<string, { tries: number }>; emitDownload(s: DownloadStatus): void; unfinished: Map<string, unknown> };
+      const inner = c4 as unknown as Internals;
+      const dropped = "ef".repeat(32);
+      inner.unfinished.set(dropped, record(dropped));
+      inner.retryableIds.add(dropped);
+      inner.emitDownload({ filesId: dropped, name: "dropped", phase: "error", downloaded: 500, total: 1000, peers: 0, message: "The download stopped (ECONNRESET). Try again to resume." });
+      const row = c4.downloads().find((d) => d.filesId === dropped)!;
+      assert.ok(row.resumable && row.resumeAt && row.resumeAt > Date.now() - 1000, "a dropped connection plans its own resume");
+      assert.equal(inner.resumePlans.get(dropped)?.tries, 1);
+      for (let i = 0; i < 100 && !rows.some((r) => r.filesId === dropped && r.phase === "finding"); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(rows.some((r) => r.filesId === dropped && r.phase === "finding"), "and resumes when the time comes");
+
+      // Removing it drops what was planned.
+      const later = "12".repeat(32);
+      inner.unfinished.set(later, record(later));
+      inner.retryableIds.add(later);
+      inner.emitDownload({ filesId: later, name: "later", phase: "error", downloaded: 1, total: 1000, peers: 0, message: "x" });
+      assert.ok(inner.resumePlans.has(later));
+      await c4.removeDownload(later);
+      assert.ok(!inner.resumePlans.has(later), "removing it drops the plan");
+    } finally {
+      await c4.stop();
+    }
+  });
+
   await check("unfinished downloads: partial data with no record is found, listed, and removed with its data", async () => {
     const { mkdirSync } = await import("node:fs");
     const data = join(work, "data-unfinished");
