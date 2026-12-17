@@ -12,7 +12,8 @@ require("esbuild").buildSync({
   target: "node22",
   external: Object.keys(pkg.dependencies),
   define: { __HALO_VERSION__: JSON.stringify(pkg.version) },
-  banner: { js: 'import { createRequire as __hmCreateRequire } from "node:module"; const require = __hmCreateRequire(import.meta.url);' },
+  // Before any bundled module reads its defaults: no test reaches the real gas sponsor.
+  banner: { js: 'import { createRequire as __hmCreateRequire } from "node:module"; const require = __hmCreateRequire(import.meta.url); process.env.HALO_MODELS_GAS_SPONSOR ??= "";' },
   logLevel: "warning",
 });
 const { copyFileSync } = require("node:fs");

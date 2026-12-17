@@ -99,6 +99,7 @@ process.env.HALO_MODELS_DOWNLOAD_DIR = downloadDir; // never ~/Halo/Catalog from
 process.env.OLLAMA_MODELS = modelsRoot;
 process.env.OLLAMA_HOST = "127.0.0.1:1"; // nothing listens: "Ollama not running" is fine
 process.env.HALO_MODELS_INDEXERS = indexerUrl;
+process.env.HALO_MODELS_GAS_SPONSOR = ""; // never the real sponsor from a test
 process.env.HALO_MODELS_PLAIN_PASSPHRASE = "1"; // keep the test out of the login keychain
 process.env.HALO_MODELS_TEST_CONFIRM = "accept"; // native confirmations (backup, spending) can't be clicked here; honoured only when not packaged
 process.env.HALO_MODELS_HIDDEN = "1";

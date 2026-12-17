@@ -32,7 +32,8 @@ import {
 import { blobFileName, digestHex, formatModelRef, manifestPath, modelsRoot, parseModelName, readOllamaManifest } from "../ollama.js";
 import { requireAddress } from "../errors.js";
 import { stat } from "node:fs/promises";
-import { latestBlock, measureBlockSeconds, publishManifest, registryInterface } from "../registry.js";
+import { latestBlock, measureBlockSeconds, publishArgs, registryInterface, sendRegistryCall, type FeePlan } from "../registry.js";
+import { fetchSponsorInfo, sponsorCovers, walletCanPay } from "../sponsor.js";
 import { sourceLicenseFile } from "../sources/licensetext.js";
 import { createBlobTorrent, formatOf, type BlobTorrent, type TorrentFormat } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
@@ -218,9 +219,13 @@ export interface PublishOptions extends PrepareOptions {
    * listing is reused). Throw to stop: nothing is sent. The app asks the person here.
    */
   beforeSend?: (signed: SignedManifest) => Promise<void>;
+  /** Who pays the network fee for the signed listing (a sponsor, else the wallet). Default: the wallet. */
+  fees?: (signed: SignedManifest) => FeePlan;
 }
 
 export interface PublishResult extends PreparedModel {
+  /** A sponsor paid the network fee of this run's transaction. */
+  sponsored?: boolean;
   /** The transaction that published it: this run's, or the earlier one when the listing already existed. */
   txHash: string;
   notUploaded: string[];
@@ -338,11 +343,12 @@ export async function publishModel(input: PublishOptions): Promise<PublishResult
   const existing = opts.republish ? null : await findEquivalentListing(prepared.signed.body, opts);
   const signed = existing?.signed ?? prepared.signed;
   if (!existing) await opts.beforeSend?.(prepared.signed);
-  const txHash = existing ? (existing.txHash ?? "") : await publishManifest(opts.registry, opts.signer, prepared.signed);
+  const sent = existing ? null : await sendRegistryCall(opts.registry, opts.signer, "publish", publishArgs(prepared.signed), opts.fees?.(prepared.signed));
+  const txHash = existing ? (existing.txHash ?? "") : sent!.hash;
   const notUploaded = opts.indexer
     ? await uploadTorrents(opts.indexer, prepared.torrents.values(), { timeoutMs: opts.uploadTimeoutMs })
     : [...prepared.torrents.values()].map((t) => t.infohash);
-  return { ...prepared, signed, txHash, notUploaded, ...(existing ? { reused: true } : {}) };
+  return { ...prepared, signed, txHash, notUploaded, ...(existing ? { reused: true } : {}), ...(sent?.sponsored ? { sponsored: true } : {}) };
 }
 
 /** "org/repo@<commit>" (Hugging Face), or "hf:…" / "modelscope:org/repo@<commit>". */
@@ -366,7 +372,7 @@ export function repoUpstreamFrom(u: Upstream | undefined): RepoUpstream | undefi
 }
 
 export const PUBLISH_USAGE = `publish <model> --license <id> --rpc <url> --registry <address> --indexer <url>[,<url>...]
-        [--keystore <path>] [--upstream org/repo@<commit>] [--fast] [--tracker <announce-url> ...]
+        [--keystore <path>] [--upstream org/repo@<commit>] [--fast] [--tracker <announce-url> ...] [--gas-sponsor <url>]
   publish --gguf <file.gguf> [--name <ollama-name>] --license <id> ... (a plain GGUF file or split set, shared in place)
   publish --repo <folder> [--name org/name] --license <id> ... (a safetensors model folder or Hugging Face cache snapshot, shared in place)`;
 
@@ -386,6 +392,7 @@ export async function cmdPublish(args: string[]): Promise<number> {
       gguf: { type: "string" },
       repo: { type: "string" },
       name: { type: "string" },
+      "gas-sponsor": { type: "string", default: process.env.HALO_MODELS_GAS_SPONSOR },
     },
   });
   const base = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "halo-models");
@@ -437,9 +444,14 @@ export async function cmdPublish(args: string[]): Promise<number> {
   try {
     const wallet = await loadSigner(values.keystore);
     const signer = new NonceManager(wallet.connect(provider));
-    // Before minutes are spent building torrents: can this wallet pay for the transaction at all?
-    if ((await provider.getBalance(wallet.address)) === 0n) {
-      throw new Error(`The wallet ${wallet.address} has no ETH on this chain, so it can't pay the network fee to publish. Send it a little ETH and run this again. Nothing was built or sent.`);
+    // Before minutes are spent building torrents: can this wallet, or a sponsor, pay for the transaction at all?
+    // The sponsor is only for a wallet that can't pay its own fee.
+    const needsSponsor = !!values["gas-sponsor"] && !(await walletCanPay(provider, wallet.address, "publish"));
+    const sponsor = needsSponsor ? await fetchSponsorInfo(values["gas-sponsor"]!) : null;
+    if (needsSponsor && !sponsor) console.warn(`warning: ${values["gas-sponsor"]} doesn't sponsor catalog fees; the wallet pays`);
+    const chainId = Number((await provider.getNetwork()).chainId);
+    if (!sponsorCovers(sponsor, "publish", values.registry, chainId) && (await provider.getBalance(wallet.address)) === 0n) {
+      throw new Error(`The wallet ${wallet.address} has no ETH on this chain, so it can't pay the network fee to publish. Send it a little ETH (or pass --gas-sponsor <url>) and run this again. Nothing was built or sent.`);
     }
     console.log(`publisher ${await signer.getAddress()}, building torrents for ${name}...`);
     // Plain GGUF files carry no licence text: pin the source's own, by hash, when it has one (as the app does).
@@ -459,11 +471,12 @@ export async function cmdPublish(args: string[]): Promise<number> {
       trackers: listFlag(values.tracker),
       gguf,
       repo,
+      fees: () => ({ sponsor, log: (m) => console.warn(`${m} The wallet pays instead.`) }),
     });
     console.log(`name         ${r.signed.body.name}`);
     console.log(`filesId      ${r.signed.body.filesId}`);
     console.log(`manifestHash ${r.signed.manifestHash}`);
-    console.log(r.reused ? `already published by this wallet${r.txHash ? ` in tx ${r.txHash}` : ""}; nothing was sent` : `tx           ${r.txHash}`);
+    console.log(r.reused ? `already published by this wallet${r.txHash ? ` in tx ${r.txHash}` : ""}; nothing was sent` : `tx           ${r.txHash}${r.sponsored ? " (fee paid by the sponsor)" : ""}`);
     if (r.signed.body.licenseFile) console.log(`licence text ${r.signed.body.licenseFile.sha256} (SHA-256, ${r.signed.body.licenseFile.size} bytes)`);
     for (const f of r.signed.body.files) {
       console.log(`  ${f.torrent?.infohash ?? "-".repeat(40)}  ${f.path}  ${f.size}`);

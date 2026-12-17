@@ -207,6 +207,19 @@ async function main() {
     }
   });
 
+  await check("gas sponsor: the confirmation says who pays, and the setting keeps an explicit 'none'", () => {
+    const t = confirmText({ kind: "vouch", title: "Vouch?", subject: "m", facts: [], details: [], note: "Public.", feeWei: 123n, from: A, registry: B, chainId: 8453, sponsoredBy: "facilitator.runhalo.xyz" });
+    const cost = t.view.facts.at(-1)!;
+    assert.equal(cost.label, "Cost");
+    assert.equal(cost.value, "free");
+    assert.match(cost.hint ?? "", /paid by facilitator\.runhalo\.xyz/);
+    assert.deepEqual(t.view.details.map((f) => f.label), ["Signed by", "Registry", "Network"]);
+    assert.equal(DEFAULT_SETTINGS.gasSponsor, "", "tests never reach the real sponsor");
+    assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, gasSponsor: "https://sponsor.example/" }).settings.gasSponsor, "https://sponsor.example");
+    assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, gasSponsor: "" }).settings.gasSponsor, "");
+    assert.deepEqual(recoverSettings({ ...DEFAULT_SETTINGS, gasSponsor: "ftp://x" }).reset, ["gas sponsor"]);
+  });
+
   const settings: Settings = { ...DEFAULT_SETTINGS, indexers: [], registry: "", modelFolders: [], downloadDir: join(work, "downloads") };
   const wallet = Wallet.createRandom();
   process.env.OLLAMA_MODELS = join(work, "ollama");

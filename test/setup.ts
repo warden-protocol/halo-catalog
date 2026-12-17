@@ -7,7 +7,7 @@
  *  2. Once an hour at most, folders that earlier runs (before this existed, or killed outright)
  *     left behind in the real temp folder are removed when they are more than an hour old.
  *
- * It also keeps test runs away from a real Hugging Face token and real indexers.
+ * It also keeps test runs away from a real Hugging Face token, real indexers and the real gas sponsor.
  */
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,3 +77,5 @@ if (!process.env.HALO_MODELS_TEST_TMP) {
 delete process.env.HF_TOKEN;
 delete process.env.HUGGING_FACE_HUB_TOKEN;
 delete process.env.HALO_MODELS_INDEXERS;
+// No test reaches the real gas sponsor; tests that need one start their own.
+process.env.HALO_MODELS_GAS_SPONSOR = "";

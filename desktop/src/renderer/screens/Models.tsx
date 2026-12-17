@@ -337,7 +337,7 @@ function AddSourcePanel({ model, wallet, onCancel, onConfirm }: { model: LocalMo
   useEffect(() => {
     void api().balance().then(setBalance, () => {});
   }, []);
-  const broke = balance !== null && !balance.error && !balance.enoughForPublish;
+  const broke = balance !== null && !balance.error && !balance.enoughForPublish && !balance.sponsored;
   return (
     <div className="panel" data-panel="add-source">
       <h4>Add its source</h4>
@@ -609,7 +609,7 @@ function PublishPanel({ model, wallet, onCancel, onPublish }: { model: LocalMode
   useEffect(() => {
     void api().balance().then(setBalance, () => {});
   }, []);
-  const broke = balance !== null && !balance.error && !balance.enoughForPublish;
+  const broke = balance !== null && !balance.error && !balance.enoughForPublish && !balance.sponsored;
   return (
     <div className="panel" data-panel="publish">
       <h4>Add {model.name} to the Catalog</h4>

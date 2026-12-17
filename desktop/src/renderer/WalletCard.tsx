@@ -63,9 +63,9 @@ export function WalletCard({ wallet }: { wallet: WalletInfo }) {
           ) : (
             <>
               <strong>{shortEth(balance.eth)} ETH</strong> <OnChain />
-              <span className={balance.enoughForPublish ? "muted" : "warn"}>
+              <span className={balance.enoughForPublish || balance.sponsored ? "muted" : "warn"} title={!balance.enoughForPublish && balance.sponsored ? "The gas sponsor in Settings pays the network fee to publish and vouch" : undefined} data-fees={balance.enoughForPublish ? "own" : balance.sponsored ? "sponsored" : "none"}>
                 {" · "}
-                {balance.enoughForPublish ? "enough to publish" : "not enough to publish a listing yet"}
+                {balance.enoughForPublish ? "enough to publish" : balance.sponsored ? "fees covered" : "not enough to publish a listing yet"}
               </span>
             </>
           )}{" "}
