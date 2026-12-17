@@ -56,7 +56,7 @@ import {
 } from "../../../src/manifest.js";
 import { confirmHfFiles, hfRepoFingerprints, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
 import { estimateRegistryFee, publishArgs, sendRegistryCall, type FeePlan } from "../../../src/registry.js";
-import { NoGasError, SponsorDirectory, type SponsoredMethod, type SponsorInfo } from "../../../src/sponsor.js";
+import { NoGasError, SponsorDirectory, WALLET_CAN_PAY, type SponsoredMethod, type SponsorInfo } from "../../../src/sponsor.js";
 import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
@@ -2090,9 +2090,10 @@ export class Core {
       fees: (signed) => ({
         sponsor: covers(signed) ? sponsor : null,
         log: (m) => this.log(`gas sponsor: ${m}`),
-        beforeSelfPay: async () => {
+        beforeSelfPay: async (declined) => {
           if (!covers(signed)) return;
-          if (!ownFunds) throw new NoGasError();
+          // The sponsor saw ETH enough for this transaction: pay it, though the app's allowance is larger.
+          if (!ownFunds && declined?.code !== WALLET_CAN_PAY) throw new NoGasError();
           await confirm?.(signed, undefined);
         },
       }),
@@ -2387,9 +2388,9 @@ export class Core {
           sponsor,
           log: (msg) => this.log(`gas sponsor: ${msg}`),
           onSent: (txHash) => emit("confirming", { txHash }),
-          beforeSelfPay: async () => {
+          beforeSelfPay: async (declined) => {
             if (!sponsor) return;
-            if (!bal.enoughForPublish) throw new Error(noGasMessage(me));
+            if (!bal.enoughForPublish && declined?.code !== WALLET_CAN_PAY) throw new Error(noGasMessage(me));
             await confirmVouch(undefined);
           },
         });

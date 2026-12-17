@@ -112,9 +112,17 @@ test("when the sponsor declines, the wallet pays after beforeSelfPay, or stops w
     const funded = anvil.signer(1);
     const signed = await signRevocation(buildRevocation(FILES_ID, [`0x${"cd".repeat(32)}`], await funded.getAddress()), funded);
     let asked = 0;
-    const r = await sendRegistryCall(registry, funded, "publish", publishArgs(signed), { sponsor: info, beforeSelfPay: async () => void asked++ });
+    let declinedCode: string | undefined;
+    const r = await sendRegistryCall(registry, funded, "publish", publishArgs(signed), {
+      sponsor: info,
+      beforeSelfPay: async (declined) => {
+        asked++;
+        declinedCode = declined?.code;
+      },
+    });
     assert.equal(r.sponsored, false);
     assert.equal(asked, 1);
+    assert.equal(declinedCode, "sponsorship_quota_exhausted", "the app learns why, e.g. wallet_can_pay means: pay it yourself");
     assert.match(r.hash, /^0x[0-9a-f]{64}$/);
     await assert.rejects(
       sendRegistryCall(registry, funded, "publish", publishArgs(signed), {

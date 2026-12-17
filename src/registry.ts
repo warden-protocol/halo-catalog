@@ -87,7 +87,8 @@ export async function waitForReceipt(hash: string, signer: Signer, opts: { timeo
  */
 export interface FeePlan {
   sponsor?: SponsorInfo | null;
-  beforeSelfPay?: () => Promise<void>;
+  /** Called before the wallet pays, with the sponsor's refusal when there was one. Throw to stop. */
+  beforeSelfPay?: (declined?: SponsorDeclined) => Promise<void>;
   log?: (message: string) => void;
   /** Called with the transaction hash as soon as it is handed to the network (or the sponsor). */
   onSent?: (hash: string) => void;
@@ -103,6 +104,7 @@ export interface RegistryCallResult {
 /** Send publish() or attest() from this wallet, sponsored when possible, and wait until it is confirmed. */
 export async function sendRegistryCall(registry: string, signer: Signer, method: SponsoredMethod, args: unknown[], plan: FeePlan = {}): Promise<RegistryCallResult> {
   await assertRegistryContract(registry, signer);
+  let declined: SponsorDeclined | undefined;
   if (plan.sponsor && signer.provider) {
     const chainId = Number((await signer.provider.getNetwork()).chainId);
     const bytes = method === "publish" ? getBytes(args[2] as BytesLike).length : 0;
@@ -113,11 +115,12 @@ export async function sendRegistryCall(registry: string, signer: Signer, method:
         return { hash: receipt.hash, sponsored: true };
       } catch (err) {
         if (!(err instanceof SponsorDeclined)) throw err;
+        declined = err;
         plan.log?.(err.message);
       }
     }
   }
-  await plan.beforeSelfPay?.();
+  await plan.beforeSelfPay?.(declined);
   const c = new Contract(registry, REGISTRY_ABI, signer);
   let tx: { hash: string };
   try {

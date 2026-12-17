@@ -29,6 +29,9 @@ export interface SponsorInfo {
   methods: Partial<Record<SponsoredMethod, { path: string; maxGas: bigint }>>;
 }
 
+/** The sponsor's answer to a wallet whose ETH already covers the fee: it pays its own. */
+export const WALLET_CAN_PAY = "wallet_can_pay";
+
 /** The sponsor won't pay for this one, and nothing was sent: paying from the wallet is safe. */
 export class SponsorDeclined extends Error {
   constructor(
