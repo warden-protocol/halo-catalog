@@ -26,7 +26,8 @@ import { cmdSnapshot, SNAPSHOT_USAGE } from "./commands/snapshot.js";
 import { cmdPublish, parseUpstream, PUBLISH_USAGE } from "./commands/publish.js";
 import { cmdPull, PULL_USAGE } from "./commands/pull.js";
 import { cmdSeed, SEED_USAGE } from "./commands/seed.js";
-import { attestManifest, deployRegistry, publishManifest } from "./registry.js";
+import { attestManifest, deployRegistry, publishManifest, type FeePlan } from "./registry.js";
+import { fetchSponsorInfo } from "./sponsor.js";
 import { buildRevocation, signRevocation } from "./manifest.js";
 import { sha256File } from "./hash.js";
 import { IndexerClient } from "./client.js";
@@ -58,9 +59,9 @@ Commands:
                                         among Ollama's blobs; a repository in --folder or the Hugging Face cache
   whoami [--keystore <path>]            Show the publisher address
   deploy-registry --rpc <url>           Deploy a new ownerless ModelRegistry (prints its address)
-  attest <filesId> <manifestHash> --rpc <url> --registry <addr>
+  attest <filesId> <manifestHash> --rpc <url> --registry <addr> [--gas-sponsor <url>]
                                         Vouch on-chain that you hold identical files
-  revoke <filesId> <manifestHash>[,...] --rpc <url> --registry <addr> [--reason <text>]
+  revoke <filesId> <manifestHash>[,...] --rpc <url> --registry <addr> [--reason <text>] [--gas-sponsor <url>]
                                         Withdraw manifests you published (signed; nothing is deleted:
                                         apps show them as revoked by their publisher)
   find <file|sha256> [--indexer <url>] [--trusted <0xaddr[:label],...>]
@@ -132,9 +133,17 @@ async function main(argv: string[]): Promise<number> {
       reason: { type: "string" },
       indexer: { type: "string", multiple: true },
       trusted: { type: "string", multiple: true },
+      "gas-sponsor": { type: "string", default: process.env.HALO_MODELS_GAS_SPONSOR },
     },
   });
   const root = modelsRoot();
+  /** Fees for a registry call: the --gas-sponsor when it pays for this, else the wallet. */
+  const feePlan = async (): Promise<FeePlan> => {
+    const url = values["gas-sponsor"];
+    const sponsor = url ? await fetchSponsorInfo(url) : null;
+    if (url && !sponsor) console.warn(`warning: ${url} doesn't sponsor catalog fees; the wallet pays`);
+    return { sponsor, log: (m) => console.warn(`${m} The wallet pays instead.`) };
+  };
 
   switch (cmd) {
     case "scan": {
@@ -272,7 +281,7 @@ async function main(argv: string[]): Promise<number> {
       requireHex32(manifestHash, "manifestHash");
       requireAddress(values.registry, "--registry");
       const signer = await connectSigner(values.rpc, values.keystore);
-      console.log(await attestManifest(values.registry, signer, filesId, manifestHash));
+      console.log(await attestManifest(values.registry, signer, filesId, manifestHash, await feePlan()));
       return 0;
     }
     case "revoke": {
@@ -284,7 +293,7 @@ async function main(argv: string[]): Promise<number> {
       const signer = await connectSigner(values.rpc, values.keystore);
       const signed = await signRevocation(buildRevocation(filesId, hashes.split(","), await signer.getAddress(), values.reason ?? ""), signer);
       console.log(`revocation ${signed.manifestHash}`);
-      console.log(await publishManifest(values.registry, signer, signed));
+      console.log(await publishManifest(values.registry, signer, signed, await feePlan()));
       return 0;
     }
     case "alias": {

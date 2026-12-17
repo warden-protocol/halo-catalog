@@ -58,11 +58,18 @@ export function confirmView(req: SpendRequest): ConfirmView {
   return cleanView({
     title: TITLES[req.kind],
     subject: req.subject,
-    facts: [...req.facts, { label: "Cost", value: req.feeWei === null ? "a small network fee" : `about ${ethText(req.feeWei)} ETH`, hint: feeText(req.feeWei) }],
+    facts: [
+      ...req.facts,
+      req.sponsoredBy
+        ? { label: "Cost", value: "free", hint: `The network fee is paid by ${req.sponsoredBy}` }
+        : { label: "Cost", value: req.feeWei === null ? "a small network fee" : `about ${ethText(req.feeWei)} ETH`, hint: feeText(req.feeWei) },
+    ],
     note: req.note,
     details: [
       ...req.details,
-      { label: "Paid from", value: req.from, mono: true, hint: "This app's wallet signs and pays" },
+      req.sponsoredBy
+        ? { label: "Signed by", value: req.from, mono: true, hint: `This app's wallet signs; ${req.sponsoredBy} pays the fee` }
+        : { label: "Paid from", value: req.from, mono: true, hint: "This app's wallet signs and pays" },
       { label: "Registry", value: req.registry, mono: true },
       { label: "Network", value: chain },
     ],

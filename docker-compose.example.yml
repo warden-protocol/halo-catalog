@@ -17,6 +17,8 @@ services:
       # The registry on Base and an RPC to send transactions through.
       HALO_MODELS_REGISTRY: "0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a"
       # HALO_MODELS_RPC: "https://base-rpc.publicnode.com"
+      # Who pays the network fee to publish and vouch when the wallet has no ETH (Halo's by default; "" = the wallet always pays).
+      # HALO_MODELS_GAS_SPONSOR: "https://facilitator.runhalo.xyz"
       # Publishers whose models count as verified, "0xaddress:label", separated by commas.
       # HALO_MODELS_TRUSTED: ""
     ports:

@@ -54,6 +54,7 @@ function buildDefines() {
   const defines = {
     __HALO_DEFAULT_INDEXERS__: JSON.stringify(k.indexers),
     __HALO_DEFAULT_REGISTRY__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_REGISTRY ?? ""),
+    __HALO_DEFAULT_GAS_SPONSOR__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_GAS_SPONSOR ?? ""),
     __HALO_DEFAULT_RPC__: JSON.stringify(process.env.HALO_MODELS_DEFAULT_RPC ?? ""),
     __HALO_DEFAULT_TRUSTED__: JSON.stringify(k.trusted),
     __HALO_WITHDRAWN__: JSON.stringify(JSON.stringify(k.withdrawn)),

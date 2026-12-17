@@ -11,7 +11,7 @@ import { writeFileAtomic } from "../../../src/atomic.js";
 import { access, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Contract, formatEther, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
+import { Contract, formatEther, toUtf8Bytes, getAddress, JsonRpcProvider, NonceManager, ZeroAddress, type Signer, type Wallet, type HDNodeWallet } from "ethers";
 import type { CatalogEntry, ModelDetail } from "../../../src/api.js";
 import { IndexerClient, type IndexerApi } from "../../../src/client.js";
 import { publishModel } from "../../../src/commands/publish.js";
@@ -55,7 +55,8 @@ import {
   type UpstreamInfo,
 } from "../../../src/manifest.js";
 import { confirmHfFiles, hfRepoFingerprints, confirmOllamaLibrary, confirmUpstream, ProvenanceStore, suggestHfRepo, type AnyUpstream } from "../../../src/provenance.js";
-import { assertRegistryContract, estimateRegistryFee, publishArgs, REGISTRY_ABI, waitForReceipt } from "../../../src/registry.js";
+import { estimateRegistryFee, publishArgs, sendRegistryCall, type FeePlan } from "../../../src/registry.js";
+import { NoGasError, SponsorDirectory, type SponsoredMethod, type SponsorInfo } from "../../../src/sponsor.js";
 import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
@@ -226,8 +227,10 @@ export interface SpendRequest {
   note: string;
   /** About what it costs in wei (a floor; Base adds a small data fee). Null when unknown. */
   feeWei: bigint | null;
-  /** The wallet that signs and pays. */
+  /** The wallet that signs (and pays, unless a sponsor does). */
   from: string;
+  /** Set when a gas sponsor pays the fee: its host. */
+  sponsoredBy?: string;
   /** The registry contract it goes to, and the chain. */
   registry: string;
   chainId: number | null;
@@ -1887,16 +1890,28 @@ export class Core {
     this.opts.onModelsChanged();
   }
 
-  async balance(address: string, allowance: bigint = PUBLISH_GAS_ALLOWANCE): Promise<BalanceInfo> {
+  private sponsors = new SponsorDirectory();
+
+  /** The configured gas sponsor, when it pays for this call on the configured registry. */
+  private async sponsorFor(method: SponsoredMethod): Promise<SponsorInfo | null> {
+    const s = this.opts.settings();
+    if (!s.gasSponsor || !s.registry) return null;
+    const info = await this.sponsors.info(s.gasSponsor);
+    if (!info?.methods[method] || !sameAddress(info.registry, s.registry)) return null;
+    return info;
+  }
+
+  async balance(address: string, allowance: bigint = PUBLISH_GAS_ALLOWANCE, method: SponsoredMethod = "publish"): Promise<BalanceInfo> {
     const provider = new JsonRpcProvider(this.opts.settings().rpcUrl, undefined, { staticNetwork: true });
     try {
-      const [wei, fee] = await Promise.all([provider.getBalance(address), provider.getFeeData()]);
+      const [wei, fee, sponsor] = await Promise.all([provider.getBalance(address), provider.getFeeData(), this.sponsorFor(method)]);
       const gasPrice = fee.maxFeePerGas ?? fee.gasPrice ?? 0n;
       return {
         address,
         wei: wei.toString(),
         eth: formatEther(wei),
         enoughForPublish: wei > 0n && (gasPrice === 0n || wei >= gasPrice * allowance),
+        ...(sponsor ? { sponsored: true } : {}),
       };
     } catch (err) {
       return { address, wei: "0", eth: "0", enoughForPublish: false, error: `Couldn't reach the network: ${(err as Error).message}` };
@@ -2058,6 +2073,35 @@ export class Core {
     };
   }
 
+  /**
+   * Who pays a publish: the sponsor when it covers this listing, else the wallet. `confirm` asks the
+   * person (attended only) with the cost it will have; a sponsor that declines after that is
+   * followed by a second question with the wallet paying. A wallet without ETH stops with NoGasError.
+   */
+  private publishFees(
+    sponsor: SponsorInfo | null,
+    ownFunds: boolean,
+    confirm: ((signed: SignedManifest, sponsoredBy: string | undefined) => Promise<void>) | null,
+  ): { beforeSend: (signed: SignedManifest) => Promise<void>; fees: (signed: SignedManifest) => FeePlan } {
+    const covers = (signed: SignedManifest) => !!sponsor && toUtf8Bytes(JSON.stringify(signed)).length <= sponsor.maxManifestBytes;
+    return {
+      beforeSend: async (signed) => {
+        const sponsored = covers(signed);
+        if (!sponsored && !ownFunds) throw new NoGasError();
+        await confirm?.(signed, sponsored ? sponsorHost(sponsor!) : undefined);
+      },
+      fees: (signed) => ({
+        sponsor: covers(signed) ? sponsor : null,
+        log: (m) => this.log(`gas sponsor: ${m}`),
+        beforeSelfPay: async () => {
+          if (!covers(signed)) return;
+          if (!ownFunds) throw new NoGasError();
+          await confirm?.(signed, undefined);
+        },
+      }),
+    };
+  }
+
   private sharing = new Set<string>();
 
   /** Share a local model. Idempotent: a second call while one is running does nothing, and a listing this wallet already published is reused, never published again. */
@@ -2112,13 +2156,14 @@ export class Core {
       }
       const wallet = await this.opts.signer();
       const bal = await this.balance(wallet.address);
-      if (!bal.enoughForPublish) {
+      if (!bal.enoughForPublish && !bal.sponsored) {
         this.setShareState(id, {
           state: "needs-gas",
           message: bal.error ?? "This model is new to the network. Publishing it needs a tiny amount of ETH on Base to pay the network fee.",
         });
         return;
       }
+      const sponsor = bal.sponsored ? await this.sponsorFor("publish") : null;
       // The official source: remembered from the download, or found from where it sits and checked file by file.
       this.setShareState(id, { state: "checking", message: "Checking where it comes from…" });
       const files =
@@ -2135,6 +2180,14 @@ export class Core {
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
         const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
+        const paying = this.publishFees(
+          sponsor,
+          bal.enoughForPublish,
+          unattended
+            ? null
+            : async (signed, sponsoredBy) =>
+                this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: sponsoredBy ? null : await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry, ...(sponsoredBy ? { sponsoredBy } : {}) }),
+        );
         const r = await publishModel({
           root: this.root,
           name: src.kind === "files" ? src.installName : src.name,
@@ -2146,20 +2199,22 @@ export class Core {
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
-          beforeSend: async (signed) => {
-            if (unattended) return;
-            await this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry });
-          },
+          beforeSend: paying.beforeSend,
+          fees: paying.fees,
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
-        this.log(r.reused ? `${src.name} was already published by this wallet${r.txHash ? ` (tx ${r.txHash})` : ""}; nothing sent` : `published ${src.name} tx ${r.txHash}`);
+        this.log(r.reused ? `${src.name} was already published by this wallet${r.txHash ? ` (tx ${r.txHash})` : ""}; nothing sent` : `published ${src.name} tx ${r.txHash}${r.sponsored ? " (fee paid by the gas sponsor)" : ""}`);
         // Sharing starts from this signed listing at once; the indexers list it once Base has finalised the block.
         this.ownListings.set(r.signed.body.filesId.toLowerCase(), { signed: r.signed, at: Date.now() });
         await this.saveOwnListings().catch((e: Error) => this.log(`saving own listings: ${e.message}`));
         const chain = await this.sendChainId(provider);
         if (r.txHash) this.setShareState(id, { sentTx: txView(chain, { txHash: r.txHash }) });
       } catch (err) {
+        if (err instanceof NoGasError) {
+          this.setShareState(id, { state: "needs-gas", message: "This model is new to the network. Publishing it needs a tiny amount of ETH on Base to pay the network fee." });
+          return;
+        }
         this.setShareState(id, { state: "error", message: err instanceof SpendDeclined ? `Not published. ${err.message}` : `Publishing failed: ${shortError(err)}` });
         return;
       } finally {
@@ -2226,12 +2281,16 @@ export class Core {
       if (canon.kind !== src.kind) throw new Error(`The listing is ${canon.kind === "ollama" ? "an Ollama model" : canon.kind === "repo" ? "a repository" : "plain GGUF files"}, and this copy is stored differently, so it can't republish it.`);
       const wallet = await this.opts.signer();
       const bal = await this.balance(wallet.address);
-      if (!bal.enoughForPublish) throw new Error(bal.error ?? `This costs a tiny network fee in ETH on Base, and this app's wallet doesn't have enough. Send a little ETH on Base to the wallet address shown in Settings (${wallet.address}), then try again.`);
+      if (!bal.enoughForPublish && !bal.sponsored) throw new Error(bal.error ?? noGasMessage(wallet.address, "Publishing"));
+      const sponsor = bal.sponsored ? await this.sponsorFor("publish") : null;
       const licenseFile = src.kind === "files" ? await sourceLicenseFile(source, { hfToken: this.opts.hfToken?.() }) : null;
       this.setSourceState(id, "publishing", `Publishing the same files with their source, ${upstreamLabel(source)}… this can take a minute.`);
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
         const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
+        const paying = this.publishFees(sponsor, bal.enoughForPublish, async (signed, sponsoredBy) =>
+          this.confirmSpend({ kind: "source", title: (where) => `Publish the source of "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: sponsoredBy ? null : await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry, ...(sponsoredBy ? { sponsoredBy } : {}) }),
+        );
         const r = await publishModel({
           root: this.root,
           // Same name and licence as the listing shows.
@@ -2247,8 +2306,8 @@ export class Core {
           upstream: src.kind !== "repo" ? toGgufUpstream(source) : undefined,
           fast: true,
           uploadTimeoutMs: 90_000,
-          beforeSend: async (signed) =>
-            this.confirmSpend({ kind: "source", title: (where) => `Publish the source of "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry }),
+          beforeSend: paying.beforeSend,
+          fees: paying.fees,
           ...(src.kind === "files" ? { gguf: { files: inputs!, linkDir: await this.seedLinkDir() } } : {}),
           ...(src.kind === "repo" ? { repo: { files: repoInputs!, linkDir: await this.seedLinkDir(), upstream: toRepoUpstream(source) } } : {}),
         });
@@ -2264,7 +2323,7 @@ export class Core {
       this.upstreamHashByFiles.delete(filesId.toLowerCase());
       this.setSourceState(id, "done", `Published with its official source, ${upstreamLabel(source)}. It shows as verified once the indexer has it (about a minute).`, sentTx);
     } catch (err) {
-      this.setSourceState(id, "error", friendlyChainError(err, undefined, "Publishing"));
+      this.setSourceState(id, "error", err instanceof NoGasError ? noGasMessage(undefined, "Publishing") : friendlyChainError(err, undefined, "Publishing"));
     }
   }
 
@@ -2300,15 +2359,15 @@ export class Core {
       const summary = detail.entry.manifests?.find((x) => x.manifestHash.toLowerCase() === key);
       if (sameAddress(m.body.publisher, me)) throw new Error("This app's wallet published it, which already counts as a vouch.");
       if (summary?.attesters.some((a) => sameAddress(a, me)) || this.myVouches.has(key)) throw new Error("This app's wallet already vouched for it.");
-      const bal = await this.balance(me, ATTEST_GAS_ALLOWANCE);
+      const bal = await this.balance(me, ATTEST_GAS_ALLOWANCE, "attest");
       if (bal.error) throw new Error(bal.error);
-      if (!bal.enoughForPublish) throw new Error(noGasMessage(me));
+      if (!bal.enoughForPublish && !bal.sponsored) throw new Error(noGasMessage(me));
+      const sponsor = bal.sponsored ? await this.sponsorFor("attest") : null;
       emit("sending");
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
         const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
-        await assertRegistryContract(s.registry, signer);
-        await this.confirmSpend({
+        const confirmVouch = async (sponsoredBy: string | undefined) => this.confirmSpend({
           kind: "vouch",
           title: (where) => `Vouch for "${m.body.name}" ${where}?`,
           subject: m.body.name,
@@ -2321,15 +2380,22 @@ export class Core {
             { label: "Listing hash", value: m.manifestHash, mono: true },
           ],
           note: "Your address states that these exact files match this listing. Public and permanent.",
-          feeWei: await estimateRegistryFee(s.registry, signer, "attest", [m.body.filesId, m.manifestHash]),
+          feeWei: sponsoredBy ? null : await estimateRegistryFee(s.registry, signer, "attest", [m.body.filesId, m.manifestHash]),
           from: me,
           registry: s.registry,
+          ...(sponsoredBy ? { sponsoredBy } : {}),
         });
-        const c = new Contract(s.registry, REGISTRY_ABI, signer);
-        const tx = await c.getFunction("attest")(m.body.filesId, m.manifestHash);
-        emit("confirming", { txHash: tx.hash });
-        const receipt = await waitForReceipt(tx.hash, signer);
-        if (!receipt.logs.some((l) => l.address.toLowerCase() === s.registry.toLowerCase())) throw new Error(`Transaction ${receipt.hash} did not reach the registry contract.`);
+        await confirmVouch(sponsor ? sponsorHost(sponsor) : undefined);
+        const receipt = await sendRegistryCall(s.registry, signer, "attest", [m.body.filesId, m.manifestHash], {
+          sponsor,
+          log: (msg) => this.log(`gas sponsor: ${msg}`),
+          onSent: (txHash) => emit("confirming", { txHash }),
+          beforeSelfPay: async () => {
+            if (!sponsor) return;
+            if (!bal.enoughForPublish) throw new Error(noGasMessage(me));
+            await confirmVouch(undefined);
+          },
+        });
         this.myVouches.set(key, { filesId: filesId.toLowerCase(), manifestHash: key, txHash: receipt.hash, at: Date.now() });
         await this.saveVouches().catch((e: Error) => this.log(`saving vouches: ${e.message}`));
         this.catalogCache = null;
@@ -3610,7 +3676,10 @@ export class Core {
         const e = this.shares.get(id);
         return { state: e?.state ?? "off", message: e?.message ?? null };
       },
-      canPay: async () => (await this.balance((await this.opts.signer()).address)).enoughForPublish,
+      canPay: async () => {
+        const b = await this.balance((await this.opts.signer()).address);
+        return b.enoughForPublish || !!b.sponsored;
+      },
       uploaded: (id) => {
         const stats = this.engineStats();
         return (this.shares.get(id)?.infohashes ?? []).reduce((n, h) => n + (stats.byInfohash.get(h)?.uploaded ?? 0), 0);
@@ -4084,6 +4153,15 @@ function upstreamRef(body: ModelManifestBody): UpstreamRefView | null {
   }
   const url = up.source === "huggingface" ? `${HF_ORIGIN}/${up.repo}/tree/${up.revision}` : `${MODELSCOPE_ORIGIN}/models/${up.repo}/files?revision=${up.revision}`;
   return { source: up.source, repo: up.repo, revision: up.revision, url };
+}
+
+/** A sponsor as the app names it: its host. */
+function sponsorHost(info: SponsorInfo): string {
+  try {
+    return new URL(info.url).host;
+  } catch {
+    return info.url;
+  }
 }
 
 function noGasMessage(address?: string, what = "Vouching"): string {

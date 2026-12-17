@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { Contract, ContractFactory, Interface, JsonRpcProvider, toUtf8Bytes, toUtf8String, type Provider, type Signer, type TransactionReceipt } from "ethers";
+import { Contract, ContractFactory, getBytes, Interface, JsonRpcProvider, toUtf8Bytes, toUtf8String, type BytesLike, type Provider, type Signer, type TransactionReceipt } from "ethers";
 import type { SignedManifest, SignedRevocation } from "./manifest.js";
+import { NoGasError, SponsorDeclined, sendSponsored, sponsorCovers, type SponsoredMethod, type SponsorInfo } from "./sponsor.js";
 
 /**
  * Client for the ownerless ModelRegistry contract (contracts/src/ModelRegistry.sol).
@@ -79,23 +80,66 @@ export async function waitForReceipt(hash: string, signer: Signer, opts: { timeo
   throw new Error(`Transaction ${hash} was sent but isn't confirmed yet. It may still go through; check it on basescan.org before trying again.`);
 }
 
-/** Publish a signed manifest, or a signed revocation (kind "revoke"), to the registry. */
-export async function publishManifest(registry: string, signer: Signer, m: SignedManifest | SignedRevocation): Promise<string> {
-  await assertRegistryContract(registry, signer);
-  const c = new Contract(registry, REGISTRY_ABI, signer);
-  const tx = await c.getFunction("publish")(m.body.filesId, m.manifestHash, toUtf8Bytes(JSON.stringify(m)));
-  const receipt = await waitForReceipt(tx.hash, signer);
-  assertRegistryEvent(registry, receipt!);
-  return receipt!.hash as string;
+/**
+ * How a registry call is paid. With a sponsor that covers it, the sponsor pays the fee for this
+ * wallet's own signed transaction; when it declines before sending anything, the wallet pays,
+ * after `beforeSelfPay` (which may throw to stop). Without one, the wallet pays.
+ */
+export interface FeePlan {
+  sponsor?: SponsorInfo | null;
+  beforeSelfPay?: () => Promise<void>;
+  log?: (message: string) => void;
+  /** Called with the transaction hash as soon as it is handed to the network (or the sponsor). */
+  onSent?: (hash: string) => void;
+  fetchImpl?: typeof fetch;
 }
 
-export async function attestManifest(registry: string, signer: Signer, filesId: string, manifestHash: string): Promise<string> {
+export interface RegistryCallResult {
+  hash: string;
+  /** A sponsor paid the fee. */
+  sponsored: boolean;
+}
+
+/** Send publish() or attest() from this wallet, sponsored when possible, and wait until it is confirmed. */
+export async function sendRegistryCall(registry: string, signer: Signer, method: SponsoredMethod, args: unknown[], plan: FeePlan = {}): Promise<RegistryCallResult> {
   await assertRegistryContract(registry, signer);
+  if (plan.sponsor && signer.provider) {
+    const chainId = Number((await signer.provider.getNetwork()).chainId);
+    const bytes = method === "publish" ? getBytes(args[2] as BytesLike).length : 0;
+    if (sponsorCovers(plan.sponsor, method, registry, chainId, bytes)) {
+      try {
+        const receipt = await sendSponsored(plan.sponsor, signer, method, args, { fetchImpl: plan.fetchImpl, onSigned: plan.onSent });
+        assertRegistryEvent(registry, receipt);
+        return { hash: receipt.hash, sponsored: true };
+      } catch (err) {
+        if (!(err instanceof SponsorDeclined)) throw err;
+        plan.log?.(err.message);
+      }
+    }
+  }
+  await plan.beforeSelfPay?.();
   const c = new Contract(registry, REGISTRY_ABI, signer);
-  const tx = await c.getFunction("attest")(filesId, manifestHash);
+  let tx: { hash: string };
+  try {
+    tx = await c.getFunction(method)(...args);
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    if (e.code === "INSUFFICIENT_FUNDS" || /insufficient funds/i.test(e.message ?? "")) throw new NoGasError();
+    throw err;
+  }
+  plan.onSent?.(tx.hash);
   const receipt = await waitForReceipt(tx.hash, signer);
-  assertRegistryEvent(registry, receipt!);
-  return receipt!.hash as string;
+  assertRegistryEvent(registry, receipt);
+  return { hash: receipt.hash, sponsored: false };
+}
+
+/** Publish a signed manifest, or a signed revocation (kind "revoke"), to the registry. */
+export async function publishManifest(registry: string, signer: Signer, m: SignedManifest | SignedRevocation, plan?: FeePlan): Promise<string> {
+  return (await sendRegistryCall(registry, signer, "publish", publishArgs(m), plan)).hash;
+}
+
+export async function attestManifest(registry: string, signer: Signer, filesId: string, manifestHash: string, plan?: FeePlan): Promise<string> {
+  return (await sendRegistryCall(registry, signer, "attest", [filesId, manifestHash], plan)).hash;
 }
 
 export type RegistryEvent =

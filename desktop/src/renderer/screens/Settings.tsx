@@ -93,6 +93,11 @@ export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInf
               The on-chain list of published models. Only needed to share models that are new to the network. <ViewOnBase kind="address" value={form.registry} />
             </small>
           </label>
+          <label className="field">
+            <span>Gas sponsor</span>
+            <input value={form.gasSponsor} placeholder="none: the wallet pays" onChange={(e) => set({ gasSponsor: e.target.value })} name="gasSponsor" />
+            <small title="It pays the network fee for your wallet's own signed transaction; it can't change what is signed. If it declines, the wallet pays.">Pays the network fee to publish and vouch. Empty: the wallet pays.</small>
+          </label>
         </fieldset>
 
         <fieldset>

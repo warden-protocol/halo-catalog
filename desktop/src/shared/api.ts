@@ -9,6 +9,8 @@ export interface Settings {
   indexers: string[];
   rpcUrl: string;
   registry: string;
+  /** A gas sponsor's URL: it pays the network fee to publish and vouch when the wallet has no ETH. Empty: the wallet always pays. */
+  gasSponsor: string;
   engine: EngineChoice;
   listenPort: number;
   advertiseHost: string;
@@ -124,8 +126,10 @@ export interface BalanceInfo {
   address: string;
   wei: string;
   eth: string;
-  /** Rough count of publishes the balance pays for; null if gas price is unknown. */
+  /** The wallet's own ETH pays for a publish. */
   enoughForPublish: boolean;
+  /** The configured gas sponsor pays the fee for publishing (when the wallet can't). */
+  sponsored?: boolean;
   error?: string;
 }
 

@@ -15,6 +15,7 @@ declare const __HALO_DEFAULT_INDEXERS__: string | undefined;
 declare const __HALO_DEFAULT_REGISTRY__: string | undefined;
 declare const __HALO_DEFAULT_RPC__: string | undefined;
 declare const __HALO_DEFAULT_TRUSTED__: string | undefined;
+declare const __HALO_DEFAULT_GAS_SPONSOR__: string | undefined;
 /** JSON {publishers: string[], indexers: string[]}: known entries withdrawn from the lists. */
 declare const __HALO_WITHDRAWN__: string | undefined;
 
@@ -23,7 +24,18 @@ const built = {
   registry: typeof __HALO_DEFAULT_REGISTRY__ === "string" ? __HALO_DEFAULT_REGISTRY__ : "",
   rpc: typeof __HALO_DEFAULT_RPC__ === "string" ? __HALO_DEFAULT_RPC__ : "",
   trusted: typeof __HALO_DEFAULT_TRUSTED__ === "string" ? __HALO_DEFAULT_TRUSTED__ : "",
+  gasSponsor: typeof __HALO_DEFAULT_GAS_SPONSOR__ === "string" ? __HALO_DEFAULT_GAS_SPONSOR__ : "",
 };
+
+/** Halo's facilitator pays catalog fees for wallets without ETH. Any sponsor that speaks the same API can replace it. */
+export const FALLBACK_GAS_SPONSOR = "https://facilitator.runhalo.xyz";
+
+/** HALO_MODELS_GAS_SPONSOR set but empty switches sponsorship off. */
+function defaultGasSponsor(): string {
+  const env = process.env.HALO_MODELS_GAS_SPONSOR;
+  if (env !== undefined) return env.trim().replace(/\/+$/, "");
+  return (built.gasSponsor.trim() || FALLBACK_GAS_SPONSOR).replace(/\/+$/, "");
+}
 
 export interface Withdrawn {
   publishers: string[];
@@ -122,6 +134,7 @@ export const DEFAULT_SETTINGS: Settings = {
     .filter(Boolean),
   rpcUrl: pick(process.env.HALO_MODELS_RPC, built.rpc, FALLBACK_RPC),
   registry: pick(process.env.HALO_MODELS_REGISTRY, built.registry, ""),
+  gasSponsor: defaultGasSponsor(),
   engine: { kind: "builtin" },
   listenPort: sharePort(process.env.HALO_CATALOG_SHARE_PORT) ?? 6881,
   advertiseHost: "",
@@ -262,6 +275,8 @@ export function validateSettings(input: unknown): Settings {
   if (!isHttpUrl(s.rpcUrl)) throw new Error("The network (RPC) address should start with http:// or https://.");
   const registry = String(s.registry ?? "").trim();
   if (registry && !isAddress(registry)) throw new Error("The registry address doesn't look like an 0x… address.");
+  const gasSponsor = s.gasSponsor === undefined ? DEFAULT_SETTINGS.gasSponsor : String(s.gasSponsor).trim().replace(/\/+$/, "");
+  if (gasSponsor && !isHttpUrl(gasSponsor)) throw new Error("The gas sponsor address should start with https:// (or leave it empty).");
   const port = Number(s.listenPort);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("The listening port should be a number between 1024 and 65535.");
   const advertiseHost = String(s.advertiseHost ?? "").trim();
@@ -289,6 +304,7 @@ export function validateSettings(input: unknown): Settings {
     indexers: [...new Set(indexers)],
     rpcUrl: s.rpcUrl,
     registry,
+    gasSponsor,
     engine,
     listenPort: port,
     advertiseHost,
@@ -332,6 +348,7 @@ const FIELD_LABELS: Record<keyof Settings, string> = {
   indexers: "indexers",
   rpcUrl: "network (RPC) address",
   registry: "registry address",
+  gasSponsor: "gas sponsor",
   engine: "torrent engine",
   listenPort: "listening port",
   advertiseHost: "public address",
