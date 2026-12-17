@@ -136,6 +136,16 @@ export class AutoCatalog {
     }
   }
 
+  /** Resolves once what it added before is read from disk. */
+  ready(): Promise<void> {
+    return this.loaded;
+  }
+
+  /** Is this download one of its own (it resumes those itself)? */
+  owns(downloadId: string): boolean {
+    return this.entries.some((e) => e.state === "downloading" && e.downloadId === downloadId);
+  }
+
   /** Model ids it added, for the "Auto" mark. */
   ids(): Set<string> {
     return new Set(this.entries.map((e) => e.modelId).filter((id): id is string => !!id));

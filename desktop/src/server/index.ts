@@ -249,6 +249,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   void wallet.signer().catch((err: Error) => log(`wallet: ${err.message}`));
   void core.restore(settings.get().shared);
   core.auto.start();
+  core.startResuming();
 
   const server = createServer((req, res) => {
     route(req, res).catch((err: unknown) => {

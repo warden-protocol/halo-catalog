@@ -22,7 +22,7 @@ export const PHASE_LABEL: Record<DownloadStatus["phase"], string> = {
 };
 
 /** Download and upload speed now, the totals, and the last 90 seconds as a graph. */
-export function NetPanel({ active, totalLeft }: { active: number; totalLeft: number }) {
+export function NetPanel({ active, stopped = 0, totalLeft }: { active: number; stopped?: number; totalLeft: number }) {
   const { stats, history, peakDown, peakUp } = useTransferStats();
   return (
     <div className="net-panel">
@@ -60,7 +60,7 @@ export function NetPanel({ active, totalLeft }: { active: number; totalLeft: num
           <span className="net-label">Left to download</span>
           <span className="net-value">{formatBytes(totalLeft)}</span>
           <span className="net-meta">
-            {active} running
+            {active} running{stopped > 0 ? ` · ${stopped} not finished` : ""}
           </span>
         </div>
       </div>

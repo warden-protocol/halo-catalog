@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { downloadVerified, type FetchImpl } from "../src/download.js";
+import { downloadVerified, isRetryable, type FetchImpl } from "../src/download.js";
 
 const data = new Uint8Array(256 * 1024).map((_, i) => (i * 31) % 251);
 const sha = createHash("sha256").update(data).digest("hex");
@@ -97,4 +97,30 @@ test("refusals are not retried, and cancelling stops at once", async () => {
   setTimeout(() => ctl.abort(new Error("Cancelled")), 30);
   await assert.rejects(p, /Cancelled/);
   assert.equal(s.ranges.length, 1);
+});
+
+/** No network for the first `down` requests (the name doesn't resolve), then `data` in one go. */
+function offline(down: number): FetchImpl {
+  let n = 0;
+  return async (_url, init) => {
+    if (n++ < down) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "EAI_AGAIN" } });
+    const rest = data.subarray(rangeOf(init));
+    return new Response(rest, { status: 200, headers: { "content-length": String(rest.length) } });
+  };
+}
+
+test("while the network is down the download waits for it instead of using up its tries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "halo-retry-"));
+  const r = await downloadVerified(file, dir, { fetchImpl: offline(20), ...quick, attempts: 3 });
+  assert.equal(r.sha256, sha);
+});
+
+test("a download that gives up on its connection says a later resume may get through", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "halo-retry-"));
+  const err = await downloadVerified(file, dir, { fetchImpl: offline(20), ...quick, attempts: 3, offlineMs: 0 }).catch((e: unknown) => e);
+  assert.ok(err instanceof Error);
+  assert.equal(isRetryable(err), true);
+  // A refusal is not something a resume can get past.
+  const refused = await downloadVerified(file, dir, { fetchImpl: async () => new Response("no", { status: 403 }), ...quick }).catch((e: unknown) => e);
+  assert.equal(isRetryable(refused), false);
 });

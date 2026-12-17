@@ -29,11 +29,21 @@ type Status = { icon: "down" | "up" | "pause" | "check" | "alert"; label: string
 
 function downloadStatus(d: DownloadStatus): Status {
   if (d.paused) return { icon: "pause", label: "Paused", tone: "muted" };
-  if (d.resumable) return { icon: "pause", label: "Not finished", tone: "muted" };
+  if (d.resumable) return { icon: "down", label: d.resumeAt ? `Not finished · resumes ${resumesIn(d.resumeAt)}` : "Not finished", tone: "muted" };
   if (d.phase === "done") return { icon: "check", label: "Done", tone: "ok" };
   if (d.phase === "error") return d.message === "Cancelled" ? { icon: "pause", label: "Stopped", tone: "muted" } : { icon: "alert", label: "Failed", tone: "err" };
   const stalled = d.phase === "downloading" && d.updatedAt !== undefined && Date.now() - d.updatedAt > 5000;
-  return { icon: "down", label: stalled ? "Waiting for data" : PHASE_LABEL[d.phase], tone: "down" };
+  // Peer to peer with nobody connected after a while: it keeps looking, and says what it waits for.
+  const nobody = d.source === "peers" && d.phase === "finding" && d.peers === 0 && d.startedAt !== undefined && Date.now() - d.startedAt > 30_000;
+  return { icon: "down", label: stalled ? "Waiting for data" : nobody ? "Waiting for someone sharing it" : PHASE_LABEL[d.phase], tone: "down" };
+}
+
+/** "in 3 min", "in 1 h 5 min", "soon". */
+function resumesIn(at: number): string {
+  const s = Math.round((at - Date.now()) / 1000);
+  if (s < 30) return "soon";
+  if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))} min`;
+  return `in ${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
 function shareStatus(s: SeedingRow): Status {
@@ -173,6 +183,7 @@ function DownloadDetails({ d, onOpenModels, onOpenModel, error }: { d: DownloadS
   const eta = running && d.phase === "downloading" ? formatEta(d.etaSeconds) : "";
   if (d.total > 0) items.push(["Size", running || d.resumable ? `${formatBytes(d.downloaded)} of ${formatBytes(d.total)}${eta ? ` · ${eta}` : ""}` : formatBytes(d.total)]);
   if (d.finishedAt) items.push([d.phase === "done" ? "Finished" : "Stopped", timeAgo(Math.floor(d.finishedAt / 1000))]);
+  if (d.resumable && !d.paused && d.resumeAt) items.push(["Resumes", resumesIn(d.resumeAt)]);
   if (d.phase === "done" && d.startedAt && d.finishedAt && d.finishedAt > d.startedAt && d.total > 0) items.push(["Average", formatRate(d.total / ((d.finishedAt - d.startedAt) / 1000))]);
   return (
     <>
@@ -277,7 +288,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
   const unfinished = list.filter((d) => !isActive(d) && d.resumable);
   const finished = list.filter((d) => !isActive(d) && !d.resumable);
   const downloading = [...active, ...unfinished];
-  const totalLeft = active.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
+  const totalLeft = downloading.reduce((n, d) => n + Math.max(0, d.total - d.downloaded), 0);
   const seeding = data?.seeding ?? [];
   const peers = data?.peers ?? [];
   // A shared model can also be downloading (another file of it, or a resume): its speed comes from the download list.
@@ -337,7 +348,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
   const counts: Record<Filter, number> = { all: downloading.length + seeding.length + finished.length, downloading: downloading.length, sharing: seeding.length, finished: finished.length };
   const FILTERS: [Filter, string][] = [
     ["all", "All"],
-    ["downloading", "Downloading"],
+    ["downloading", "Downloads"],
     ["sharing", "Sharing"],
     ["finished", "Finished"],
   ];
@@ -378,7 +389,7 @@ export function ActivityScreen({ onOpenModels, onOpenModel }: { onOpenModels: ()
         </Notice>
       )}
 
-      <NetPanel active={active.length} totalLeft={totalLeft} />
+      <NetPanel active={active.length} stopped={unfinished.length} totalLeft={totalLeft} />
 
       <div className="section-row xfer-bar">
         <div className="segmented xfer-filters" role="radiogroup" aria-label="Show">
