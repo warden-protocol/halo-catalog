@@ -9,7 +9,7 @@ services:
       PROXY_AUTH_ADD: "false"
 
   server:
-    image: ghcr.io/warden-protocol/halo-catalog-indexer:0.0.34@sha256:61c117544258721e1d190fd44ef8fd61d49633494b13caa2c403b42f3b14641b
+    image: ghcr.io/warden-protocol/halo-catalog-indexer:0.0.35@sha256:4472c8340059dedc7a03986e7d559752b2e8c64ed517d8c1437a41742e5bb56d
     restart: on-failure
     init: true
     environment:
