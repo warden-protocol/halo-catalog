@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { AutoCatalogStatus, CatalogItem, LocalModel } from "../../shared/api.js";
+import type { AutoCatalogStatus, CatalogItem, LocalModel, StorageDisk } from "../../shared/api.js";
 import { formatRate, useTransferStats } from "../transfers.js";
-import { api, errorText, formatBytes, Icon, ModelLogo, SourceLogo, thisDevice, timeAgo } from "../ui.js";
+import { api, errorText, formatBytes, Icon, ModelLogo, ON_WINDOWS, SourceLogo, thisDevice, timeAgo } from "../ui.js";
 import { autoCatalogSetUp, autoLine } from "./AutoCatalog.js";
 import { NetGraph } from "./Downloads.js";
 
@@ -105,12 +105,13 @@ function AutoCatalogInvite({ onOpenSettings, onSetup }: { onOpenSettings: () => 
   );
 }
 
-function PanelHead({ title, count, action, onAction }: { title: string; count?: number; action: string; onAction: () => void }) {
+function PanelHead({ title, count, note, action, onAction }: { title: string; count?: number; note?: string; action: string; onAction: () => void }) {
   return (
     <div className="home-panel-head">
       <h3>
         {title}
         {count !== undefined && count > 0 && <span className="home-count">{count}</span>}
+        {note && <span className="home-note small muted">· {note}</span>}
       </h3>
       <button type="button" className="link small with-icon" onClick={onAction}>
         {action}
@@ -138,7 +139,7 @@ function MyModelsPanel({ onOpenModels, onOpenGet }: { onOpenModels: () => void; 
   const sharing = (models ?? []).filter((m) => m.shareState === "sharing").length;
   return (
     <div className="home-panel" data-home-panel="models">
-      <PanelHead title="My models" count={models?.length} action="All" onAction={onOpenModels} />
+      <PanelHead title="My models" count={models?.length} note={models && models.length > 0 ? `${sharing} shared` : undefined} action="All" onAction={onOpenModels} />
       {models && models.length === 0 ? (
         <div className="home-empty">
           <span className="muted small">No models on {thisDevice} yet.</span>
@@ -165,7 +166,58 @@ function MyModelsPanel({ onOpenModels, onOpenGet }: { onOpenModels: () => void; 
           ))}
         </ul>
       )}
-      {models && models.length > 0 && <p className="home-foot small muted">{sharing} of {models.length} shared</p>}
+      <DiskSpace models={models} />
+    </div>
+  );
+}
+
+const GB = 1024 ** 3;
+
+/**
+ * Room left where new models are saved (the download folder's disk; on a server, the disk behind
+ * its models folder): one bar, models / everything else / free. It warns when the next model
+ * Auto Catalog may take wouldn't fit, or the disk is nearly full.
+ */
+function DiskSpace({ models }: { models: LocalModel[] | null }) {
+  const [disk, setDisk] = useState<StorageDisk | null>(null);
+  const [maxAuto, setMaxAuto] = useState<number | null>(null);
+  // Read again whenever the models change (a download, a delete), and now and then for everything else on the disk.
+  const key = models ? models.map((m) => `${m.id}:${m.size}`).join("|") : null;
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void api()
+        .storage()
+        .then((s) => alive && setDisk(s.disks[0] ?? null), () => {});
+      void api()
+        .getSettings()
+        .then((s) => alive && setMaxAuto(s.autoCatalog.enabled ? s.autoCatalog.maxModelGB * GB : null), () => {});
+    };
+    load();
+    const t = window.setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [key]);
+  if (!disk || disk.total <= 0) return null;
+  const pct = (n: number) => `${Math.max(n > 0 ? 0.6 : 0, (n / disk.total) * 100)}%`;
+  const tooFull = maxAuto !== null && disk.free < maxAuto;
+  const low = tooFull || disk.free < disk.total * 0.05;
+  const where = disk.volume ? (ON_WINDOWS ? `drive ${disk.volume}` : disk.volume) : `${thisDevice}'s disk`;
+  const tip = `${formatBytes(disk.free)} free of ${formatBytes(disk.total)} on ${where}, where new models are saved (${disk.path}). Models ${formatBytes(disk.models)}, everything else ${formatBytes(disk.other)}.${tooFull ? " Auto Catalog's next model may not fit." : ""}`;
+  return (
+    <div className={`home-disk${low ? " home-disk-low" : ""}`} data-home-disk={low ? "low" : "ok"} title={tip}>
+      <div className="home-disk-line small">
+        <span className={low ? "warn" : undefined}>
+          <strong>{formatBytes(disk.free)}</strong> free
+        </span>
+        <span className="muted">{low ? (tooFull ? "Auto Catalog's next model may not fit" : "Almost full") : `of ${formatBytes(disk.total)}`}</span>
+      </div>
+      <div className="storage-bar home-disk-bar" role="img" aria-label={tip}>
+        <span className="storage-models" style={{ width: pct(disk.models) }} />
+        <span className="storage-other" style={{ width: pct(disk.other) }} />
+      </div>
     </div>
   );
 }

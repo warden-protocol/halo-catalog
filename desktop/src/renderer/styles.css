@@ -3921,3 +3921,30 @@ fieldset.auto-setup {
 .home-invite-on strong {
   text-wrap: balance;
 }
+/* My models on Home: the list grows, the disk line sits at the bottom, level with the network graph. */
+.home-panel[data-home-panel="models"] {
+  grid-template-rows: auto 1fr auto;
+}
+.home-note {
+  font-weight: 400;
+}
+.home-disk {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.home-disk-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.home-disk-bar {
+  height: 6px;
+  border-radius: 3px;
+}
+.home-disk-low .home-disk-bar {
+  border-color: var(--warn);
+}

@@ -670,6 +670,7 @@ async function run(win) {
   // Home: the Auto Catalog invitation off, then on, with my models, the network and what's new.
   await click(js, "[data-tab=home]");
   await waitFor(() => js("!!document.querySelector('#home [data-home-invite=off] [data-action=auto-start]')"), "the invitation");
+  await waitFor(() => js("!!document.querySelector('#home [data-home-disk] .home-disk-bar')"), "the free space on Home");
   await waitFor(() => js("document.querySelectorAll('#home [data-home-panel=new] .home-row').length > 0"), "new in the catalog");
   await shot(wc, "home-off.png");
   await click(js, "#home [data-action=auto-start]");
