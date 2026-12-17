@@ -19,11 +19,17 @@ Set your own `HALO_CATALOG_PASSWORD` before installing and keep it: it seals the
 
 ## umbrelOS
 
-From the Umbrel App Store once listed there. The package is in `umbrel/`. Sign in with the password Umbrel shows for the app; it also seals the wallet.
+App Store → ⋯ → Community App Stores, add:
+
+```
+https://github.com/warden-protocol/halo-umbrel-store
+```
+
+Sign in with the password Umbrel shows for the app; it also seals the wallet.
 
 ## Layout
 
-- `umbrel/`: one folder per app (`umbrel-app.yml`, `docker-compose.yml`), the same files as the `getumbrel/umbrel-apps` submission. `assets/` holds the icon and gallery.
+- `umbrel/`: one folder per app (`umbrel-app.yml`, `docker-compose.yml`), copied to the root of [halo-umbrel-store](https://github.com/warden-protocol/halo-umbrel-store), since umbrelOS reads a store from a repo's root. `assets/` holds the icon and gallery.
 - `casaos/`: `Apps/<App>/docker-compose.yml` with an `x-casaos` block, plus the ZimaOS store's `store-config.json`. `.github/workflows/homelab-store.yml` builds it to the `homelab-store` branch.
 
 On ZimaOS and CasaOS the models live in the app's data folder (`/DATA/AppData/halo-catalog/models`): a separate bind would be created by Docker as root and the server couldn't write to it.
@@ -34,4 +40,4 @@ On ZimaOS and CasaOS the models live in the app's data folder (`/DATA/AppData/ha
 2. `umbrel/*/docker-compose.yml`: `image: …:<v>@sha256:<digest>`; `umbrel/*/umbrel-app.yml`: `version`.
 3. `casaos/Apps/*/docker-compose.yml`: image tag, `version`, `update_at`.
 4. In a clone of `getumbrel/umbrel-apps`: `npm run lint:apps -- <app-id> --check-images`.
-5. Send the same changes to the official stores.
+5. Copy `umbrel/halo-catalog*` to halo-umbrel-store (keep its `submission` line) and send the CasaOS changes to the official store.
