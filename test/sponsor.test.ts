@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { getAddress, NonceManager, Transaction, Wallet, type JsonRpcProvider } from "ethers";
 import { buildRevocation, signRevocation } from "../src/manifest.js";
 import { deployRegistry, latestBlock, readRegistryEvents, sendRegistryCall, publishArgs } from "../src/registry.js";
-import { fetchSponsorInfo, NoGasError, sponsorCovers, type SponsorInfo } from "../src/sponsor.js";
+import { fetchSponsorInfo, NoGasError, sponsorCovers, walletCanPay, type SponsorInfo } from "../src/sponsor.js";
 import { HAS_ANVIL, startAnvil } from "./anvil.js";
 
 const FILES_ID = `0x${"ab".repeat(32)}`;
@@ -72,6 +72,9 @@ test("a wallet with no ETH publishes, revokes and vouches through a gas sponsor,
     const broke = new NonceManager(Wallet.createRandom().connect(anvil.provider));
     const me = await broke.getAddress();
     assert.equal(await anvil.provider.getBalance(me), 0n);
+    // The sponsor is only for wallets that can't pay: this one can't, a funded one can.
+    assert.equal(await walletCanPay(anvil.provider, me, "publish"), false);
+    assert.equal(await walletCanPay(anvil.provider, await anvil.signer(1).getAddress(), "publish"), true);
     // A revocation is the smallest signed thing this wallet can publish.
     const signed = await signRevocation(buildRevocation(FILES_ID, [`0x${"cd".repeat(32)}`], me, "test"), broke);
     let announced = "";

@@ -33,7 +33,7 @@ import { blobFileName, digestHex, formatModelRef, manifestPath, modelsRoot, pars
 import { requireAddress } from "../errors.js";
 import { stat } from "node:fs/promises";
 import { latestBlock, measureBlockSeconds, publishArgs, registryInterface, sendRegistryCall, type FeePlan } from "../registry.js";
-import { fetchSponsorInfo, sponsorCovers } from "../sponsor.js";
+import { fetchSponsorInfo, sponsorCovers, walletCanPay } from "../sponsor.js";
 import { sourceLicenseFile } from "../sources/licensetext.js";
 import { createBlobTorrent, formatOf, type BlobTorrent, type TorrentFormat } from "../torrent.js";
 import { loadSigner } from "../wallet.js";
@@ -445,8 +445,10 @@ export async function cmdPublish(args: string[]): Promise<number> {
     const wallet = await loadSigner(values.keystore);
     const signer = new NonceManager(wallet.connect(provider));
     // Before minutes are spent building torrents: can this wallet, or a sponsor, pay for the transaction at all?
-    const sponsor = values["gas-sponsor"] ? await fetchSponsorInfo(values["gas-sponsor"]) : null;
-    if (values["gas-sponsor"] && !sponsor) console.warn(`warning: ${values["gas-sponsor"]} doesn't sponsor catalog fees; the wallet pays`);
+    // The sponsor is only for a wallet that can't pay its own fee.
+    const needsSponsor = !!values["gas-sponsor"] && !(await walletCanPay(provider, wallet.address, "publish"));
+    const sponsor = needsSponsor ? await fetchSponsorInfo(values["gas-sponsor"]!) : null;
+    if (needsSponsor && !sponsor) console.warn(`warning: ${values["gas-sponsor"]} doesn't sponsor catalog fees; the wallet pays`);
     const chainId = Number((await provider.getNetwork()).chainId);
     if (!sponsorCovers(sponsor, "publish", values.registry, chainId) && (await provider.getBalance(wallet.address)) === 0n) {
       throw new Error(`The wallet ${wallet.address} has no ETH on this chain, so it can't pay the network fee to publish. Send it a little ETH (or pass --gas-sponsor <url>) and run this again. Nothing was built or sent.`);

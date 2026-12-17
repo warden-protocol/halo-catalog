@@ -7,8 +7,8 @@ import { registryInterface, waitForReceipt } from "./registry.js";
  * transaction and stays its sender (a vouch is the sender's statement, so it must). The sponsor
  * only checks the transaction, sends the wallet the fee and relays it.
  *
- * Optional, never required: with no sponsor, a sponsor that is off or one that declines, the
- * wallet pays as before. Any sponsor that speaks this API works; the app ships with Halo's.
+ * Only for wallets that can't pay: one with enough ETH pays its own fee. Optional, never
+ * required: with no sponsor, a sponsor that is off or one that declines, the wallet pays as before. Any sponsor that speaks this API works; the app ships with Halo's.
  *
  *   GET  <sponsor>/catalog/sponsor          what it accepts (mode, registry, limits)
  *   POST <sponsor><methods.publish.path>    { version: 1, transaction: <signed raw tx> }
@@ -118,6 +118,19 @@ export class SponsorDirectory {
   forget(url: string): void {
     this.cache.delete(url.trim().replace(/\/+$/, ""));
   }
+}
+
+/** Gas a call needs, generously (the manifest goes on-chain as calldata). The same allowances the app uses. */
+export const GAS_ALLOWANCE: Record<SponsoredMethod, bigint> = { publish: 1_500_000n, attest: 120_000n };
+
+/**
+ * Can the wallet pay this call's fee itself? A sponsor is only for wallets that can't: one with
+ * enough ETH pays its own way.
+ */
+export async function walletCanPay(provider: Provider, address: string, method: SponsoredMethod): Promise<boolean> {
+  const [wei, fee] = await Promise.all([provider.getBalance(address), provider.getFeeData()]);
+  const price = fee.maxFeePerGas ?? fee.gasPrice ?? 0n;
+  return wei > 0n && (price === 0n || wei >= price * GAS_ALLOWANCE[method]);
 }
 
 /** Would this sponsor pay for this call on this registry and chain? `manifestBytes` for publish. */

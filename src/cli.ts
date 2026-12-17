@@ -27,12 +27,13 @@ import { cmdPublish, parseUpstream, PUBLISH_USAGE } from "./commands/publish.js"
 import { cmdPull, PULL_USAGE } from "./commands/pull.js";
 import { cmdSeed, SEED_USAGE } from "./commands/seed.js";
 import { attestManifest, deployRegistry, publishManifest, type FeePlan } from "./registry.js";
-import { fetchSponsorInfo } from "./sponsor.js";
+import { fetchSponsorInfo, walletCanPay, type SponsoredMethod } from "./sponsor.js";
 import { buildRevocation, signRevocation } from "./manifest.js";
 import { sha256File } from "./hash.js";
 import { IndexerClient } from "./client.js";
 import { listFlag } from "./engine/index.js";
 import { findSource, parseTrustedList, trustMap } from "./trust.js";
+import type { Signer } from "ethers";
 import { connectSigner, loadSigner } from "./wallet.js";
 
 const usage = () => `halo-share — share open-weight models peer-to-peer
@@ -137,10 +138,11 @@ async function main(argv: string[]): Promise<number> {
     },
   });
   const root = modelsRoot();
-  /** Fees for a registry call: the --gas-sponsor when it pays for this, else the wallet. */
-  const feePlan = async (): Promise<FeePlan> => {
+  /** Fees for a registry call: the wallet when it can pay, else the --gas-sponsor when it pays for this. */
+  const feePlan = async (signer: Signer, method: SponsoredMethod): Promise<FeePlan> => {
     const url = values["gas-sponsor"];
-    const sponsor = url ? await fetchSponsorInfo(url) : null;
+    if (!url || !signer.provider || (await walletCanPay(signer.provider, await signer.getAddress(), method))) return {};
+    const sponsor = await fetchSponsorInfo(url);
     if (url && !sponsor) console.warn(`warning: ${url} doesn't sponsor catalog fees; the wallet pays`);
     return { sponsor, log: (m) => console.warn(`${m} The wallet pays instead.`) };
   };
@@ -281,7 +283,7 @@ async function main(argv: string[]): Promise<number> {
       requireHex32(manifestHash, "manifestHash");
       requireAddress(values.registry, "--registry");
       const signer = await connectSigner(values.rpc, values.keystore);
-      console.log(await attestManifest(values.registry, signer, filesId, manifestHash, await feePlan()));
+      console.log(await attestManifest(values.registry, signer, filesId, manifestHash, await feePlan(signer, "attest")));
       return 0;
     }
     case "revoke": {
@@ -293,7 +295,7 @@ async function main(argv: string[]): Promise<number> {
       const signer = await connectSigner(values.rpc, values.keystore);
       const signed = await signRevocation(buildRevocation(filesId, hashes.split(","), await signer.getAddress(), values.reason ?? ""), signer);
       console.log(`revocation ${signed.manifestHash}`);
-      console.log(await publishManifest(values.registry, signer, signed, await feePlan()));
+      console.log(await publishManifest(values.registry, signer, signed, await feePlan(signer, "publish")));
       return 0;
     }
     case "alias": {

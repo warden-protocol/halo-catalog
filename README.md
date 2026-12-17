@@ -231,7 +231,7 @@ Seeding challenges use the standard BitTorrent protocol. The challenger asks the
 
 ### Gas sponsors
 
-Publishing and vouching each cost a small network fee in ETH on Base. A gas sponsor can pay it, so a new wallet with no ETH can still publish. The wallet still signs its own transaction and is its sender on-chain, so a vouch is still that wallet's. The sponsor checks the call (for a publish, that the listing is signed by the sender), sends the wallet the fee, and relays the signed transaction. It cannot change what was signed.
+Publishing and vouching each cost a small network fee in ETH on Base. A gas sponsor can pay it for a wallet that doesn't have enough ETH, so a new wallet can still publish. A wallet with enough ETH always pays its own fee. The wallet still signs its own transaction and is its sender on-chain, so a vouch is still that wallet's. The sponsor checks the call (for a publish, that the listing is signed by the sender), sends the wallet the fee, and relays the signed transaction. It cannot change what was signed.
 
 It is optional. With no sponsor, one that is switched off, or one that declines (it has daily limits), the wallet pays as before. The app asks again before paying from the wallet. The app and the CLI (`--gas-sponsor <url>`, or `HALO_MODELS_GAS_SPONSOR`) default to Halo's facilitator; set it to empty to always pay from the wallet. Anyone can run a sponsor: it answers `GET /catalog/sponsor` with what it accepts and takes `POST {"version":1,"transaction":"<signed raw transaction>"}` on the paths it names. The sponsor sees the wallet address and the request's IP address, as any RPC endpoint does. Nothing about it is published.
 
@@ -335,7 +335,7 @@ Then open `http://<the machine>:8780` and sign in. `docker-compose.example.yml` 
 |---|---|
 | `HALO_CATALOG_PASSWORD` (or `HALO_CATALOG_PASSWORD_FILE`) | Required, at least 8 characters. Signs you in, and seals the wallet and the Hugging Face token in `/data`. Keep it the same for as long as you keep that volume: a different password can't open the wallet |
 | `HALO_MODELS_INDEXERS`, `HALO_MODELS_REGISTRY`, `HALO_MODELS_RPC`, `HALO_MODELS_TRUSTED` | The catalog to use, as in the Mac app. They are the defaults; what you save in Settings wins |
-| `HALO_MODELS_GAS_SPONSOR` | Who pays the network fee to publish and vouch when the wallet has no ETH (default: Halo's facilitator; empty: the wallet always pays) |
+| `HALO_MODELS_GAS_SPONSOR` | Who pays the network fee to publish and vouch when the wallet doesn't have enough ETH (default: Halo's facilitator; empty: the wallet always pays) |
 | `PUID`, `PGID` | The user the server runs as (default 1000:1000), so files in the models folder belong to you. The container starts as root only to drop to this user; `--user` works too |
 | `/data` | The wallet, settings and state. Small. Back it up, or note the wallet's backup from Settings |
 | `/models` | Where models are downloaded and shared from. Hugging Face cache downloads go to `/models/.cache/huggingface` and Ollama-format models to `/models/ollama` (`HF_HOME`, `OLLAMA_MODELS`) |

@@ -128,7 +128,7 @@ export interface BalanceInfo {
   eth: string;
   /** The wallet's own ETH pays for a publish. */
   enoughForPublish: boolean;
-  /** The configured gas sponsor pays the fee for publishing (when the wallet can't). */
+  /** The wallet can't pay, and the configured gas sponsor pays the fee instead. Never set when the wallet has enough. */
   sponsored?: boolean;
   error?: string;
 }

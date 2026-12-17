@@ -1904,15 +1904,12 @@ export class Core {
   async balance(address: string, allowance: bigint = PUBLISH_GAS_ALLOWANCE, method: SponsoredMethod = "publish"): Promise<BalanceInfo> {
     const provider = new JsonRpcProvider(this.opts.settings().rpcUrl, undefined, { staticNetwork: true });
     try {
-      const [wei, fee, sponsor] = await Promise.all([provider.getBalance(address), provider.getFeeData(), this.sponsorFor(method)]);
+      const [wei, fee] = await Promise.all([provider.getBalance(address), provider.getFeeData()]);
       const gasPrice = fee.maxFeePerGas ?? fee.gasPrice ?? 0n;
-      return {
-        address,
-        wei: wei.toString(),
-        eth: formatEther(wei),
-        enoughForPublish: wei > 0n && (gasPrice === 0n || wei >= gasPrice * allowance),
-        ...(sponsor ? { sponsored: true } : {}),
-      };
+      const enough = wei > 0n && (gasPrice === 0n || wei >= gasPrice * allowance);
+      // The sponsor is for wallets that can't pay: one with enough ETH pays its own fee.
+      const sponsored = !enough && !!(await this.sponsorFor(method));
+      return { address, wei: wei.toString(), eth: formatEther(wei), enoughForPublish: enough, ...(sponsored ? { sponsored: true } : {}) };
     } catch (err) {
       return { address, wei: "0", eth: "0", enoughForPublish: false, error: `Couldn't reach the network: ${(err as Error).message}` };
     } finally {
