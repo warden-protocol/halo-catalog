@@ -90,8 +90,8 @@ function AutoCatalogInvite({ onOpenSettings, onSetup }: { onOpenSettings: () => 
     <div className="home-invite home-invite-on" data-home-invite={status.activity}>
       <span className="status-square" aria-hidden="true" />
       <div className="home-invite-text">
-        <strong>Auto Catalog is on</strong>
-        <span className={`small ${status.activity === "needs-gas" || status.activity === "error" ? "warn" : "muted"}`}>{autoLine(status)}</span>
+        <strong>You are making open AI more resilient, persistent and accessible to everyone.</strong>
+        <span className={`small ${status.activity === "needs-gas" || status.activity === "error" ? "warn" : "muted"}`}>Auto Catalog is on · {autoLine(status)}</span>
       </div>
       <button type="button" className="link small" onClick={onOpenSettings}>
         Settings
