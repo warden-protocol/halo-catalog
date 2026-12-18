@@ -1,0 +1,36 @@
+{
+  "architectures": [
+    "amd64",
+    "arm64"
+  ],
+  "author": "Halo",
+  "developer": "Halo",
+  "category": "AI",
+  "thumbnail": "/apps/xyz.runhalo.halo-catalog-indexer/assets/thumbnail.webp",
+  "screenshot_link": [
+    "/apps/xyz.runhalo.halo-catalog-indexer/assets/screenshot-1.webp"
+  ],
+  "tagline": "Run your own copy of the Catalog",
+  "description": "An indexer reads the Catalog registry on Base, checks every signature, and serves the catalog: a page anyone can browse and the API the Catalog apps use.\n\nEvery indexer rebuilds the same catalog from the chain, so yours doesn't depend on anyone else's. The first sync takes a few minutes.\n\nEarly software.\n",
+  "tips": {
+    "before_install": "To use it from Catalog, add `http://<this server>:8790` as an indexer in its Settings.\n"
+  },
+  "update_at": "2026-12-17",
+  "website": "https://github.com/warden-protocol/halo-catalog",
+  "repo": "https://github.com/warden-protocol/halo-catalog",
+  "support": "https://github.com/warden-protocol/halo-catalog/issues",
+  "docs": "https://github.com/warden-protocol/halo-catalog#run-your-own-indexer",
+  "title": "Catalog Indexer",
+  "release_note": "First release in this store.",
+  "base_url": "https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store",
+  "id": "xyz.runhalo.halo-catalog-indexer",
+  "version": "0.0.36",
+  "categories": [
+    "ai"
+  ],
+  "min_memory": 0,
+  "min_image_size": {
+    "amd64": 97897683,
+    "arm64": 97759509
+  }
+}

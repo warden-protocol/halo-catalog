@@ -1,0 +1,2 @@
+ghcr.io/warden-protocol/halo-catalog-indexer:0.0.36 sha256:e56cf909579e80495b1e4fc847c2e05280ed665c96c3aa88a7d1f270a4ee6a4e
+ghcr.io/warden-protocol/halo-catalog:0.0.36 sha256:dba199f7852849ab2289e5ec3e28f409377e33a98d64fa7e2c88b4f5c81c9525

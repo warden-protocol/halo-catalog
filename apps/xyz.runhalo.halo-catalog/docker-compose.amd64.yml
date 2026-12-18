@@ -1,0 +1,40 @@
+name: halo-catalog
+services:
+  halo-catalog:
+    image: ghcr.io/warden-protocol/halo-catalog:0.0.36@sha256:dba199f7852849ab2289e5ec3e28f409377e33a98d64fa7e2c88b4f5c81c9525
+    container_name: halo-catalog
+    restart: unless-stopped
+    network_mode: bridge
+    environment:
+      HALO_CATALOG_PASSWORD: "change-this-password"
+      PUID: $PUID
+      PGID: $PGID
+      # Models live inside the data folder, which the image makes its own on every start
+      # (a separate /models bind would be created by Docker as root and stay unwritable).
+      HALO_CATALOG_MODELS: /data/models
+      HF_HOME: /data/models/.cache/huggingface
+      OLLAMA_MODELS: /data/models/ollama
+    ports:
+      - target: 8780
+        published: "8780"
+        protocol: tcp
+      - target: 16881
+        published: "16881"
+        protocol: tcp
+      - target: 16881
+        published: "16881"
+        protocol: udp
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID
+        target: /data
+x-casaos:
+  id: xyz.runhalo.halo-catalog
+  main: halo-catalog
+  index: /
+  port_map: "8780"
+  scheme: http
+  icon: https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store/apps/xyz.runhalo.halo-catalog/assets/icon.svg
+  title:
+    en_US: Catalog
+  version: "0.0.36"

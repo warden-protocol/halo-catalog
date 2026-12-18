@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "updated_at": "2026-12-18T18:10:07Z",
+  "app_count": 2,
+  "base_url": "https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store",
+  "apps": [
+    {
+      "id": "xyz.runhalo.halo-catalog",
+      "title": "Catalog",
+      "tagline": "Download open-weight AI models from people who have them",
+      "category": "AI",
+      "categories": [
+        "ai"
+      ],
+      "author": "Halo",
+      "developer": "Halo",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "icon": "/apps/xyz.runhalo.halo-catalog/assets/icon.svg",
+      "thumbnail": "/apps/xyz.runhalo.halo-catalog/assets/thumbnail.webp",
+      "compose_url": "/apps/xyz.runhalo.halo-catalog/docker-compose.yml",
+      "meta_url": "/apps/xyz.runhalo.halo-catalog/meta.json",
+      "content_hash": "50f51dc0",
+      "version": "0.0.36"
+    },
+    {
+      "id": "xyz.runhalo.halo-catalog-indexer",
+      "title": "Catalog Indexer",
+      "tagline": "Run your own copy of the Catalog",
+      "category": "AI",
+      "categories": [
+        "ai"
+      ],
+      "author": "Halo",
+      "developer": "Halo",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "icon": "/apps/xyz.runhalo.halo-catalog-indexer/assets/icon.svg",
+      "thumbnail": "/apps/xyz.runhalo.halo-catalog-indexer/assets/thumbnail.webp",
+      "compose_url": "/apps/xyz.runhalo.halo-catalog-indexer/docker-compose.yml",
+      "meta_url": "/apps/xyz.runhalo.halo-catalog-indexer/meta.json",
+      "content_hash": "40ff2972",
+      "version": "0.0.36"
+    }
+  ]
+}

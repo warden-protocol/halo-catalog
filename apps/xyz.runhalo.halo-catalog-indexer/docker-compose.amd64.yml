@@ -1,0 +1,29 @@
+name: halo-catalog-indexer
+services:
+  halo-catalog-indexer:
+    image: ghcr.io/warden-protocol/halo-catalog-indexer:0.0.36@sha256:e56cf909579e80495b1e4fc847c2e05280ed665c96c3aa88a7d1f270a4ee6a4e
+    container_name: halo-catalog-indexer
+    restart: unless-stopped
+    network_mode: bridge
+    environment:
+      HALO_MODELS_RPC: "https://base-rpc.publicnode.com"
+      PUID: $PUID
+      PGID: $PGID
+    ports:
+      - target: 8790
+        published: "8790"
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/data
+        target: /data
+x-casaos:
+  id: xyz.runhalo.halo-catalog-indexer
+  main: halo-catalog-indexer
+  index: /
+  port_map: "8790"
+  scheme: http
+  icon: https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store/apps/xyz.runhalo.halo-catalog-indexer/assets/icon.svg
+  title:
+    en_US: Catalog Indexer
+  version: "0.0.36"
