@@ -1,16 +1,15 @@
 /**
- * Looks for a newer release once a day, for the Mac app and the server build alike.
+ * Looks for a newer release once a day, for the desktop apps and the server.
  *
  * It asks GitHub for the project's latest published release and compares version numbers.
  * Nothing about this install is sent: one plain GET, no identifiers, and it can be switched off
  * in Settings. What happens with the answer is up to the host: the Mac app downloads and installs
- * the update itself (and macOS only accepts one signed by the same developer); the server build
- * can only tell the person, since a container is replaced, not patched.
+ * updates signed by the same developer. Windows and the server only show the release page.
  */
 import type { UpdateStatus } from "../shared/api.js";
 
 export const RELEASES_API = "https://api.github.com/repos/warden-protocol/halo-catalog/releases/latest";
-const RELEASE_PAGE = /^https:\/\/github\.com\/warden-protocol\/halo-catalog\/releases\/tag\/v?\d+\.\d+\.\d+$/;
+const RELEASE_PAGE = "https://github.com/warden-protocol/halo-catalog/releases/tag/";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function parts(v: string): [number, number, number] | null {
@@ -32,7 +31,7 @@ export function latestRelease(body: unknown): { version: string; url: string } |
   const r = body as { tag_name?: unknown; html_url?: unknown; draft?: unknown; prerelease?: unknown } | null;
   if (!r || r.draft === true || r.prerelease === true || typeof r.tag_name !== "string" || typeof r.html_url !== "string") return null;
   const p = parts(r.tag_name);
-  if (!p || !RELEASE_PAGE.test(r.html_url)) return null;
+  if (!p || r.tag_name !== r.tag_name.trim() || r.html_url !== RELEASE_PAGE + r.tag_name) return null;
   return { version: p.join("."), url: r.html_url };
 }
 
@@ -144,4 +143,33 @@ export class UpdateWatch {
     this.opts.onChange(this.status());
     return this.status();
   }
+}
+
+interface Installer {
+  download(): void;
+  install(): void;
+}
+
+/** Only a packaged Mac app gets an installer. A saved preference cannot enable it on Windows. */
+export function startDesktopUpdates(opts: Omit<UpdateWatchOptions, "onAvailable"> & {
+  platform: NodeJS.Platform;
+  packaged: boolean;
+  automatic: () => boolean;
+  macInstaller: (watch: UpdateWatch) => Installer;
+}): { status(): UpdateStatus; check(): Promise<UpdateStatus>; stop(): void } & Partial<Installer> {
+  const { platform, packaged, automatic, macInstaller, ...options } = opts;
+  const watch = new UpdateWatch({
+    ...options,
+    onAvailable: () => {
+      if (installer && automatic()) installer.download();
+    },
+  });
+  const installer = packaged && platform === "darwin" ? macInstaller(watch) : undefined;
+  if (packaged) watch.start();
+  return {
+    status: () => watch.status(),
+    check: () => (packaged ? watch.check(true) : Promise.resolve(watch.status())),
+    stop: () => watch.stop(),
+    ...installer,
+  };
 }

@@ -18,6 +18,9 @@ export const ON_SERVER = typeof __HALO_SERVER__ !== "undefined" && __HALO_SERVER
 /** The desktop app running on Windows (the same screens name Mac and Windows things differently). */
 export const ON_WINDOWS = !ON_SERVER && typeof navigator !== "undefined" && /^Win/i.test(navigator.platform);
 
+/** Windows and the server show release notices only. The main process enforces this too. */
+export const CAN_INSTALL_UPDATES = !ON_SERVER && typeof navigator !== "undefined" && /^Mac/i.test(navigator.platform);
+
 /** How the screens name the machine they run on: "this Mac", "this PC" or "this server". */
 export const thisDevice = ON_SERVER ? "this server" : ON_WINDOWS ? "this PC" : "this Mac";
 export const ThisDevice = thisDevice.charAt(0).toUpperCase() + thisDevice.slice(1);
