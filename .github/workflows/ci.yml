@@ -17,27 +17,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       # A local chain for the tests that publish to a registry (they are skipped without it).
-      - name: Install Foundry (anvil)
-        uses: foundry-rs/foundry-toolchain@v1
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.7.1
       - name: Put anvil where the tests look for it
         run: echo "ANVIL_BIN=$(command -v anvil)" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Fetch the contract test library
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: foundry-rs/forge-std
+          ref: 77041d2ce690e692d6e03cc812b57d1ddaa4d505 # v1.9.7
+          path: contracts/lib/forge-std
+          persist-credentials: false
+      - run: forge test
+        working-directory: contracts
+      - run: node scripts/check-registry.mjs
 
   desktop:
     name: Mac app typecheck and build
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -50,10 +65,24 @@ jobs:
         working-directory: desktop
       - run: npm run typecheck
         working-directory: desktop
-      - run: npm run build
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.7.1
+      - name: Build and smoke-test Electron with a local indexer fixture
+        run: npm run smoke
         working-directory: desktop
-      # The app's own checks that need no window: its logic, and the server build over HTTP.
-      - run: npm run test:unit
+      - name: Unit, server and local chain tests
         working-directory: desktop
-      - run: npm run test:server
-        working-directory: desktop
+        run: |
+          ANVIL_BIN="$(command -v anvil)"
+          export ANVIL_BIN
+          npm run test:e2e
+      - name: Inventory installed packages, including build tools
+        run: |
+          npm sbom --sbom-format cyclonedx > core.cdx.json
+          npm --prefix desktop sbom --sbom-format cyclonedx > desktop.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-inventories-macos
+          path: "*.cdx.json"
+          if-no-files-found: error

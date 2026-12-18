@@ -12,7 +12,7 @@
 #   scripts/package-indexer-linux.sh        (a folder with its own Node, for systemd)
 # See README.md, "Run your own indexer".
 
-FROM node:22-bookworm AS build
+FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -21,7 +21,7 @@ COPY src src
 RUN npm run build
 
 # Only what runs.
-FROM node:22-bookworm AS deps
+FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
@@ -36,7 +36,7 @@ COPY --from=build /src/dist /halo-catalog-indexer/app/dist
 COPY docker/indexer/halo-catalog-indexer /halo-catalog-indexer/halo-catalog-indexer
 COPY docker/indexer/halo-catalog-indexer.service docker/indexer/halo-catalog-indexer.env.example docker/indexer/INSTALL.txt /halo-catalog-indexer/
 
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 # The registry is the public one on Base mainnet; set HALO_MODELS_REGISTRY for another.
 ENV NODE_ENV=production \
     HOME=/data \
