@@ -1,11 +1,11 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, safeStorage as systemStorage, screen, session, shell, systemPreferences, Tray, type IpcMainInvokeEvent } from "electron";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { IPC, type ConfirmView, type DownloadStatus, type VouchStatus } from "../shared/api.js";
 import { Core, type SpendRequest } from "./core.js";
 import { registerHandlers } from "./handlers.js";
 import { cleanView, confirmText, TEST_CONFIRM_ENV, testConfirmAnswer } from "./confirm.js";
-import { plainSecretsForTests, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
+import { plainSecretsForTests, TEST_PLAINTEXT, TEST_PLAIN_ENV, TokenStore } from "./secrets.js";
 import { SettingsStore } from "./settings.js";
 import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
@@ -86,12 +86,12 @@ let quitting = false;
 async function main() {
   await app.whenReady();
   setAppMenu();
+  const safeStorage = plainSecretsForTests(app.isPackaged, process.env[TEST_PLAIN_ENV]) ? TEST_PLAINTEXT : systemStorage;
   const dataDir = app.getPath("userData");
   const settings = new SettingsStore(dataDir);
   await settings.load();
-  const testOptions = { plain: plainSecretsForTests(app.isPackaged, process.env[TEST_PLAIN_ENV]) };
-  const wallet = new LocalWallet(dataDir, safeStorage, testOptions);
-  const tokens = new TokenStore(dataDir, safeStorage, testOptions);
+  const wallet = new LocalWallet(dataDir, safeStorage);
+  const tokens = new TokenStore(dataDir, safeStorage);
   await tokens.load();
   const core = new Core({
     hfToken: () => tokens.get(),

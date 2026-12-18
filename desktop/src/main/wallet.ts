@@ -3,7 +3,7 @@ import { writeFileAtomic } from "../../../src/atomic.js";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Wallet, type HDNodeWallet } from "ethers";
-import { PLAIN_PREFIX, sealSecret, type SafeStorageLike } from "./secrets.js";
+import { PLAIN_PREFIX, sealSecret, TEST_PLAINTEXT, type SecretStorage } from "./secrets.js";
 
 /**
  * The local wallet. Created automatically on first run:
@@ -17,8 +17,7 @@ export class LocalWallet {
 
   constructor(
     private readonly dir: string,
-    private readonly safeStorage: SafeStorageLike,
-    private readonly opts: { plain?: boolean } = {},
+    private readonly safeStorage: SecretStorage,
   ) {}
 
   private get keystoreFile() {
@@ -38,7 +37,7 @@ export class LocalWallet {
   }
 
   keychainProtected(): boolean {
-    return !!this.wallet && !this.opts.plain;
+    return !!this.wallet && this.safeStorage !== TEST_PLAINTEXT;
   }
 
   private async passphrase(): Promise<{ value: string; plain: boolean }> {
@@ -46,14 +45,14 @@ export class LocalWallet {
     if (sealed.subarray(0, PLAIN_PREFIX.length).equals(PLAIN_PREFIX)) {
       return { value: sealed.subarray(PLAIN_PREFIX.length).toString("utf8"), plain: true };
     }
-    if (this.opts.plain) throw new Error("A test run can't use a protected wallet.");
+    if (this.safeStorage === TEST_PLAINTEXT) throw new Error("A test run can't use a protected wallet.");
     return { value: this.safeStorage.decryptString(sealed), plain: false };
   }
 
   private async openExisting(keystore: string, backupOnly = false): Promise<Wallet | HDNodeWallet> {
     const { value, plain } = await this.passphrase();
     const wallet = await Wallet.fromEncryptedJson(keystore, value);
-    if (plain && !this.opts.plain && !backupOnly) {
+    if (plain && this.safeStorage !== TEST_PLAINTEXT && !backupOnly) {
       // Keep the same passphrase so it still opens every replaced wallet. Verify the keystore
       // and the new seal before touching the old file, and only then allow signing.
       try {
@@ -76,7 +75,7 @@ export class LocalWallet {
     const current = await this.signer();
     if (current.address === next.address) return { from: current.address, to: next.address, kept: null };
     const { value, plain } = await this.passphrase();
-    if (plain && !this.opts.plain) throw new Error("Restart the app to protect the wallet before replacing it.");
+    if (plain && this.safeStorage !== TEST_PLAINTEXT) throw new Error("Restart the app to protect the wallet before replacing it.");
     const json = await next.encrypt(value);
     const kept = join(this.dir, `keystore.replaced-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
     await copyFile(this.keystoreFile, kept);
@@ -95,7 +94,7 @@ export class LocalWallet {
       return this.wallet;
     }
     const passphrase = randomBytes(32).toString("base64url");
-    const sealed = sealSecret(this.safeStorage, passphrase, this.opts.plain);
+    const sealed = sealSecret(this.safeStorage, passphrase);
     const wallet = Wallet.createRandom();
     const json = await wallet.encrypt(passphrase);
     await mkdir(this.dir, { recursive: true });

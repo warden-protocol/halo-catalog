@@ -17,11 +17,16 @@ export function plainSecretsForTests(isPackaged: boolean, value: string | undefi
   return !isPackaged && value === "1";
 }
 
+// Only the desktop entrypoint can opt into this fixture. Failing to supply a provider
+// must never select plaintext storage.
+export const TEST_PLAINTEXT = Symbol("test-only plaintext storage");
+export type SecretStorage = SafeStorageLike | typeof TEST_PLAINTEXT;
+
 export const PLAIN_PREFIX = Buffer.from("plain:");
 
 /** Check that a new seal opens before replacing the only copy of a secret on disk. */
-export function sealSecret(storage: SafeStorageLike, value: string, plainForTests = false): Buffer {
-  if (plainForTests) return Buffer.concat([PLAIN_PREFIX, Buffer.from(value)]);
+export function sealSecret(storage: SecretStorage, value: string): Buffer {
+  if (storage === TEST_PLAINTEXT) return Buffer.concat([PLAIN_PREFIX, Buffer.from(value)]);
   try {
     if (storage.isEncryptionAvailable() && storage.getSelectedStorageBackend?.() !== "basic_text") {
       const sealed = storage.encryptString(value);
@@ -39,14 +44,9 @@ export class TokenStore {
   private readonly file: string;
   private migrationPending = false;
 
-  /**
-   * `opts.plain` (tests only, see plainSecretsForTests) keeps this store away from the keychain:
-   * nothing is encrypted or decrypted with safeStorage, so no keychain item is read or created.
-   */
   constructor(
     dir: string,
-    private readonly safeStorage: SafeStorageLike,
-    private readonly opts: { plain?: boolean } = {},
+    private readonly safeStorage: SecretStorage,
   ) {
     this.file = join(dir, "hf-token.bin");
   }
@@ -58,7 +58,7 @@ export class TokenStore {
     if (!raw) return;
     if (raw.subarray(0, PLAIN_PREFIX.length).equals(PLAIN_PREFIX)) {
       const token = raw.subarray(PLAIN_PREFIX.length).toString("utf8");
-      if (this.opts.plain) this.cached = token;
+      if (this.safeStorage === TEST_PLAINTEXT) this.cached = token;
       else {
         try {
           await this.set(token);
@@ -69,7 +69,7 @@ export class TokenStore {
       }
       return;
     }
-    if (this.opts.plain) return;
+    if (this.safeStorage === TEST_PLAINTEXT) return;
     try {
       this.cached = this.safeStorage.decryptString(raw);
     } catch {
@@ -98,7 +98,7 @@ export class TokenStore {
       this.migrationPending = false;
       return;
     }
-    const sealed = sealSecret(this.safeStorage, t, this.opts.plain);
+    const sealed = sealSecret(this.safeStorage, t);
     await mkdir(join(this.file, ".."), { recursive: true });
     await writeFileAtomic(this.file, sealed, { mode: 0o600 });
     this.cached = t;
