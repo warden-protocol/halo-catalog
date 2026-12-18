@@ -1,33 +1,24 @@
 import { randomBytes } from "node:crypto";
 import { writeFileAtomic } from "../../../src/atomic.js";
-import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Wallet, type HDNodeWallet } from "ethers";
+import { PLAIN_PREFIX, sealSecret, type SafeStorageLike } from "./secrets.js";
 
 /**
- * The tester's local wallet. Created automatically on first run:
+ * The local wallet. Created automatically on first run:
  *   keystore.json   — standard encrypted JSON keystore (scrypt), includes the mnemonic
  *   passphrase.bin  — a random passphrase, encrypted with Electron safeStorage (macOS keychain)
- * The passphrase never reaches the renderer. If safeStorage is unavailable (or in tests,
- * HALO_MODELS_PLAIN_PASSPHRASE=1) the passphrase is stored as plain text and the UI says so.
+ * The passphrase never reaches the renderer. Older plaintext passphrases are sealed on unlock.
  */
-
-export interface SafeStorageLike {
-  isEncryptionAvailable(): boolean;
-  encryptString(plain: string): Buffer;
-  decryptString(encrypted: Buffer): string;
-}
-
-const PLAIN_PREFIX = Buffer.from("plain:");
-
 export class LocalWallet {
   private wallet: Wallet | HDNodeWallet | null = null;
   private unlocking: Promise<Wallet | HDNodeWallet> | null = null;
-  private keychain = false;
 
   constructor(
     private readonly dir: string,
     private readonly safeStorage: SafeStorageLike,
+    private readonly opts: { plain?: boolean } = {},
   ) {}
 
   private get keystoreFile() {
@@ -35,10 +26,6 @@ export class LocalWallet {
   }
   private get passFile() {
     return join(this.dir, "passphrase.bin");
-  }
-
-  private useKeychain(): boolean {
-    return process.env.HALO_MODELS_PLAIN_PASSPHRASE !== "1" && this.safeStorage.isEncryptionAvailable();
   }
 
   /** Load the wallet, creating it on first run. Safe to call concurrently. */
@@ -51,18 +38,31 @@ export class LocalWallet {
   }
 
   keychainProtected(): boolean {
-    return this.keychain;
+    return !!this.wallet && !this.opts.plain;
   }
 
-  /** The passphrase that opens the keystore on disk. */
-  private async passphrase(): Promise<string> {
+  private async passphrase(): Promise<{ value: string; plain: boolean }> {
     const sealed = await readFile(this.passFile);
     if (sealed.subarray(0, PLAIN_PREFIX.length).equals(PLAIN_PREFIX)) {
-      this.keychain = false;
-      return sealed.subarray(PLAIN_PREFIX.length).toString("utf8");
+      return { value: sealed.subarray(PLAIN_PREFIX.length).toString("utf8"), plain: true };
     }
-    this.keychain = true;
-    return this.safeStorage.decryptString(sealed);
+    if (this.opts.plain) throw new Error("A test run can't use a protected wallet.");
+    return { value: this.safeStorage.decryptString(sealed), plain: false };
+  }
+
+  private async openExisting(keystore: string, backupOnly = false): Promise<Wallet | HDNodeWallet> {
+    const { value, plain } = await this.passphrase();
+    const wallet = await Wallet.fromEncryptedJson(keystore, value);
+    if (plain && !this.opts.plain && !backupOnly) {
+      // Keep the same passphrase so it still opens every replaced wallet. Verify the keystore
+      // and the new seal before touching the old file, and only then allow signing.
+      try {
+        await writeAtomic(this.passFile, sealSecret(this.safeStorage, value));
+      } catch {
+        throw new Error("The wallet passphrase is still unencrypted. Unlock secure storage and restart, or use Show backup in Settings to recover the wallet.");
+      }
+    }
+    return wallet;
   }
 
   /**
@@ -75,8 +75,9 @@ export class LocalWallet {
     const next = walletFromSecret(secret);
     const current = await this.signer();
     if (current.address === next.address) return { from: current.address, to: next.address, kept: null };
-    const passphrase = await this.passphrase();
-    const json = await next.encrypt(passphrase);
+    const { value, plain } = await this.passphrase();
+    if (plain && !this.opts.plain) throw new Error("Restart the app to protect the wallet before replacing it.");
+    const json = await next.encrypt(value);
     const kept = join(this.dir, `keystore.replaced-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
     await copyFile(this.keystoreFile, kept);
     await writeAtomic(this.keystoreFile, json);
@@ -85,17 +86,17 @@ export class LocalWallet {
   }
 
   private async loadOrCreate(): Promise<Wallet | HDNodeWallet> {
-    const keystore = await readFile(this.keystoreFile, "utf8").catch(() => null);
-    if (keystore) {
-      this.wallet = await Wallet.fromEncryptedJson(keystore, await this.passphrase());
+    const keystore = await readFile(this.keystoreFile, "utf8").catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+      return null;
+    });
+    if (keystore !== null) {
+      this.wallet = await this.openExisting(keystore);
       return this.wallet;
     }
-    const wallet = Wallet.createRandom();
     const passphrase = randomBytes(32).toString("base64url");
-    this.keychain = this.useKeychain();
-    const sealed = this.keychain
-      ? this.safeStorage.encryptString(passphrase)
-      : Buffer.concat([PLAIN_PREFIX, Buffer.from(passphrase, "utf8")]);
+    const sealed = sealSecret(this.safeStorage, passphrase, this.opts.plain);
+    const wallet = Wallet.createRandom();
     const json = await wallet.encrypt(passphrase);
     await mkdir(this.dir, { recursive: true });
     // Passphrase first: a keystore without its passphrase would be unrecoverable.
@@ -106,7 +107,9 @@ export class LocalWallet {
   }
 
   async backup(): Promise<{ address: string; privateKey: string; mnemonic: string | null }> {
-    const w = await this.signer();
+    // Called after the person confirms. Allow recovery even if migration failed, without
+    // caching an unprotected signer or creating a new wallet in place of a missing one.
+    const w = this.wallet ?? (await this.openExisting(await readFile(this.keystoreFile, "utf8"), true));
     const mnemonic = "mnemonic" in w && w.mnemonic ? w.mnemonic.phrase : null;
     return { address: w.address, privateKey: w.privateKey, mnemonic };
   }

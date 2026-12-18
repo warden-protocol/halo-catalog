@@ -89,8 +89,9 @@ async function main() {
   const dataDir = app.getPath("userData");
   const settings = new SettingsStore(dataDir);
   await settings.load();
-  const wallet = new LocalWallet(dataDir, safeStorage);
-  const tokens = new TokenStore(dataDir, safeStorage, { plain: plainSecretsForTests(app.isPackaged, process.env[TEST_PLAIN_ENV]) });
+  const testOptions = { plain: plainSecretsForTests(app.isPackaged, process.env[TEST_PLAIN_ENV]) };
+  const wallet = new LocalWallet(dataDir, safeStorage, testOptions);
+  const tokens = new TokenStore(dataDir, safeStorage, testOptions);
   await tokens.load();
   const core = new Core({
     hfToken: () => tokens.get(),
