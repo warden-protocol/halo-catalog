@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { autoScope } from "./autoPublish.js";
 import { existsSync } from "node:fs";
 import { writeFileAtomic } from "../../../src/atomic.js";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
@@ -84,7 +86,7 @@ export function sharePort(value: string | undefined): number | undefined {
 
 /**
  * Auto Catalog's defaults: off, originals in any format, up to 20 GB a model and 100 GB in all,
- * pruned after 14 days without a download. A server sets them with HALO_CATALOG_AUTO (1 = on),
+ * pruned after 14 days without a download. Only a confirmed settings save enables it. A server sets
  * HALO_CATALOG_AUTO_MAX_MODEL_GB, HALO_CATALOG_AUTO_SPACE_GB, HALO_CATALOG_AUTO_PRUNE_DAYS
  * (0 = never prune), HALO_CATALOG_AUTO_FORMAT and HALO_CATALOG_AUTO_ORIGIN; Settings wins once saved.
  */
@@ -92,7 +94,8 @@ export function defaultAutoCatalog(env: NodeJS.ProcessEnv = process.env): AutoCa
   const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
   const pruneDays = num(env.HALO_CATALOG_AUTO_PRUNE_DAYS, 14);
   return validateAutoCatalog({
-    enabled: env.HALO_CATALOG_AUTO === "1",
+    enabled: false,
+    maxFeeEth: env.HALO_CATALOG_AUTO_MAX_FEE_ETH,
     maxModelGB: num(env.HALO_CATALOG_AUTO_MAX_MODEL_GB, 20),
     spaceGB: num(env.HALO_CATALOG_AUTO_SPACE_GB, 100),
     prune: pruneDays > 0,
@@ -111,6 +114,10 @@ export function validateAutoCatalog(v: unknown): AutoCatalogSettings {
     if (!Number.isFinite(n) || n <= 0 || n > MAX_AUTO_GB) throw new Error(`Auto Catalog's ${what} should be a number of GB.`);
     return Math.round(n * 10) / 10;
   };
+  const maxFeeEth = a.maxFeeEth ?? "0.0001";
+  if (typeof maxFeeEth !== "string" || !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,18})?$/.test(maxFeeEth) || Number(maxFeeEth) <= 0) {
+    throw new Error("Auto Catalog's maximum execution fee should be a positive ETH amount with at most 18 decimal places.");
+  }
   const maxModelGB = gb(a.maxModelGB, 20, "largest model");
   const spaceGB = gb(a.spaceGB, 100, "space");
   if (maxModelGB > spaceGB) throw new Error("Auto Catalog's largest model can't be bigger than its space.");
@@ -118,6 +125,7 @@ export function validateAutoCatalog(v: unknown): AutoCatalogSettings {
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error("Auto Catalog's pruning should be a number of days from 1 to 365.");
   return {
     enabled: a.enabled === true,
+    maxFeeEth,
     maxModelGB,
     spaceGB,
     prune: a.prune !== false,
@@ -412,18 +420,28 @@ export function recoverSettings(raw: unknown, defaults: Settings = DEFAULT_SETTI
   return { settings: acc, reset };
 }
 
+// This records which settings were confirmed, so earlier versions, resets and changing wallets
+// require a fresh decision. The local settings file itself is trusted, like the rest of the profile.
+function consentFor(s: Settings, address: string): string {
+  return createHash("sha256").update(JSON.stringify([1, address, autoScope(s)])).digest("hex");
+}
+
 export class SettingsStore {
   private current: Settings = { ...DEFAULT_SETTINGS };
   private readonly file: string;
   /** What the last load() had to reset (shown in Settings until the next save). */
   private reset: string[] = [];
 
-  constructor(dir: string) {
+  private consent?: string;
+  private writes = Promise.resolve();
+
+  constructor(dir: string, private readonly walletAddress?: () => Promise<string>) {
     this.file = join(dir, "settings.json");
   }
 
   async load(): Promise<Settings> {
     this.reset = [];
+    this.consent = undefined;
     const text = await readFile(this.file, "utf8").catch(() => null);
     if (text === null) {
       // No settings yet: a first run.
@@ -438,7 +456,17 @@ export class SettingsStore {
     }
     const { settings, reset } = recoverSettings(raw);
     this.current = withDefaults(migrateIndexers(settings));
-    this.reset = reset;
+    if (this.current.autoCatalog.enabled) {
+      const saved = (raw as { autoCatalogConsent?: unknown }).autoCatalogConsent;
+      const address = typeof saved === "string" ? await this.walletAddress?.().catch(() => undefined) : undefined;
+      if (address && typeof saved === "string" && saved === consentFor(this.current, address)) {
+        this.consent = saved;
+      } else {
+        this.current.autoCatalog.enabled = false;
+        this.reset.push("Auto Catalog paused until you confirm it in Settings");
+      }
+    }
+    this.reset.push(...reset);
     if (reset.length) {
       // Keep what was there, so nothing is lost when the next save overwrites the file.
       await copyFile(this.file, `${this.file}.invalid`).catch(() => undefined);
@@ -457,12 +485,39 @@ export class SettingsStore {
     return this.reset.length ? { ...s, resetOnLoad: [...this.reset] } : s;
   }
 
-  async save(next: Settings): Promise<Settings> {
+  async save(next: Settings, confirmAuto?: (s: Settings, address: string) => Promise<boolean>): Promise<Settings> {
     const valid = validateSettings(next);
+    const prev = this.current;
+    let consent = this.consent;
+    if (!valid.autoCatalog.enabled) {
+      consent = undefined;
+    } else if (!consent || autoScope(prev) !== autoScope(valid)) {
+      if (!confirmAuto || !this.walletAddress) throw new Error("Confirm Auto Catalog in Settings.");
+      const address = await this.walletAddress();
+      if (!(await confirmAuto(valid, address))) throw new Error("Cancelled.");
+      if (address !== (await this.walletAddress()) || this.current !== prev) throw new Error("Settings changed. Confirm Auto Catalog again.");
+      consent = consentFor(valid, address);
+    }
     this.reset = [];
-    this.current = withDefaults({ ...valid, dismissedTrusted: dismissedDefaults(this.current, valid), dismissedIndexers: dismissedIndexerDefaults(this.current, valid) });
-    await mkdir(dirname(this.file), { recursive: true });
-    await writeFileAtomic(this.file, JSON.stringify(this.current, null, 2), { mode: 0o600 });
+    this.consent = consent;
+    this.current = withDefaults({ ...valid, dismissedTrusted: dismissedDefaults(prev, valid), dismissedIndexers: dismissedIndexerDefaults(prev, valid) });
+    const text = JSON.stringify({ ...this.current, autoCatalogConsent: consent }, null, 2);
+    // Keep an older in-flight write from restoring permission after a pause.
+    this.writes = this.writes.catch(() => {}).then(async () => {
+      await mkdir(dirname(this.file), { recursive: true });
+      await writeFileAtomic(this.file, text, { mode: 0o600 });
+    });
+    const saving = this.current;
+    try {
+      await this.writes;
+    } catch (error) {
+      // Do not continue unattended with settings the person was told could not be saved.
+      if (this.current === saving && saving.autoCatalog.enabled) {
+        this.current = { ...saving, autoCatalog: { ...saving.autoCatalog, enabled: false } };
+        this.consent = undefined;
+      }
+      throw error;
+    }
     return this.get();
   }
 }

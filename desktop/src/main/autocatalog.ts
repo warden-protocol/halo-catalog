@@ -283,6 +283,7 @@ export class AutoCatalog {
   private async prune(s: AutoCatalogSettings): Promise<void> {
     const cutoff = this.t.now() - s.pruneDays * DAY;
     for (const e of [...this.entries]) {
+      if (this.stopped || !this.host.settings().enabled) return;
       if (!e.modelId || (e.state !== "shared" && e.state !== "failed")) continue;
       if (Math.max(e.addedAt, e.lastUploadAt ?? 0) > cutoff) continue;
       try {
@@ -298,6 +299,7 @@ export class AutoCatalog {
   }
 
   private async publishWaiting(): Promise<void> {
+    for (const e of this.entries) if (e.state === "ready" && e.modelId && e.license) await this.publish(e);
     const waiting = this.entries.filter((e) => e.state === "needs-gas" && e.modelId && e.license);
     if (!waiting.length || !(await this.host.canPay().catch(() => false))) return;
     for (const e of waiting) await this.publish(e);
@@ -358,6 +360,7 @@ export class AutoCatalog {
         this.skip(r.id, "in the catalog", 7);
         continue;
       }
+      if (this.stopped || !this.host.settings().enabled) return false;
       const downloadId = this.host.download(listing.key, option.id);
       const entry: AutoCatalogEntry = { repo: r.id, modelId: null, downloadId, bytes: option.size ?? 0, license, state: "downloading", message: null, addedAt: this.t.now(), lastUploadAt: null, uploaded: 0 };
       this.entries.push(entry);
@@ -465,6 +468,11 @@ export class AutoCatalog {
   }
 
   private async publish(e: AutoCatalogEntry): Promise<void> {
+    if (this.stopped || !this.host.settings().enabled) {
+      // A download can finish while paused. Keep its files and leave publishing for a confirmed restart.
+      e.state = "ready";
+      return;
+    }
     this.set("publishing", e.repo);
     const r = await this.host.share(e.modelId!, e.license!).catch((err: Error) => ({ state: "error" as ShareState, message: err.message }));
     if (r.state === "needs-gas") {

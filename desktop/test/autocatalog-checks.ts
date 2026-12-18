@@ -3,11 +3,13 @@
  * without asking, waiting for ETH, pruning, and the space it may use. Run from unit.ts.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { Wallet, parseEther, type Provider } from "ethers";
+import { AutoPublishSigner } from "../src/main/autoPublish.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AutoCatalog, pickOption, type AutoHost } from "../src/main/autocatalog.js";
-import { defaultAutoCatalog, validateAutoCatalog } from "../src/main/settings.js";
+import { DEFAULT_SETTINGS, defaultAutoCatalog, SettingsStore, validateAutoCatalog } from "../src/main/settings.js";
 import type { AutoCatalogSettings, DownloadStatus, GetOptionView, HfSearchItem, ShareState } from "../src/shared/api.js";
 
 const GB = 1024 ** 3;
@@ -86,15 +88,84 @@ export async function autoCatalogChecks(check: (name: string, fn: () => void | P
 
   await check("auto catalog: settings default to off, originals in any format, and a server can set them by environment", () => {
     const d = defaultAutoCatalog({});
-    assert.deepEqual(d, { enabled: false, maxModelGB: 20, spaceGB: 100, prune: true, pruneDays: 14, format: "any", origin: "original" });
+    assert.deepEqual(d, { enabled: false, maxFeeEth: "0.0001", maxModelGB: 20, spaceGB: 100, prune: true, pruneDays: 14, format: "any", origin: "original" });
     const env = defaultAutoCatalog({ HALO_CATALOG_AUTO: "1", HALO_CATALOG_AUTO_SPACE_GB: "500", HALO_CATALOG_AUTO_MAX_MODEL_GB: "40", HALO_CATALOG_AUTO_PRUNE_DAYS: "0", HALO_CATALOG_AUTO_FORMAT: "gguf" });
-    assert.equal(env.enabled, true);
+    assert.equal(env.enabled, false, "the environment alone cannot approve spending");
     assert.equal(env.spaceGB, 500);
     assert.equal(env.maxModelGB, 40);
     assert.equal(env.prune, false, "0 days = never prune");
     assert.equal(env.format, "gguf");
     assert.throws(() => validateAutoCatalog({ maxModelGB: 200, spaceGB: 100 }), /bigger than its space/);
     assert.throws(() => validateAutoCatalog({ pruneDays: 0 }), /days/);
+  });
+
+  await check("auto catalog: approval survives a restart only for the same wallet and scope", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hm-auto-"));
+    const address = async () => "first";
+    const store = new SettingsStore(dir, address);
+    const enabled = { ...DEFAULT_SETTINGS, autoCatalog: { ...defaultAutoCatalog({}), enabled: true } };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(enabled));
+    assert.equal((await store.load()).autoCatalog.enabled, false, "no approval in older builds");
+    await assert.rejects(store.save(enabled), /Confirm Auto Catalog/);
+    await assert.rejects(store.save(enabled, async () => false), /Cancelled/);
+    assert.equal(store.get().autoCatalog.enabled, false);
+    await store.save(enabled, async () => true);
+    assert.equal((await new SettingsStore(dir, address).load()).autoCatalog.enabled, true);
+    assert.equal((await new SettingsStore(dir, async () => "other").load()).autoCatalog.enabled, false);
+    for (const change of [{ rpcUrl: "https://rpc.example" }, { gasSponsor: "https://sponsor.example" }, { autoCatalog: { ...enabled.autoCatalog, maxFeeEth: "1" } }]) {
+      await assert.rejects(store.save({ ...enabled, ...change }), /Confirm Auto Catalog/);
+    }
+    await store.save({ ...store.get(), startAtLogin: true });
+    await store.save({ ...enabled, autoCatalog: { ...enabled.autoCatalog, enabled: false } });
+    assert.equal((await new SettingsStore(dir, address).load()).autoCatalog.enabled, false);
+    await assert.rejects(store.save(enabled), /Confirm Auto Catalog/);
+  });
+
+  await check("auto catalog: execution fee limit applies to the actual gas fields and a pause stops signing", async () => {
+    for (const maxFeeEth of ["0", "1e2", "-1", "", "1.1111111111111111111", 42]) assert.throws(() => validateAutoCatalog({ maxFeeEth }), /execution fee/);
+    const wallet = Wallet.createRandom();
+    const approved = { ...DEFAULT_SETTINGS, registry: Wallet.createRandom().address, autoCatalog: { ...defaultAutoCatalog({}), enabled: true } };
+    let current = structuredClone(approved);
+    const signer = new AutoPublishSigner(wallet, approved, () => current);
+    const tx = { to: approved.registry, chainId: 1, type: 2, gasLimit: 100000n, maxFeePerGas: parseEther(approved.autoCatalog.maxFeeEth) / 100000n, maxPriorityFeePerGas: 1n };
+    assert.ok(await signer.signTransaction(tx));
+    let sent = 0;
+    const direct = signer.connect({
+      getNetwork: async () => ({ chainId: 1n }),
+      broadcastTransaction: async () => { sent++; },
+    } as unknown as Provider);
+    await direct.sendTransaction({ ...tx, nonce: 0 });
+    await assert.rejects(direct.sendTransaction({ ...tx, nonce: 1, gasLimit: tx.gasLimit + 1n }), /execution fee/);
+    assert.equal(sent, 1, "wallet-paid transactions have the same cap as sponsored ones");
+    await assert.rejects(signer.signTransaction({ ...tx, gasLimit: tx.gasLimit + 1n }), /execution fee/);
+    await assert.rejects(signer.signTransaction({ ...tx, maxFeePerGas: undefined }), /execution fee/);
+    await assert.rejects(signer.signTransaction({ ...tx, value: 1n }), /approved registry/);
+    current = { ...approved, rpcUrl: "https://rpc.example" };
+    await assert.rejects(signer.signTransaction(tx), /settings changed/);
+    current = { ...approved, autoCatalog: { ...approved.autoCatalog, enabled: false } };
+    await assert.rejects(signer.signTransaction(tx), /paused/);
+    await assert.rejects(signer.signTypedData({}, {}, {}), /paused/);
+  });
+
+  await check("auto catalog: a download finishing after pause waits to publish", async () => {
+    const core = new FakeCore();
+    core.popularList = [item("lab/a")];
+    core.licenses.set("lab/a", "mit");
+    const start = core.download;
+    core.download = (key, option) => {
+      const id = start(key, option);
+      core.cfg.enabled = false;
+      return id;
+    };
+    const auto = new AutoCatalog(mkdtempSync(join(tmpdir(), "hm-auto-")), core, fast());
+    await auto.runNow();
+    await settle();
+    assert.equal((await auto.status()).entries[0]?.state, "ready");
+    assert.equal(core.published.length, 0);
+    core.cfg.enabled = true;
+    await auto.runNow();
+    assert.equal(core.published.length, 1);
+    auto.stop();
   });
 
   await check("auto catalog: picks the full model, else the advised GGUF size, within the limit", () => {
