@@ -675,6 +675,10 @@ async function run(win) {
   await waitFor(() => js("document.querySelectorAll('#home [data-home-panel=new] .home-row').length > 0"), "new in the catalog");
   await shot(wc, "home-off.png");
   await click(js, "#home [data-action=auto-start]");
+  await waitFor(() => js("document.querySelector('#home [data-home-invite=off] .err')?.textContent.includes('Cancelled')"), "declined Auto Catalog");
+  assert.equal((await js("window.haloModels.getSettings()")).autoCatalog.enabled, false, "no confirmation, no automatic publishing");
+  process.env.HALO_MODELS_TEST_CONFIRM = "accept";
+  await click(js, "#home [data-action=auto-start]");
   await waitFor(() => js("!!document.querySelector('#home .home-invite-on')"), "Auto Catalog on");
   await sleep(300);
   await shot(wc, "home-on.png");
@@ -688,7 +692,6 @@ async function run(win) {
   assert.match(await text(js, "#models .storage-line"), /Your library: .+ free of .+ on this Mac's disk/);
   assert.match(await text(js, "#models .storage-legend"), /Models.+Everything else .+Free/);
   await shot(wc, "my-models.png");
-  process.env.HALO_MODELS_TEST_CONFIRM = "accept";
   const backup = await js("window.haloModels.showBackup()");
   assert.equal(backup.address, wallet.address);
   assert.equal(backup.mnemonic.split(" ").length, 12);

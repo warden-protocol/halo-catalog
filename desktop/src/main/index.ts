@@ -87,11 +87,11 @@ async function main() {
   await app.whenReady();
   setAppMenu();
   const dataDir = app.getPath("userData");
-  const settings = new SettingsStore(dataDir);
-  await settings.load();
   const wallet = new LocalWallet(dataDir, safeStorage);
   const tokens = new TokenStore(dataDir, safeStorage, { plain: plainSecretsForTests(app.isPackaged, process.env[TEST_PLAIN_ENV]) });
   await tokens.load();
+  const settings = new SettingsStore(dataDir, async () => (await wallet.signer()).address);
+  await settings.load();
   const core = new Core({
     hfToken: () => tokens.get(),
     addModelFolder: async (path: string) => {

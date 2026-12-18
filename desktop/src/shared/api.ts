@@ -52,6 +52,8 @@ export interface Settings {
 
 export interface AutoCatalogSettings {
   enabled: boolean;
+  /** Per transaction execution fee limit, in ETH. Data fees are separate. */
+  maxFeeEth: string;
   /** Largest model it takes, in GB. */
   maxModelGB: number;
   /** Disk space for the models it adds, in GB. */
@@ -72,7 +74,7 @@ export interface AutoCatalogEntry {
   downloadId?: string | null;
   bytes: number;
   license: string | null;
-  state: "downloading" | "publishing" | "needs-gas" | "shared" | "failed";
+  state: "downloading" | "ready" | "publishing" | "needs-gas" | "shared" | "failed";
   message: string | null;
   addedAt: number;
   /** Last time someone downloaded from this app (ms), or null. */

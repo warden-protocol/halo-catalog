@@ -15,6 +15,7 @@ const ORIGINS: Array<[AutoCatalogSettings["origin"], string]> = [
 
 const STATE_MARK: Record<AutoCatalogEntry["state"], { text: string; tone: string; tip: string }> = {
   downloading: { text: "Downloading", tone: "muted", tip: "Downloading from Hugging Face." },
+  ready: { text: "Ready", tone: "muted", tip: "Downloaded while paused. Waiting to publish." },
   publishing: { text: "Publishing", tone: "muted", tip: "Publishing its listing on Base." },
   "needs-gas": { text: "Needs ETH", tone: "warn", tip: "Downloaded. Published once the wallet has a little ETH on Base." },
   shared: { text: "Sharing", tone: "ok", tip: "Published and shared from here." },
@@ -120,7 +121,15 @@ export function AutoCatalogSection({ value, onChange, setup }: { value: AutoCata
                 GB
               </span>
             </label>
+            <label className="field" htmlFor="auto-max-fee">
+              <span>Max execution fee</span>
+              <span className="unit-input">
+                <input id="auto-max-fee" type="text" inputMode="decimal" value={value.maxFeeEth} onChange={(e) => set({ maxFeeEth: e.target.value })} />
+                ETH
+              </span>
+            </label>
           </div>
+          <small className="hint">Per publication. Data fees are extra. No total spending limit.</small>
           <div className="filter-row" data-auto-filters>
             <div className="segmented" role="radiogroup" aria-label="Format">
               {FORMATS.map(([f, label]) => (
