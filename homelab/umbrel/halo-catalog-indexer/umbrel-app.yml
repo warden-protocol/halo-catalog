@@ -11,7 +11,7 @@ environment:
       A Base JSON-RPC endpoint. It must serve old logs, since the indexer reads the registry from its first block.
 category: ai
 name: Catalog Indexer
-version: "0.0.35"
+version: "0.0.36"
 tagline: Run your own copy of the Catalog
 icon: https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@main/homelab/umbrel/assets/icon.svg
 description: >-
