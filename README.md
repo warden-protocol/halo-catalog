@@ -388,9 +388,9 @@ To use it, add its address in the app's Settings, or in `HALO_MODELS_INDEXERS` f
 
 ## Updates
 
-Both packaged builds look for a newer version once a day, and once shortly after they start. The look is one request to GitHub for this repository's latest published release. Nothing about the install is sent with it, and it can be switched off in Settings (or with `HALO_CATALOG_UPDATE_CHECK=0`).
+The packaged apps and server look for a newer version once a day, and once shortly after they start. The look is one request to GitHub for this repository's latest published release. Nothing about the install is sent with it, and it can be switched off in Settings (or with `HALO_CATALOG_UPDATE_CHECK=0`).
 
-- **The Windows app** does the same, from `Halo-Catalog-<version>-win-x64-setup.exe` and `latest.yml`. While the installer is unsigned, an update is checked only against the SHA-512 in `latest.yml`; once releases are signed, only an installer from the same publisher is accepted.
+- **The Windows app** shows a notice with a link to this project's release page. Windows installers are unsigned. The app leaves downloading and running `Halo-Catalog-<version>-win-x64-setup.exe` to you, even if an earlier version saved a preference for automatic updates.
 - **The Mac app** downloads the new version in the background and installs it the next time the app quits, or at once from "Restart to update". macOS only installs an update signed by the same developer as the running app.
 - **The server build** shows a notice with a link to the release. A container is replaced, not patched: load or pull the new image and start the container again with the same volumes.
 

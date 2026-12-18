@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { MATCH_NOTE, NO_WARRANTY_NOTE, type BackupInfo, type DetectedFolder, type Settings, type TrustedPublisher, type UpdateStatus, type WalletInfo } from "../../shared/api.js";
-import { api, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, ON_WINDOWS, PathText, secretKept, thisDevice, trayName } from "../ui.js";
+import { api, CAN_INSTALL_UPDATES, CopyButton, errorText, Notice, ON_SERVER, fileBrowser, ON_WINDOWS, PathText, secretKept, thisDevice, trayName } from "../ui.js";
 import { ViewOnBase } from "./catalogParts.js";
 import { WalletCard } from "../WalletCard.js";
 import { AutoCatalogSection, markAutoCatalogSetUp } from "./AutoCatalog.js";
@@ -176,8 +176,8 @@ export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInf
         </fieldset>
 
         <UpdatesSection
-          mode={form.checkForUpdates === false ? "off" : form.autoInstallUpdates === false || ON_SERVER ? "tell" : "auto"}
-          onMode={(m) => set({ checkForUpdates: m !== "off", ...(ON_SERVER ? {} : { autoInstallUpdates: m === "auto" || (m === "off" && form.autoInstallUpdates !== false) }) })}
+          mode={form.checkForUpdates === false ? "off" : form.autoInstallUpdates === false || !CAN_INSTALL_UPDATES ? "tell" : "auto"}
+          onMode={(m) => set({ checkForUpdates: m !== "off", ...(CAN_INSTALL_UPDATES ? { autoInstallUpdates: m === "auto" || (m === "off" && form.autoInstallUpdates !== false) } : {}) })}
         />
 
         <AutoCatalogSection
@@ -692,8 +692,8 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
       .finally(() => setChecking(false));
   };
   const options: Array<{ id: UpdateMode; label: string }> = [
-    ...(ON_SERVER ? [] : [{ id: "auto" as const, label: "Install updates automatically (downloaded in the background, installed when you restart)" }]),
-    { id: "tell", label: ON_SERVER ? "Tell me when there is a newer version" : "Only tell me when there is a newer version; I decide when to install it" },
+    ...(CAN_INSTALL_UPDATES ? [{ id: "auto" as const, label: "Install updates automatically (downloaded in the background, installed when you restart)" }] : []),
+    { id: "tell", label: CAN_INSTALL_UPDATES ? "Only tell me when there is a newer version. I decide when to install it." : "Tell me when there is a newer version" },
     { id: "off", label: "Don't look for updates" },
   ];
   const found =
@@ -723,12 +723,16 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
           {found ?? (mode === "off" ? "Halo Catalog isn't looking for updates." : "Not checked yet.")}
           {status?.checkedAt ? ` Checked ${new Date(status.checkedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.` : ""}
         </span>
-        {status?.state === "ready" ? (
+        {CAN_INSTALL_UPDATES && status?.state === "ready" ? (
           // Already downloaded: the one thing left is to restart into it.
           <button type="button" className="btn btn-small" data-action="install-update" onClick={() => void api().installUpdate().catch((e) => setUpdateError(errorText(e)))}>
             Restart to update
           </button>
-        ) : status?.state === "available" && !ON_SERVER ? (
+        ) : status?.state === "available" && ON_WINDOWS && status.url ? (
+          <button type="button" className="btn btn-small" data-action="open-release" onClick={() => void api().openRelease().catch((e) => setUpdateError(errorText(e)))}>
+            See the release
+          </button>
+        ) : status?.state === "available" && CAN_INSTALL_UPDATES ? (
           <button type="button" className="btn btn-small" data-action="download-update" onClick={() => void api().downloadUpdate().catch((e) => setUpdateError(errorText(e)))}>
             Install it
           </button>
@@ -739,6 +743,7 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
         )}
       </div>
       {updateError && <div className="small err">{updateError}</div>}
+      {ON_WINDOWS && <small className="hint">Windows installers are unsigned. Install updates manually from the release page.</small>}
       <small className="hint">Looking for a version asks GitHub once a day. Nothing about {thisDevice} is sent.</small>
     </fieldset>
   );
