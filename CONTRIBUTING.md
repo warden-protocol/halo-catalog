@@ -9,7 +9,7 @@ Once a pull request is merged, the entry ships with the next release of the app 
 
 ## Code
 
-Read [CLAUDE.md](CLAUDE.md) first: it lists the checks to run and the project's rules. The short version:
+Read [AGENTS.md](AGENTS.md) first: it lists the checks to run and the project's rules. The short version:
 
 ```sh
 npm ci && npm run typecheck && npm test
