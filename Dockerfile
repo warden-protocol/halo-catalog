@@ -35,8 +35,7 @@ FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925
 WORKDIR /app
 COPY desktop/package.json desktop/package-lock.json ./
 COPY desktop/vendor vendor
-# npm links the stand-in by a path that only exists on the machine the lock file was written on:
-# put the real folder there instead.
+# Materialize the local link because the runtime image copies node_modules without vendor/.
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
  && rm -rf node_modules/webrtc-polyfill && cp -r vendor/webrtc-polyfill-stub node_modules/webrtc-polyfill
 
