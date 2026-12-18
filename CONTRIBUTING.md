@@ -7,6 +7,10 @@ Pull requests are welcome: code, documents, and two lists every build of the app
 
 Once a pull request is merged, the entry ships with the next release of the app (Mac, Windows, Docker). Installs pick it up when they update. Users can remove any built-in entry in Settings, and it stays removed. None of it is required: the registry has no owner, anyone can publish, and the app works with any indexer.
 
+## Security reports
+
+Follow the [private reporting instructions](SECURITY.md) before posting details of a security issue.
+
 ## Code
 
 Read [CLAUDE.md](CLAUDE.md) first: it lists the checks to run and the project's rules. The short version:
