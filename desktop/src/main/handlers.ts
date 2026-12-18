@@ -169,7 +169,7 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
         note: [
           `The files will be ${host.removal.done}.`,
           plan.sharing ? "It stops being shared from here first." : "",
-          "A Halo Catalog listing stays: listings are permanent, and others who have the files can keep sharing them.",
+          "A Catalog listing stays: listings are permanent, and others who have the files can keep sharing them.",
         ]
           .filter(Boolean)
           .join(" "),
@@ -294,7 +294,7 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
   handle(IPC.chooseDownloadDir, async () => {
     const current = settings.get();
     // The folder comes from the native picker only.
-    const dir = await host.chooseFolder("Choose where Halo Catalog saves downloads");
+    const dir = await host.chooseFolder("Choose where Catalog saves downloads");
     if (!dir || dir === current.downloadDir) return current;
     const next = await settings.save({ ...current, downloadDir: dir, modelFolders: current.modelFolders.filter((f) => f !== dir) });
     core.foldersChanged();

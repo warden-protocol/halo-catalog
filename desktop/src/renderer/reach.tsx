@@ -70,9 +70,9 @@ export function ReachPanel({ reach, compact = false }: { reach: Reachability | n
             </p>
             <ol className="small">
               <li>Open the Start menu and search for <strong>Allow an app through Windows Firewall</strong>.</li>
-              <li>Press <strong>Change settings</strong>, find <strong>Halo Catalog</strong> and tick both <strong>Private</strong> and <strong>Public</strong>.</li>
+              <li>Press <strong>Change settings</strong>, find <strong>Catalog</strong> and tick both <strong>Private</strong> and <strong>Public</strong>.</li>
               <li>
-                If it isn't listed, press <strong>Allow another app…</strong> and pick Halo Catalog.exe from <code>%LOCALAPPDATA%\Programs\halo-models-desktop</code>.
+                If it isn't listed, press <strong>Allow another app…</strong> and pick Catalog.exe from <code>%LOCALAPPDATA%\Programs\halo-models-desktop</code>.
               </li>
             </ol>
             <p className="small">Then press Check again. If it's still blocked, it's your router:</p>
@@ -81,7 +81,7 @@ export function ReachPanel({ reach, compact = false }: { reach: Reachability | n
         <p className="small">
           {r.routerOpened
             ? "Your router accepted the automatic request, but connections still don't get through. There may be a second router (for example your internet provider's box) in front of it; set up the same forward there."
-            : "Halo Catalog asked your router to open the port automatically (UPnP), and it said no. You can either turn on UPnP in your router's settings, or forward the port by hand:"}
+            : "Catalog asked your router to open the port automatically (UPnP), and it said no. You can either turn on UPnP in your router's settings, or forward the port by hand:"}
         </p>
         <ol className="small">
           <li>Open your router's admin page. It's often http://192.168.1.1 or http://192.168.0.1, or your router's phone app.</li>

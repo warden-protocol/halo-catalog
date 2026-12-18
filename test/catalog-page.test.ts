@@ -76,7 +76,7 @@ test("catalog page: GET / serves HTML with a strict CSP and security headers", a
   assert.ok(r.headers.get("referrer-policy"));
   assert.equal(r.headers.get("access-control-allow-origin"), null, "the page is not a CORS resource");
   const html = await r.text();
-  assert.match(html, /<title>Halo Catalog<\/title>/);
+  assert.match(html, /<title>Catalog<\/title>/);
 
   // The hashes in the CSP really match the inline script and style, or browsers would block them.
   const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]!;

@@ -31,7 +31,7 @@ export async function openRouterPort(port: number, opts: { timeoutMs?: number; d
   };
   try {
     const NatAPI = require("@silentbot1/nat-api");
-    client = new NatAPI({ enableUPNP: true, enablePMP: true, description: opts.description ?? "Halo Catalog" });
+    client = new NatAPI({ enableUPNP: true, enablePMP: true, description: opts.description ?? "Catalog" });
     const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), opts.timeoutMs ?? 8000));
     const mapped = await Promise.race([
       client.map({ publicPort: port, privatePort: port, protocol: "TCP" }).catch(() => false),
@@ -75,7 +75,7 @@ export function routerHelp(port: number, lanIp: string | null): string {
     `1. Open your router's admin page (often http://192.168.1.1 or http://192.168.0.1, or your router's app).`,
     `2. Find "Port forwarding" (sometimes under Advanced, NAT or Firewall).`,
     `3. Add a rule: TCP port ${port} → ${lanIp ?? "this computer's local address"}, port ${port}.`,
-    `   Or turn on "UPnP" and Halo Catalog will open the port by itself.`,
+    `   Or turn on "UPnP" and Catalog will open the port by itself.`,
     `4. Come back here and press "Check again".`,
   ].join("\n");
 }

@@ -136,9 +136,9 @@ async function consumer() {
       if (d?.phase === "error") throw new Error(d.message);
       return d?.phase === "done" ? d : null;
     }, what);
-  // By default into the Halo Catalog folder, without Ollama: the GGUF plus a Modelfile keeping Ollama's settings.
+  // By default into the Catalog folder, without Ollama: the GGUF plus a Modelfile keeping Ollama's settings.
   core.download(item.filesId);
-  const toHalo = await waitDone(item.filesId, "download to the Halo Catalog folder");
+  const toHalo = await waitDone(item.filesId, "download to the Catalog folder");
   const haloDir = join(settings.downloadDir, "Ollama library", "tiny-latest");
   if (toHalo.savedTo !== haloDir.replace(homedir(), "~") && toHalo.savedTo !== haloDir) throw new Error(`saved to ${toHalo.savedTo}, expected ${haloDir}`);
   for (const f of ["tiny-latest.gguf", "Modelfile"]) if (!existsSync(join(haloDir, f))) throw new Error(`missing ${f} in ${haloDir}`);

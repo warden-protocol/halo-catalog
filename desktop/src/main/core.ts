@@ -1553,7 +1553,7 @@ export class Core {
 
   /**
    * Verify one local model, or all of them: read each one's files, then look for those exact
-   * fingerprints in the Halo Catalog and at the sources they could come from. Runs one model at a
+   * fingerprints in the Catalog and at the sources they could come from. Runs one model at a
    * time in the background; progress and results arrive with the models list.
    */
   async verifyModels(id: string | null): Promise<LocalModel[]> {
@@ -1607,8 +1607,8 @@ export class Core {
     let officialOrg = source ? isOfficialSource(source) : false;
     let standing: SourceStanding | null = null;
 
-    // The Halo Catalog first: it is asked by fingerprint, so no name is involved. Which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
-    this.setVerifying(id, "Looking for these files in the Halo Catalog…");
+    // The Catalog first: it is asked by fingerprint, so no name is involved. Which listings contain these files. Each answer is verified here (signatures, and the source a listing names).
+    this.setVerifying(id, "Looking for these files in the Catalog…");
     const indexer = this.indexer();
     const trusted = this.trusted();
     const probe = files.find((f) => f.mediaType === MEDIA_MODEL || f.mediaType === "application/vnd.safetensors") ?? files[0]!;
@@ -1673,16 +1673,16 @@ export class Core {
       headline = `Published by ${by.trustedLabel || by.publisher}, whom you trust`;
     } else if (live.length) {
       result = "listed";
-      headline = "In the Halo Catalog, with no confirmed source";
+      headline = "In the Catalog, with no confirmed source";
       details.push("Other people share these exact files, but no listing names a source that they match. Nothing confirms where they come from.");
     } else if (found?.matches.length) {
       result = "revoked";
-      headline = "Withdrawn from the Halo Catalog by its publisher";
+      headline = "Withdrawn from the Catalog by its publisher";
       details.push("These exact files were listed, and every listing was later withdrawn by the address that published it.");
     } else {
       result = "unknown";
       headline = "No match";
-      details.push(!indexer ? "No indexer is set, so the Halo Catalog wasn't checked." : found ? "These files aren't in the Halo Catalog." : "The Halo Catalog couldn't be reached.");
+      details.push(!indexer ? "No indexer is set, so the Catalog wasn't checked." : found ? "These files aren't in the Catalog." : "The Catalog couldn't be reached.");
     }
     if (searched && result !== "source") details.push(searched);
     if (result === "unknown") details.push("Nothing confirms what this file is. A model someone converted or changed themselves also ends up here, so this isn't proof of anything wrong.");
@@ -1783,7 +1783,7 @@ export class Core {
 
     // Transmission maps its own port; only the built-in engine needs us to ask the router.
     if (!this.portMapping && this.opts.settings().engine.kind !== "transmission") {
-      this.portMapping = await openRouterPort(port, { description: "Halo Catalog" });
+      this.portMapping = await openRouterPort(port, { description: "Catalog" });
       this.log(this.portMapping.mapped ? `router opened port ${port}` : `router did not open port ${port} (no UPnP / NAT-PMP)`);
     }
     const routerOpened = Boolean(this.portMapping?.mapped);
@@ -3494,7 +3494,7 @@ export class Core {
           return;
         }
         const mb = a.manifest!.body;
-        if (target.kind === "ollama" && mb.kind === "repo") throw new Error("Ollama can't load a safetensors model. Save it to your Halo Catalog folder or the Hugging Face cache.");
+        if (target.kind === "ollama" && mb.kind === "repo") throw new Error("Ollama can't load a safetensors model. Save it to your Catalog folder or the Hugging Face cache.");
         if (target.kind === "hf-cache" && !(mb.kind === "repo" && mb.upstream?.source === "huggingface")) throw new Error("Only safetensors models from Hugging Face go into the Hugging Face cache.");
         if (target.kind === "ollama") emit(await this.ollamaAdvice(requiredOllamaVersion(mb.kind, mb.files.filter((f) => f.mediaType === MEDIA_MODEL).length)));
         // Where it goes. For a repository the installer adds the repo's own folder name.
@@ -3946,7 +3946,7 @@ function ownListingDetail(m: SignedManifest): ModelDetail {
   return { entry, manifests: [m], seeders: [], torrents: [] };
 }
 
-/** Destinations as the page shows them: the Halo Catalog folder first, then the Hugging Face cache, Ollama, another folder. */
+/** Destinations as the page shows them: the Catalog folder first, then the Hugging Face cache, Ollama, another folder. */
 export function viewTargets(t: InstallTargetKind[]): GetTarget[] {
   const out: GetTarget[] = [];
   if (t.includes("folder")) out.push("halo");

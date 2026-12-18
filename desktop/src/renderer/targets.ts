@@ -4,7 +4,7 @@ import { api, ON_WINDOWS, shortPath } from "./ui.js";
 
 /** Where a download can go, in the order the pickers show them. */
 export const TARGET_LABELS: Record<GetTarget, string> = {
-  halo: "Halo Catalog folder",
+  halo: "Catalog folder",
   "hf-cache": "Hugging Face cache",
   ollama: "Ollama",
   folder: "Another folder…",
@@ -13,7 +13,7 @@ export const TARGET_LABELS: Record<GetTarget, string> = {
 export function targetHint(t: GetTarget, downloadDir: string | null): string {
   switch (t) {
     case "halo":
-      return `Saved in ${downloadDir ? shortPath(downloadDir) : "your Halo Catalog folder"}, in a folder of its own. It can be shared from there, and LM Studio, llama.cpp and other apps can open the files.`;
+      return `Saved in ${downloadDir ? shortPath(downloadDir) : "your Catalog folder"}, in a folder of its own. It can be shared from there, and LM Studio, llama.cpp and other apps can open the files.`;
     case "hf-cache":
       return ON_WINDOWS ? "Where transformers, vLLM and LM Studio look for Hugging Face models." : "Where transformers, MLX, vLLM and LM Studio look for Hugging Face models.";
     case "ollama":

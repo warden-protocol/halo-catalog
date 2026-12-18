@@ -1,4 +1,4 @@
-// One model in the Halo Catalog, laid out like a model repository page: a header, tabs for the
+// One model in the Catalog, laid out like a model repository page: a header, tabs for the
 // model card, files, publishers and chat template, and a "Use this model" panel on the side.
 import { DownloadControls } from "./Downloads.js";
 import { useEffect, useState } from "react";
@@ -113,7 +113,7 @@ export function ModelPage({
     <section className="screen screen-wide model-page" id="discover" data-page="model" data-files-id={item.filesId}>
       <div className="model-page-top">
         <button type="button" className="link small back-link" data-action="back" onClick={onBack}>
-          <Icon name="back" /> Halo Catalog
+          <Icon name="back" /> Catalog
         </button>
       </div>
       <header className="model-head">
@@ -247,7 +247,7 @@ export function ModelPage({
 
 // ── Use this model ──────────────────────────────────────────────────────────
 
-/** The Halo Catalog folder first; Ollama for GGUF and Ollama models; the Hugging Face cache for safetensors from Hugging Face. */
+/** The Catalog folder first; Ollama for GGUF and Ollama models; the Hugging Face cache for safetensors from Hugging Face. */
 function targetsFor(item: CatalogItem): GetTarget[] {
   if (item.format === "safetensors") return item.upstream?.startsWith("huggingface:") ? ["halo", "hf-cache", "folder"] : ["halo", "folder"];
   return ["halo", "ollama", "folder"];
@@ -410,7 +410,7 @@ function UsePanel({
           >
             {download?.phase === "error" ? (download.message === "Cancelled" ? "Resume" : "Try again") : `Download ${formatBytes(item.size)}`}
           </button>
-          {item.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
+          {item.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it in the Catalog.</span>}
           {!item.verified && item.trust.kind !== "revoked" && (
             <span className="small muted">
               Unverified: you'll be asked to confirm. Trust publishers in{" "}

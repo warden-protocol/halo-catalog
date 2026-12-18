@@ -86,5 +86,5 @@ export function viewDetail(v: ConfirmView): string {
 
 export function confirmText(req: SpendRequest): { message: string; detail: string; button: string; touchId: string; view: ConfirmView } {
   const view = confirmView(req);
-  return { message: plain(req.title, 160), detail: viewDetail(view), button: view.button, touchId: req.kind === "vouch" ? "sign a vouch with your Halo Catalog wallet" : "publish with your Halo Catalog wallet", view };
+  return { message: plain(req.title, 160), detail: viewDetail(view), button: view.button, touchId: req.kind === "vouch" ? "sign a vouch with your Catalog wallet" : "publish with your Catalog wallet", view };
 }

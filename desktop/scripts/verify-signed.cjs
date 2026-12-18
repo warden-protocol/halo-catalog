@@ -46,7 +46,7 @@ if (require.main !== module) return;
 const args = process.argv.slice(2);
 const fusesOnly = args.includes("--fuses-only");
 const named = args.filter((a) => !a.startsWith("--"));
-const apps = named.length ? named : ["out/mac-arm64", "out/mac"].map((dir) => `${dir}/Halo Catalog.app`);
+const apps = named.length ? named : ["out/mac-arm64", "out/mac"].map((dir) => `${dir}/Catalog.app`);
 
 let failed = false;
 (async () => {

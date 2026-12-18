@@ -20,7 +20,7 @@ export function FirstRun({
       <div className="firstrun-card">
         <img className="hero-mark" src="./assets/halo-mark.svg" alt="" />
         <div className="spectrum-rule hero-rule" aria-hidden="true" />
-        <h1>Welcome to Halo Catalog</h1>
+        <h1>Welcome to Catalog</h1>
         <p className="lead">
           Download open-weight models from Hugging Face, the Ollama library, ModelScope or other people, keep them in one place, and share the
           ones you have. Every download is checked file by file before it's saved. Running models is up to the app you like: LM Studio,
@@ -34,7 +34,7 @@ export function FirstRun({
             {ollama && (
               <div className="step-body">
                 <span>
-                  Downloads go to your Halo Catalog folder{downloadDir ? <>, <PathText path={downloadDir} />,</> : ""} and everything there can be shared.
+                  Downloads go to your Catalog folder{downloadDir ? <>, <PathText path={downloadDir} />,</> : ""} and everything there can be shared.
                   Add other folders, like LM Studio's or the Hugging Face cache, in Settings.
                 </span>
               </div>
@@ -46,7 +46,7 @@ export function FirstRun({
               <span>
                 {ollamaFound
                   ? `Found Ollama${ollama!.modelCount ? ` with ${ollama!.modelCount} model${ollama!.modelCount === 1 ? "" : "s"}` : ""}. Those can be shared too, and downloads can go straight into it.`
-                  : "You don't need Ollama. It's one way to run models; LM Studio, llama.cpp and others can open the files in your Halo Catalog folder."}
+                  : "You don't need Ollama. It's one way to run models; LM Studio, llama.cpp and others can open the files in your Catalog folder."}
                 {ollama && !ollamaFound && (
                   <>
                     {" "}

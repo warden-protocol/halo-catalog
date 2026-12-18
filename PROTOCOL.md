@@ -1,4 +1,4 @@
-# Halo Catalog protocol
+# Catalog protocol
 
 This is what an independent implementation needs: the data that goes on-chain, how it is hashed and signed, the off-chain messages between seeders and indexers, and how the files are turned into torrents. The code is the reference (`src/manifest.ts`, `src/protocol.ts`, `src/proof.ts`, `src/torrent.ts`, `src/indexer/`); where this document and the code disagree, the code is what runs and this document has a bug.
 

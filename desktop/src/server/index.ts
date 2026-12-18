@@ -18,7 +18,7 @@ import { Auth, SESSION_COOKIE, SESSION_IDLE_MS, sessionFromCookie } from "./auth
 import { PasswordVault } from "./vault.js";
 
 /**
- * Halo Catalog as a server: the same engine and the same screens as the Mac app, reached from a
+ * Catalog as a server: the same engine and the same screens as the Mac app, reached from a
  * browser. Made for a machine that stays on (a home server, a NAS, a container): it downloads
  * models into a folder and keeps sharing them.
  *
@@ -419,7 +419,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   });
   const port = (server.address() as { port: number }).port;
   const url = `http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${port}`;
-  log(`Halo Catalog ${VERSION}: web interface on port ${port}; models in ${config.modelsDir}; data in ${config.dataDir}`);
+  log(`Catalog ${VERSION}: web interface on port ${port}; models in ${config.modelsDir}; data in ${config.dataDir}`);
 
   return {
     url,

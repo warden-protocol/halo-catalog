@@ -3,7 +3,7 @@
   "version": "0.0.35",
   "license": "Apache-2.0",
   "private": true,
-  "description": "Halo Catalog: download, catalogue and share open-weight models peer-to-peer",
+  "description": "Catalog: download, catalogue and share open-weight models peer-to-peer",
   "main": "dist/main/index.mjs",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.renderer.json",
@@ -59,7 +59,7 @@
   },
   "build": {
     "appId": "org.warden.halo.models",
-    "productName": "Halo Catalog",
+    "productName": "Catalog",
     "directories": {
       "output": "out",
       "buildResources": "build"
@@ -116,7 +116,7 @@
       ]
     },
     "dmg": {
-      "title": "Halo Catalog ${version}",
+      "title": "Catalog ${version}",
       "writeUpdateInfo": false
     },
     "win": {
@@ -144,14 +144,14 @@
       "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Halo Catalog",
-      "uninstallDisplayName": "Halo Catalog",
+      "shortcutName": "Catalog",
+      "uninstallDisplayName": "Catalog",
       "deleteAppDataOnUninstall": false,
       "artifactName": "Halo-Catalog-${version}-win-${arch}-setup.${ext}"
     },
     "protocols": [
       {
-        "name": "Halo Catalog model link",
+        "name": "Catalog model link",
         "schemes": [
           "halo-catalog"
         ]

@@ -127,7 +127,7 @@ export function App() {
         <div className="brand">
           <img className="brand-mark" src="./assets/halo-mark.svg" alt="" />
           <div>
-            <div className="brand-name">Halo Catalog</div>
+            <div className="brand-name">Catalog</div>
             <div className="brand-sub">{version ? `v${version}` : ""}</div>
           </div>
         </div>

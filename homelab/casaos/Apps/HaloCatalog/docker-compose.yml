@@ -73,12 +73,12 @@ x-casaos:
     - https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@main/homelab/casaos/Apps/HaloCatalog/screenshot-2.png
     - https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@main/homelab/casaos/Apps/HaloCatalog/screenshot-3.png
   title:
-    en_US: Halo Catalog
+    en_US: Catalog
   tagline:
     en_US: Download open-weight AI models from people who have them
   description:
     en_US: |
-      Halo Catalog finds open-weight models in a public catalog on Base, downloads them over BitTorrent from people who already have them, checks every file against its published hash, and keeps sharing them from your server.
+      Catalog finds open-weight models in a public catalog on Base, downloads them over BitTorrent from people who already have them, checks every file against its published hash, and keeps sharing them from your server.
 
       Models from Hugging Face, Ollama, ModelScope, LM Studio and plain folders are all welcome. Anyone can publish a listing, and anyone can run an indexer.
 

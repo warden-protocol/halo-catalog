@@ -217,7 +217,7 @@ export async function installOllamaAsFiles(
   const messagesRaw = await text(MEDIA_MESSAGES);
 
   // The Modelfile is worked out before anything is moved: a value it can't hold safely stops the save with nothing written.
-  const lines = [`# ${ollamaName}, saved by Halo Catalog. To use it in Ollama: ollama create ${ollamaName} -f Modelfile`, `FROM ./${ggufs[0]!.fileName}`];
+  const lines = [`# ${ollamaName}, saved by Catalog. To use it in Ollama: ollama create ${ollamaName} -f Modelfile`, `FROM ./${ggufs[0]!.fileName}`];
   for (const g of ggufs.filter((x) => x.mediaType === MEDIA_PROJECTOR)) lines.push(`FROM ./${g.fileName}`);
   for (const g of ggufs.filter((x) => x.mediaType === MEDIA_ADAPTER)) lines.push(`ADAPTER ./${g.fileName}`);
   if (template !== null) lines.push(`TEMPLATE ${modelfileQuoted(template, "chat template")}`);

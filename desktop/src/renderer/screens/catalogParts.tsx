@@ -1,4 +1,4 @@
-// Pieces shared by the Halo Catalog list and a model's page.
+// Pieces shared by the Catalog list and a model's page.
 import { GATED_NOTE, LICENSE_TERMS_LABEL, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, UNOFFICIAL_ORG_NOTE, onChainText, standingLabel, type SourceStanding, type CatalogItem, type ChainTxView, type DownloadStatus, type MemoryFit, type ProofView, type TrustLevel } from "../../shared/api.js";
 import { useEffect, useState } from "react";
 import { api, CopyButton, formatBytes, shortAddress, SourceLogo, timeAgo, ThisDevice, thisDevice } from "../ui.js";

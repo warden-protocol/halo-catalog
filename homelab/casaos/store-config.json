@@ -5,7 +5,7 @@
     "en_US": "Halo"
   },
   "description": {
-    "en_US": "Halo Catalog and its indexer."
+    "en_US": "Catalog and its indexer."
   },
   "maintainer": "warden-protocol",
   "url": "https://github.com/warden-protocol/halo-catalog/tree/main/homelab/casaos"

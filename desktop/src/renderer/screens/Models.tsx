@@ -123,7 +123,7 @@ export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ol
             type="button"
             className="btn btn-ghost"
             data-action="verify-all"
-            title="Checks each model's files, by their contents, against the Halo Catalog, Hugging Face, ModelScope and the Ollama library. A match is not a safety review."
+            title="Checks each model's files, by their contents, against the Catalog, Hugging Face, ModelScope and the Ollama library. A match is not a safety review."
             disabled={models.every((m) => m.verifying)}
             onClick={() => verify(null)}
           >
@@ -142,7 +142,7 @@ export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ol
       {models === null && !error && <div className="loading">Reading your models…</div>}
       {models?.length === 0 && (
         <Empty title="No models yet">
-          Get one from Hugging Face, the Ollama library or ModelScope in Get a model, download one from the Halo Catalog, or add a
+          Get one from Hugging Face, the Ollama library or ModelScope in Get a model, download one from the Catalog, or add a
           folder with model files (such as LM Studio's or your Hugging Face cache) in Settings, and it will show up here.
         </Empty>
       )}
@@ -174,7 +174,7 @@ export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ol
                     </span>
                   )}
                   {m.inCatalog && (
-                    <span className="on-halo" data-in-catalog title="These exact files are listed in the Halo Catalog.">
+                    <span className="on-halo" data-in-catalog title="These exact files are listed in the Catalog.">
                       <HaloMark />
                       On Catalog
                     </span>
@@ -416,8 +416,8 @@ function VerifyLine({ m, onVerify }: { m: LocalModel; onVerify: () => void }) {
 /** What switching the toggle on does for this model, in one sentence. */
 function shareHint(m: LocalModel): string {
   if (m.notShareable) return `Can't be shared: ${m.notShareable}`;
-  if (m.inCatalog) return "Shares your copy with other people. These files are already in the Halo Catalog, so nothing is published and there is no fee.";
-  return "Shares this model with other people. It isn't in the Halo Catalog yet, so the first time it also publishes its listing on Base: one small fee, and it asks before sending.";
+  if (m.inCatalog) return "Shares your copy with other people. These files are already in the Catalog, so nothing is published and there is no fee.";
+  return "Shares this model with other people. It isn't in the Catalog yet, so the first time it also publishes its listing on Base: one small fee, and it asks before sending.";
 }
 
 /** Folded away by default: the fingerprints, the publish transaction and the notes of the last Verify. */
@@ -440,11 +440,11 @@ function RowDetails({ m }: { m: LocalModel }) {
         {prints && prints.more > 0 && <div className="muted">and {prints.more} more {prints.more === 1 ? "file" : "files"}</div>}
         {m.filesId && (
           <div data-files-id={m.filesId}>
-            <HashChip label="Files ID" value={m.filesId} title="One fingerprint for the whole set of files: the model's identity in the Halo Catalog." />
+            <HashChip label="Files ID" value={m.filesId} title="One fingerprint for the whole set of files: the model's identity in the Catalog." />
           </div>
         )}
         <ChainLine m={m} />
-        {v && v.listedAs.length > 0 && <div className="muted">In the Halo Catalog as {v.listedAs.join(", ")}.</div>}
+        {v && v.listedAs.length > 0 && <div className="muted">In the Catalog as {v.listedAs.join(", ")}.</div>}
         {notes.map((d, i) => (
           <div key={i} className="muted">
             {d}
@@ -517,7 +517,7 @@ function StatusLine({ m, onRetry }: { m: LocalModel; onRetry: () => void }) {
       return (
         <span className="err" data-share-retrying>
           Not sharing yet. {m.shareMessage ?? "Something went wrong."}{" "}
-          <span className="muted">Halo Catalog tries again by itself every few minutes.</span>{" "}
+          <span className="muted">Catalog tries again by itself every few minutes.</span>{" "}
           <button type="button" className="link" data-action="retry-share" onClick={onRetry}>
             Try now
           </button>

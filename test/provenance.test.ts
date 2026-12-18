@@ -160,7 +160,7 @@ test("inference: Hugging Face cache and LM Studio layouts suggest a repo, record
   const weights = ggufBytes({ arch: "llama", fileType: 15 });
   const other = ggufBytes({ arch: "llama", fileType: 7 });
 
-  // LM Studio / Halo Catalog folder: <folder>/<org>/<repo>/<file>.
+  // LM Studio / Catalog folder: <folder>/<org>/<repo>/<file>.
   const lms = await mkdtemp(join(tmpdir(), "halo-prov-lms-"));
   const dir = join(lms, "someone", "Model-GGUF");
   await mkdir(dir, { recursive: true });
