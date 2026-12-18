@@ -46,12 +46,12 @@ export function UpdateNotice() {
     <div className="update-notice" role="status" data-update={s.state} data-version={s.latest}>
       <span>
         {s.state === "ready"
-          ? `Halo Catalog ${s.latest} is ready to install.`
+          ? `Catalog ${s.latest} is ready to install.`
           : s.state === "downloading"
-            ? `Halo Catalog ${s.latest} is downloading…`
+            ? `Catalog ${s.latest} is downloading…`
             : ON_SERVER
-              ? `Halo Catalog ${s.latest} is available (this is ${s.current}). Load or pull the new image and start the container again with the same volumes; your wallet and models stay.`
-              : `Halo Catalog ${s.latest} is available (this is ${s.current}).`}
+              ? `Catalog ${s.latest} is available (this is ${s.current}). Load or pull the new image and start the container again with the same volumes; your wallet and models stay.`
+              : `Catalog ${s.latest} is available (this is ${s.current}).`}
         {error ? ` ${error}` : ""}
       </span>
       <span className="update-actions">

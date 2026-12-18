@@ -268,7 +268,7 @@ export interface ModelRemovalView {
  * What "Verify" found for a local model, from its files' SHA-256 fingerprints alone (never its name):
  * "source": every file is identical to a named source (Hugging Face, ModelScope, the Ollama library).
  * "trusted": no source confirmed, but an address you trust published these exact files.
- * "listed": these exact files are in the Halo Catalog, and nothing confirms where they come from.
+ * "listed": these exact files are in the Catalog, and nothing confirms where they come from.
  * "revoked": every listing of these files was withdrawn by its publisher.
  * "unknown": not in the catalog and not found at any source that was tried.
  * "error": the check couldn't run (the headline says why).
@@ -281,7 +281,7 @@ export interface VerifyView {
   officialOrg: boolean;
   /** With "source": original, variant or unofficial. */
   standing?: SourceStanding | null;
-  /** Names these exact files are published under in the Halo Catalog (newest first, a few). */
+  /** Names these exact files are published under in the Catalog (newest first, a few). */
   listedAs: string[];
   /** The name here differs from the name at the source or in the catalog: what it is called there. */
   realName: string | null;
@@ -685,7 +685,7 @@ export interface HfDownloadRequest {
 // ── Get a model ─────────────────────────────────────────────────────────────
 
 export type GetSource = "huggingface" | "ollama" | "modelscope" | "url";
-/** Where a download goes: the Halo Catalog download folder (default), the Hugging Face cache, Ollama, or another folder (picked in the main process). */
+/** Where a download goes: the Catalog download folder (default), the Hugging Face cache, Ollama, or another folder (picked in the main process). */
 export type GetTarget = "halo" | "hf-cache" | "ollama" | "folder";
 
 export interface HfSearchRequest {
@@ -957,7 +957,7 @@ export interface HaloModelsApi {
   setShare(req: ShareRequest): Promise<LocalModel[]>;
   catalog(query: string): Promise<CatalogResult>;
   /**
-   * Download from peers (or the upstream) to `target`: the Halo Catalog folder, the Hugging Face
+   * Download from peers (or the upstream) to `target`: the Catalog folder, the Hugging Face
    * cache (safetensors from Hugging Face), Ollama, or another folder (the main process asks which).
    * An unverified model needs allowUnverified (after the user confirmed).
    */
@@ -975,7 +975,7 @@ export interface HaloModelsApi {
   /** Check where a local model's files come from. */
   findSource(modelId: string): Promise<SourceView>;
   /**
-   * Verify local models against the Halo Catalog and the sources they could come from: one model,
+   * Verify local models against the Catalog and the sources they could come from: one model,
    * or every model (null). Returns at once; progress and results arrive with the models list.
    */
   verifyModels(modelId: string | null): Promise<LocalModel[]>;

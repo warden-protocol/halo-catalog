@@ -18,7 +18,7 @@ const OpenModelContext = createContext<((filesId: string) => void) | null>(null)
 type Origin = GetSource | "halo";
 
 const SOURCES: Array<{ id: Origin; label: string }> = [
-  { id: "halo", label: "Halo Catalog" },
+  { id: "halo", label: "Catalog" },
   { id: "huggingface", label: "Hugging Face" },
   { id: "ollama", label: "Ollama library" },
   { id: "modelscope", label: "ModelScope" },
@@ -66,7 +66,7 @@ export function GetModelScreen({ onOpenSettings, onSetupAuto, onOpenModel }: { o
         <div>
           <h2>Get a model</h2>
           <p className="sub">
-            Download a model from the Halo Catalog, peer to peer, or straight from where it's published. Every file is checked against its
+            Download a model from the Catalog, peer to peer, or straight from where it's published. Every file is checked against its
             fingerprint before it's saved, and you can share it afterwards.
           </p>
         </div>
@@ -120,7 +120,7 @@ export function GetModelScreen({ onOpenSettings, onSetupAuto, onOpenModel }: { o
   );
 }
 
-// ── Halo Catalog: models other people share, downloaded peer to peer ──────────
+// ── Catalog: models other people share, downloaded peer to peer ──────────
 
 /**
  * The same listings as the Catalog section, with the same marks and warnings, found from here.
@@ -164,8 +164,8 @@ function CatalogFinder({ downloads, onOpenModel, onOpenSettings }: { downloads: 
           type="search"
           value={query}
           className="search"
-          placeholder="Search the Halo Catalog"
-          aria-label="Search the Halo Catalog"
+          placeholder="Search the Catalog"
+          aria-label="Search the Catalog"
           spellCheck={false}
           autoFocus
           id="halo-search"
@@ -415,7 +415,7 @@ function paramsLabel(n: number): string {
 function sizeTitle(item: HfSearchItem): string {
   const what = item.sizeBasis === "q4" ? "Estimated size of the usual Q4_K_M file; smaller and larger versions are offered when you open it." : "Size of the model's weights.";
   const fit =
-    item.fit === "fits" ? `Fits in ${thisDevice}'s memory.` : item.fit === "tight" ? `Will barely fit in ${thisDevice}'s memory.` : item.fit === "too-big" ? `Too big to run on ${thisDevice}. You can still download it and share it on Halo Catalog.` : "";
+    item.fit === "fits" ? `Fits in ${thisDevice}'s memory.` : item.fit === "tight" ? `Will barely fit in ${thisDevice}'s memory.` : item.fit === "too-big" ? `Too big to run on ${thisDevice}. You can still download it and share it in the Catalog.` : "";
   return `${what} ${fit}`.trim();
 }
 
@@ -462,7 +462,7 @@ function ResultRow({ item, onHalo, active, busy, onHover, onOpen }: { item: HfSe
           {/* A look-alike account has its own warning below; "Unofficial" next to it would only repeat it. */}
           {!(item.lookalikeOf && item.standing.kind === "unofficial") && <StandingBadge standing={item.standing} />}
           {onHalo && (
-            <span className={allListed ? "on-halo on-halo-all" : "on-halo"} data-on-halo-repo={item.id} data-all={allListed ? "true" : undefined} title={`In the Halo Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
+            <span className={allListed ? "on-halo on-halo-all" : "on-halo"} data-on-halo-repo={item.id} data-all={allListed ? "true" : undefined} title={`In the Catalog as ${onHalo.names.join(", ")}${onHalo.listings > onHalo.names.length ? " and more" : ""}. Open it to see which sizes.`}>
               <HaloMark />
               On Catalog ·{" "}
               {allListed
@@ -663,8 +663,8 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
       {listed && checked > 0 && (
         <p className="small muted" data-on-halo-count={count}>
           {count === 0
-            ? "None of these sizes is in the Halo Catalog yet."
-            : `${count} of these ${checked} sizes ${count === 1 ? "is" : "are"} already in the Halo Catalog, marked below. The rest aren't there yet.`}
+            ? "None of these sizes is in the Catalog yet."
+            : `${count} of these ${checked} sizes ${count === 1 ? "is" : "are"} already in the Catalog, marked below. The rest aren't there yet.`}
         </p>
       )}
       <div className="variants" role="radiogroup" aria-label="Size">
@@ -685,7 +685,7 @@ function VariantPicker({ listing, options, downloads }: { listing: SourceListing
                 {o.recommended && !o.unavailable && <span className="badge badge-recommended">Recommended</span>}
                 {o.installed && <span className="pill pill-teal">In Ollama</span>}
                 {listed?.[o.id]?.state === "listed" && (
-                  <span className="on-halo" data-on-halo-option={o.id} title={listed[o.id]!.name ? `In the Halo Catalog as ${listed[o.id]!.name}` : "In the Halo Catalog"}>
+                  <span className="on-halo" data-on-halo-option={o.id} title={listed[o.id]!.name ? `In the Catalog as ${listed[o.id]!.name}` : "In the Catalog"}>
                     <HaloMark />
                     On Catalog
                   </span>
@@ -735,7 +735,7 @@ function OnHalo({ listing, option }: { listing: SourceListingView; option: GetOp
 }
 
 function OptionCard({ listing, option, download, embedded }: { listing: SourceListingView; option: GetOptionView; download?: DownloadStatus; embedded?: boolean }) {
-  // The last destination used for this kind of download, when it's offered here; else the Halo Catalog folder.
+  // The last destination used for this kind of download, when it's offered here; else the Catalog folder.
   const memoryKey = option.kind === "file" ? `file-${/safetensors$/i.test(option.label) ? "safetensors" : "gguf"}` : option.kind;
   const [target, setTarget] = useState<GetTarget>(() => rememberedTarget(memoryKey, option.targets));
   const [error, setError] = useState<string | null>(null);
@@ -834,7 +834,7 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
             <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
               {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
             </button>
-            {option.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it on Halo Catalog.</span>}
+            {option.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it in the Catalog.</span>}
           </div>
         )
       )}

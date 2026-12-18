@@ -1,6 +1,6 @@
 # systemd unit for a catalog indexer. See INSTALL.txt.
 [Unit]
-Description=Halo Catalog indexer
+Description=Catalog indexer
 After=network-online.target
 Wants=network-online.target
 

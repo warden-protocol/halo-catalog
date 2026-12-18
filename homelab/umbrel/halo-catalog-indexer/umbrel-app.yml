@@ -10,18 +10,18 @@ environment:
     note: >-
       A Base JSON-RPC endpoint. It must serve old logs, since the indexer reads the registry from its first block.
 category: ai
-name: Halo Catalog Indexer
+name: Catalog Indexer
 version: "0.0.35"
-tagline: Run your own copy of the Halo Catalog
+tagline: Run your own copy of the Catalog
 icon: https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@main/homelab/umbrel/assets/icon.svg
 description: >-
-  An indexer reads the Halo Catalog registry on Base, checks every signature, and serves the catalog: a page anyone can browse and the API the Halo Catalog apps use.
+  An indexer reads the Catalog registry on Base, checks every signature, and serves the catalog: a page anyone can browse and the API the Catalog apps use.
 
 
   Every indexer rebuilds the same catalog from the chain, so yours doesn't depend on anyone else's. The first sync takes a few minutes.
 
 
-  To use it from Halo Catalog on this Umbrel, add http://halo-catalog-indexer_server_1:8790 as an indexer in its Settings.
+  To use it from Catalog on this Umbrel, add http://halo-catalog-indexer_server_1:8790 as an indexer in its Settings.
 
 
   Early software.

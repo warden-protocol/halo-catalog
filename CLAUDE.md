@@ -1,4 +1,4 @@
-# Working on Halo Catalog
+# Working on Catalog
 
 Instructions for coding agents. The README says what the project is and how it works; this file says how to work in it.
 
@@ -47,7 +47,7 @@ The indexers and trusted publishers a release ships with come from `known/*.json
 
 1. Merge what goes in, run every check above on `main`.
 2. `cd desktop && npm version <x.y.z> --no-git-tag-version`, commit as "Version x.y.z", push `main`.
-3. **Mac app** (signed and notarized): delete the previous version's files from `desktop/out` by name first (the notarize step handles every `.dmg` it finds there), then `npm run package:mac`. Verify with `spctl -a -vv -t exec "out/mac-arm64/Halo Catalog.app"` and `xcrun stapler validate out/Halo-Catalog-<v>-mac-arm64.dmg`.
+3. **Mac app** (signed and notarized): delete the previous version's files from `desktop/out` by name first (the notarize step handles every `.dmg` it finds there), then `npm run package:mac`. Verify with `spctl -a -vv -t exec "out/mac-arm64/Catalog.app"` and `xcrun stapler validate out/Halo-Catalog-<v>-mac-arm64.dmg`.
 4. **Docker images**, once per architecture (`amd64`, `arm64`):
    ```sh
    docker build --platform linux/<arch> -f Dockerfile \

@@ -45,20 +45,20 @@ function png(size, pixel) {
 }
 const clamp = (v) => Math.max(0, Math.min(1, v));
 
-// The Halo mark (src/renderer/assets/halo-mark.svg), in its own 200-unit grid: five stepped
+// The Catalog mark (src/renderer/assets/halo-mark.svg), in its own 200-unit grid: five stepped
 // columns of colour bands under a dark sky, clipped to a circle. Each band starts a fixed
 // distance below its column's top, so the columns read as one arch in nine layers.
 const MARK_TOPS = [89, 78, 68, 78, 89];
 const MARK_BANDS = [
   [0, [0xff, 0xff, 0xff]],
-  [9, [0xff, 0xe5, 0x97]],
-  [24.375, [0xff, 0xb4, 0x67]],
-  [39.75, [0xff, 0x76, 0x65]],
-  [55.125, [0xe3, 0x56, 0x96]],
-  [70.5, [0xa1, 0x59, 0xcf]],
-  [85.875, [0x69, 0x57, 0xdd]],
-  [101.25, [0x42, 0x7c, 0xf1]],
-  [116.625, [0x48, 0xb5, 0xed]],
+  [9, [0xdf, 0xf3, 0xff]],
+  [24.375, [0xa8, 0xe1, 0xfa]],
+  [39.75, [0x6d, 0xcf, 0xf5]],
+  [55.125, [0x24, 0xbd, 0xeb]],
+  [70.5, [0x08, 0x9d, 0xe9]],
+  [85.875, [0x18, 0x6f, 0xf0]],
+  [101.25, [0x1b, 0x54, 0xd2]],
+  [116.625, [0x1a, 0x3f, 0xa8]],
 ];
 const SKY = [0x08, 0x09, 0x0f];
 

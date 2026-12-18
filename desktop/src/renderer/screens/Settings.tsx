@@ -170,7 +170,7 @@ export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInf
           {!ON_SERVER && (
             <label className="check">
               <input type="checkbox" checked={form.startAtLogin} onChange={(e) => set({ startAtLogin: e.target.checked })} name="startAtLogin" />
-              <span>Start Halo Catalog when I log in (it opens in {trayName})</span>
+              <span>Start Catalog when I log in (it opens in {trayName})</span>
             </label>
           )}
         </fieldset>
@@ -303,7 +303,7 @@ export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInf
           {NO_WARRANTY_NOTE}
         </p>
         <p className="small muted">
-          Halo Catalog uses the Base network. Listings you publish are public and permanent, and people you share with can see your IP address. Licences shown are each publisher's own
+          Catalog uses the Base network. Listings you publish are public and permanent, and people you share with can see your IP address. Licences shown are each publisher's own
           statement. "Matches source" means: {MATCH_NOTE.charAt(0).toLowerCase() + MATCH_NOTE.slice(1)}
         </p>
       </fieldset>
@@ -395,7 +395,7 @@ function FoldersSection({
       <ul className="list compact" data-testid="folder-list">
         <li className="row" data-folder="downloads">
           <div className="row-main">
-            <div className="row-title">Halo Catalog downloads</div>
+            <div className="row-title">Catalog downloads</div>
             <div className="row-sub small muted">
               <PathText path={downloadDir} /> · change it under Download folder
             </div>
@@ -462,7 +462,7 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
                 <div className="row-title">
                   {t.label || "No name"}
                   {t.builtIn && (
-                    <span className="pill" title="Comes with this build of Halo Catalog. You can remove it.">
+                    <span className="pill" title="Comes with this build of Catalog. You can remove it.">
                       Built in
                     </span>
                   )}
@@ -668,7 +668,7 @@ function ReplaceWallet() {
 
 type UpdateMode = "auto" | "tell" | "off";
 
-/** How Halo Catalog hears about a newer version, and a look on request. The choice is saved with the rest of the form. */
+/** How Catalog hears about a newer version, and a look on request. The choice is saved with the rest of the form. */
 function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: UpdateMode) => void }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -720,7 +720,7 @@ function UpdatesSection({ mode, onMode }: { mode: UpdateMode; onMode: (m: Update
       <div className="update-check small" data-update-state={status?.state}>
         <span className="muted">
           {status?.current ? `This is version ${status.current}. ` : ""}
-          {found ?? (mode === "off" ? "Halo Catalog isn't looking for updates." : "Not checked yet.")}
+          {found ?? (mode === "off" ? "Catalog isn't looking for updates." : "Not checked yet.")}
           {status?.checkedAt ? ` Checked ${new Date(status.checkedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.` : ""}
         </span>
         {status?.state === "ready" ? (

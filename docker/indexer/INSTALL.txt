@@ -1,4 +1,4 @@
-Halo Catalog indexer for Linux
+Catalog indexer for Linux
 ==============================
 
 This folder holds the indexer and the Node that runs it. It needs a 64-bit Linux with glibc 2.28

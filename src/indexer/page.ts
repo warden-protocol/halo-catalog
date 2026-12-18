@@ -21,7 +21,7 @@ import { LOOKALIKE_PAGE_JS } from "./lookalike-page.js";
  * The page makes no third-party requests: no web fonts, no analytics, nothing but this origin.
  */
 
-const LOGO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSIwIDAgMjAwIDIwMCI+CiAgPHRpdGxlPkhhbG88L3RpdGxlPgogIDxkZWZzPjxjbGlwUGF0aCBpZD0iZGlzYyI+PGNpcmNsZSBjeD0iMTAwIiBjeT0iMTAwIiByPSIxMDAiLz48L2NsaXBQYXRoPjwvZGVmcz4KICA8ZyBjbGlwLXBhdGg9InVybCgjZGlzYykiPgogICAgPHBhdGggZmlsbD0iIzA4MDkwZiIgZD0iTTAgMEgyMDBWMjAwSDBaIi8+CiAgICA8cGF0aCBmaWxsPSIjZmZmIiBkPSJNMCAyMDBWODlINDAuMFY3OEg4MC4wVjY4SDEyMC4wVjc4SDE2MC4wVjg5SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiNmZmU1OTciIGQ9Ik0wIDIwMFY5OC4wSDQwLjBWODcuMEg4MC4wVjc3LjBIMTIwLjBWODcuMEgxNjAuMFY5OC4wSDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiNmZmI0NjciIGQ9Ik0wIDIwMFYxMTMuMzc1SDQwLjBWMTAyLjM3NUg4MC4wVjkyLjM3NUgxMjAuMFYxMDIuMzc1SDE2MC4wVjExMy4zNzVIMjAwLjBWMjAwWiIvPgogICAgPHBhdGggZmlsbD0iI2ZmNzY2NSIgZD0iTTAgMjAwVjEyOC43NUg0MC4wVjExNy43NUg4MC4wVjEwNy43NUgxMjAuMFYxMTcuNzVIMTYwLjBWMTI4Ljc1SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiNlMzU2OTYiIGQ9Ik0wIDIwMFYxNDQuMTI1SDQwLjBWMTMzLjEyNUg4MC4wVjEyMy4xMjVIMTIwLjBWMTMzLjEyNUgxNjAuMFYxNDQuMTI1SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiNhMTU5Y2YiIGQ9Ik0wIDIwMFYxNTkuNUg0MC4wVjE0OC41SDgwLjBWMTM4LjVIMTIwLjBWMTQ4LjVIMTYwLjBWMTU5LjVIMjAwLjBWMjAwWiIvPgogICAgPHBhdGggZmlsbD0iIzY5NTdkZCIgZD0iTTAgMjAwVjE3NC44NzVINDAuMFYxNjMuODc1SDgwLjBWMTUzLjg3NUgxMjAuMFYxNjMuODc1SDE2MC4wVjE3NC44NzVIMjAwLjBWMjAwWiIvPgogICAgPHBhdGggZmlsbD0iIzQyN2NmMSIgZD0iTTAgMjAwVjE5MC4yNUg0MC4wVjE3OS4yNUg4MC4wVjE2OS4yNUgxMjAuMFYxNzkuMjVIMTYwLjBWMTkwLjI1SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiM0OGI1ZWQiIGQ9Ik0wIDIwMFYyMDUuNjI1SDQwLjBWMTk0LjYyNUg4MC4wVjE4NC42MjVIMTIwLjBWMTk0LjYyNUgxNjAuMFYyMDUuNjI1SDIwMC4wVjIwMFoiLz4KICA8L2c+Cjwvc3ZnPgo=";
+const LOGO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSIwIDAgMjAwIDIwMCI+CiAgPHRpdGxlPkNhdGFsb2c8L3RpdGxlPgogIDxkZWZzPjxjbGlwUGF0aCBpZD0iZGlzYyI+PGNpcmNsZSBjeD0iMTAwIiBjeT0iMTAwIiByPSIxMDAiLz48L2NsaXBQYXRoPjwvZGVmcz4KICA8ZyBjbGlwLXBhdGg9InVybCgjZGlzYykiPgogICAgPHBhdGggZmlsbD0iIzA4MDkwZiIgZD0iTTAgMEgyMDBWMjAwSDBaIi8+CiAgICA8cGF0aCBmaWxsPSIjZmZmIiBkPSJNMCAyMDBWODlINDAuMFY3OEg4MC4wVjY4SDEyMC4wVjc4SDE2MC4wVjg5SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiNkZmYzZmYiIGQ9Ik0wIDIwMFY5OC4wSDQwLjBWODcuMEg4MC4wVjc3LjBIMTIwLjBWODcuMEgxNjAuMFY5OC4wSDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiNhOGUxZmEiIGQ9Ik0wIDIwMFYxMTMuMzc1SDQwLjBWMTAyLjM3NUg4MC4wVjkyLjM3NUgxMjAuMFYxMDIuMzc1SDE2MC4wVjExMy4zNzVIMjAwLjBWMjAwWiIvPgogICAgPHBhdGggZmlsbD0iIzZkY2ZmNSIgZD0iTTAgMjAwVjEyOC43NUg0MC4wVjExNy43NUg4MC4wVjEwNy43NUgxMjAuMFYxMTcuNzVIMTYwLjBWMTI4Ljc1SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiMyNGJkZWIiIGQ9Ik0wIDIwMFYxNDQuMTI1SDQwLjBWMTMzLjEyNUg4MC4wVjEyMy4xMjVIMTIwLjBWMTMzLjEyNUgxNjAuMFYxNDQuMTI1SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiMwODlkZTkiIGQ9Ik0wIDIwMFYxNTkuNUg0MC4wVjE0OC41SDgwLjBWMTM4LjVIMTIwLjBWMTQ4LjVIMTYwLjBWMTU5LjVIMjAwLjBWMjAwWiIvPgogICAgPHBhdGggZmlsbD0iIzE4NmZmMCIgZD0iTTAgMjAwVjE3NC44NzVINDAuMFYxNjMuODc1SDgwLjBWMTUzLjg3NUgxMjAuMFYxNjMuODc1SDE2MC4wVjE3NC44NzVIMjAwLjBWMjAwWiIvPgogICAgPHBhdGggZmlsbD0iIzFiNTRkMiIgZD0iTTAgMjAwVjE5MC4yNUg0MC4wVjE3OS4yNUg4MC4wVjE2OS4yNUgxMjAuMFYxNzkuMjVIMTYwLjBWMTkwLjI1SDIwMC4wVjIwMFoiLz4KICAgIDxwYXRoIGZpbGw9IiMxYTNmYTgiIGQ9Ik0wIDIwMFYyMDUuNjI1SDQwLjBWMTk0LjYyNUg4MC4wVjE4NC42MjVIMTIwLjBWMTk0LjYyNUgxNjAuMFYyMDUuNjI1SDIwMC4wVjIwMFoiLz4KICA8L2c+Cjwvc3ZnPg==";
 
 const STYLE = String.raw`
 :root{
@@ -596,7 +596,7 @@ function licenceTextNode(e) {
 function seedTotal(e) { return (e.seeders || 0) + (e.publicSeeders || 0); }
 function seedTitle(e) {
   const pub = e.publicSeeders || 0;
-  return (e.seeders || 0) + " in Halo Catalog" + (typeof e.publicSeeders === "number" ? " · " + pub + " other BitTorrent " + (pub === 1 ? "client" : "clients") : "") + ". Each served a random piece in the last 30 minutes.";
+  return (e.seeders || 0) + " in Catalog" + (typeof e.publicSeeders === "number" ? " · " + pub + " other BitTorrent " + (pub === 1 ? "client" : "clients") : "") + ". Each served a random piece in the last 30 minutes.";
 }
 function stat(k, v, cls, title) { return h("div", { class: "stat" }, h("span", { class: "k", text: k }), h("span", { class: "v" + (cls ? " " + cls : ""), text: v, title: title || null })); }
 /** The registry contract, linked to its Basescan page when the chain has one (plain text otherwise). */
@@ -618,7 +618,7 @@ function renderStats() {
     stat("Fingerprint", hl.fingerprint ? short(hl.fingerprint, 8, 4) : "n/a", "", hl.fingerprint || ""),
     stat("Models", cat ? String(cat.filter((e) => !e.revoked).length) : "…"),
     typeof hl.seedersOnline === "number"
-      ? stat("Seeders online", String(hl.seedersOnline + (hl.publicSeedersOnline || 0)), "", hl.seedersOnline + " in Halo Catalog" + (typeof hl.publicSeedersOnline === "number" ? " · " + hl.publicSeedersOnline + " other BitTorrent clients (by network)" : ""))
+      ? stat("Seeders online", String(hl.seedersOnline + (hl.publicSeedersOnline || 0)), "", hl.seedersOnline + " in Catalog" + (typeof hl.publicSeedersOnline === "number" ? " · " + hl.publicSeedersOnline + " other BitTorrent clients (by network)" : ""))
       : stat("Seeders online", cat ? String(cat.filter((e) => seedTotal(e) > 0).length) + " models seeded" : "…"),
     registryStat(hl),
   );
@@ -725,7 +725,7 @@ function segmented(label, options, current, onPick, attrs) {
   return el;
 }
 function renderList() {
-  document.title = "Halo Catalog";
+  document.title = "Catalog";
   clear($app);
   const changed = () => { writeQuery(); paintRows(); };
   const search = h("input", { class: "search", type: "search", placeholder: "Search models, licences, publishers, filesId…", value: state.q, "aria-label": "Search models", autocomplete: "off", spellcheck: "false" });
@@ -873,7 +873,7 @@ async function renderModel(filesId) {
   const up = upstreamFor(d, named);
   const link = upstreamLink(up);
   const served = new Set(d.torrents || []);
-  document.title = e.name + " · Halo Catalog";
+  document.title = e.name + " · Catalog";
 
   const info = describe(e);
   const top = h("div", null,
@@ -955,10 +955,10 @@ async function renderModel(filesId) {
   const getCard = card("Get it", { cls: "c-get", sub: null }, h("div", { class: "body get" },
     h("p", null, "Halo hosts no model files. Peers who already have this model send it to you, or it comes straight from the source its listing names; every file is checked against the signed SHA-256 before it is installed. The file list offers a magnet link and a .torrent file for any torrent client."),
     info.notes.some((n) => n.text.indexOf(GATED_NOTE) === 0) ? h("p", { class: "small-note", text: GATED_NOTE + ". Peers may still send you the files; the terms are the source's." }) : null,
-    h("div", { class: "step", text: "Halo Catalog app" }),
-    h("a", { class: "btn-get btn-open", href: "halo-catalog://model/" + e.filesId }, "Open in Halo Catalog"),
+    h("div", { class: "step", text: "Catalog app" }),
+    h("a", { class: "btn-get btn-open", href: "halo-catalog://model/" + e.filesId }, "Open in Catalog"),
     h("p", { class: "small-note" }, "Opens this model in the app, ready to download. Don't have it yet? ",
-      h("a", { href: "https://github.com/warden-protocol/halo-catalog", rel: "noopener noreferrer", target: "_blank" }, "Get the Halo Catalog app"), "."),
+      h("a", { href: "https://github.com/warden-protocol/halo-catalog", rel: "noopener noreferrer", target: "_blank" }, "Get the Catalog app"), "."),
     h("div", { class: "step", text: "Command line" }),
     h("div", { class: "cmd" }, h("code", { text: pullCmd.replace(" --indexer ", "\n--indexer ") }), copyButton(pullCmd, "command")),
     e.revoked ? h("p", { class: "err" }, "Every manifest for these files was revoked by its publisher. Clients warn before installing it.") : null,
@@ -989,7 +989,7 @@ async function renderModel(filesId) {
     : [];
   const seedCard = card("Seeders", { cls: "c-seed", sub: null },
     seeders.length || pub ? h("div", { class: "body" }, h("dl", { class: "kv" },
-      h("dt", { title: "Passed a piece check in the last 30 minutes" }, "Halo Catalog"), h("dd", { class: fresh ? "seeded" : "", text: String(fresh), title: seeders.length + (seeders.length === 1 ? " endpoint" : " endpoints") + " proven to belong to their seeder" }),
+      h("dt", { title: "Passed a piece check in the last 30 minutes" }, "Catalog"), h("dd", { class: fresh ? "seeded" : "", text: String(fresh), title: seeders.length + (seeders.length === 1 ? " endpoint" : " endpoints") + " proven to belong to their seeder" }),
       ...pubRow,
     ))
     : h("div", { class: "body muted" }, "No seeders right now. Clients can still fetch from the named source, or from peers found over the DHT."));
@@ -1055,21 +1055,21 @@ const HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<meta name="description" content="Halo Catalog: an open, on-chain catalog of open-weight AI models, shared peer to peer and checked byte for byte.">
+<meta name="description" content="Catalog: an open, on-chain catalog of open-weight AI models, shared peer to peer and checked byte for byte.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Halo Catalog</title>
+<title>Catalog</title>
 <link rel="icon" href="${LOGO}">
 <style>${STYLE}</style>
 </head>
 <body>
 <div class="ruler" aria-hidden="true"></div>
 <header class="top"><div class="wrap">
-<div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Halo Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
+<div class="brand"><a href="/" id="home" class="home"><img src="${LOGO}" alt="" width="40" height="40"><span><h1>Catalog</h1><span class="subtitle" id="subtitle">Indexer on Base</span></span></a></div>
 <section class="intro" aria-labelledby="intro-title">
 <h2 id="intro-title">An open catalog of open-weight models, kept by the people who use them</h2>
 <p class="lede">Open-weight AI models, recorded on Base and shared peer to peer. A listing can't be quietly removed, and every file can be checked byte for byte.</p>
 <div class="cta">
-<a class="btn-get" href="https://github.com/warden-protocol/halo-catalog" rel="noopener noreferrer" target="_blank">Get the Halo Catalog app</a>
+<a class="btn-get" href="https://github.com/warden-protocol/halo-catalog" rel="noopener noreferrer" target="_blank">Get the Catalog app</a>
 <span class="cta-note">macOS app, and a Docker image for Linux servers. Linux and Windows apps are planned.</span>
 </div>
 <details class="how">
@@ -1077,7 +1077,7 @@ const HTML = `<!doctype html>
 <ul class="pillars">
 <li><b>Hard to take down.</b> The listings live on-chain: no company can delete one or switch the catalog off. Rebuilding the catalog from Base needs an RPC that serves its history, or a snapshot from another indexer. The files themselves stay available only while someone seeds them or the source a listing names is online.</li>
 <li><b>Checked, not trusted.</b> Every file is matched against its publisher's signed fingerprint, and, when a listing names a source on Hugging Face, ModelScope or the Ollama library, against that source. A match means identical to the named source. It is not a safety review.</li>
-<li><b>Shared by its users.</b> Download models from the popular repositories with the Halo Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
+<li><b>Shared by its users.</b> Download models from the popular repositories with the Catalog app and keep seeding them, so others can download them from you. This page also gives a magnet link and a .torrent file for every file, for any torrent client.</li>
 </ul>
 <p class="about-indexer">Anyone can run an indexer; this is one. It reads the catalog from Base, checks signatures and the sources listings name, and lists what it finds. It hosts no model files: it provides magnet links and .torrent files, and downloads come from other people's apps or straight from the named source.</p>
 </details>
@@ -1085,7 +1085,7 @@ const HTML = `<!doctype html>
 <div class="stats" id="stats" aria-live="polite"></div>
 </div></header>
 <main><div class="wrap" id="app"><noscript><p class="note">This page needs JavaScript to list the catalog. The same data is plain JSON at <a href="/catalog">/catalog</a>.</p></noscript></div></main>
-<footer><div class="wrap"><span>Halo Catalog indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span><span class="warranty">${NO_WARRANTY_NOTE} Licences shown are each publisher's own statement.</span></div></footer>
+<footer><div class="wrap"><span>Catalog indexer</span><span>JSON API: /health · /catalog · /models/&lt;filesId&gt;</span><span>Every client re-verifies manifests and file hashes itself.</span><span class="warranty">${NO_WARRANTY_NOTE} Licences shown are each publisher's own statement.</span></div></footer>
 <script>${SCRIPT}</script>
 </body>
 </html>

@@ -94,7 +94,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const indexerUrl = `http://127.0.0.1:${server.address().port}`;
 
 process.env.HALO_MODELS_USER_DATA = join(work, "profile");
-const downloadDir = join(work, "Halo Catalog");
+const downloadDir = join(work, "Catalog");
 process.env.HALO_MODELS_DOWNLOAD_DIR = downloadDir; // never ~/Halo/Catalog from a test
 process.env.OLLAMA_MODELS = modelsRoot;
 process.env.OLLAMA_HOST = "127.0.0.1:1"; // nothing listens: "Ollama not running" is fine
@@ -174,7 +174,7 @@ async function shot(wc, name) {
   (await import("node:fs")).writeFileSync(join(process.env.SMOKE_SHOT_DIR, name), img.toPNG());
 }
 
-/** The Halo Catalog: list, filters, a model page with its tabs and download panel, and back. */
+/** The Catalog: list, filters, a model page with its tabs and download panel, and back. */
 async function catalogScreens(wc, js) {
   const wallet0 = walletAddress;
   const remote = `[data-files-id="${remoteId}"]`;
@@ -239,9 +239,9 @@ async function catalogScreens(wc, js) {
   // The publisher's address opens its Basescan page.
   assert.match(await js("document.querySelector('.model-head .address-link [data-action=open-explorer]')?.dataset.href ?? ''"), /^https:\/\/basescan\.org\/address\/0x[0-9a-fA-F]{40}$/);
   assert.equal(await count(js, "[data-panel=use] [data-action=download]"), 1);
-  assert.deepEqual(await js("[...document.querySelectorAll('[data-panel=use] [data-target]')].map((b) => b.dataset.target)"), ["halo", "ollama", "folder"], "the Halo Catalog folder first; Ollama is optional");
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-panel=use] [data-target]')].map((b) => b.dataset.target)"), ["halo", "ollama", "folder"], "the Catalog folder first; Ollama is optional");
   assert.equal(await js("document.querySelector('[data-panel=use] [data-target][aria-checked=true]').dataset.target"), "halo");
-  assert.match(await text(js, "[data-panel=use] .destination small"), /Halo Catalog/);
+  assert.match(await text(js, "[data-panel=use] .destination small"), /Catalog/);
   await click(js, "[data-model-tab=files]");
   await waitFor(() => js("!!document.querySelector('[data-file=\"Remote-Model-7B-Q4_K_M.gguf\"]')"), "files tab");
   assert.match(await text(js, '[data-file="Remote-Model-7B-Q4_K_M.gguf"]'), /Weights \(GGUF\).*5555555555.*aaaaaaaaaa.*1$/);
@@ -371,8 +371,8 @@ async function run(win) {
   // First run: models found (Ollama fixture dir; Ollama itself is optional), wallet created, then Get started.
   await waitFor(() => js("!!document.querySelector('#first-run')"), "first-run screen");
   await waitFor(() => js("document.querySelector('[data-step=models]')?.classList.contains('done')"), "models step done");
-  assert.match(await text(js, "[data-step=models]"), /Halo Catalog folder/);
-  assert.match(await text(js, "#first-run h1"), /Welcome to Halo Catalog/);
+  assert.match(await text(js, "[data-step=models]"), /Catalog folder/);
+  assert.match(await text(js, "#first-run h1"), /Welcome to Catalog/);
   assert.match(await text(js, "[data-step=ollama] .step-title"), /Ollama \(optional\)/);
   const wallet = await js("window.haloModels.wallet()");
   walletAddress = wallet.address;
@@ -510,9 +510,9 @@ async function run(win) {
   await waitFor(() => js("!!document.querySelector('[data-section=download-folder]')"), "download folder section");
   // Shown on one line, cut in the middle; the whole path is its tooltip.
   assert.equal(await js("document.querySelector('[data-testid=download-dir] code').title"), downloadDir);
-  assert.match(await text(js, "[data-testid=download-dir] code"), /^(~|\/…)\/.*Halo Catalog$/);
+  assert.match(await text(js, "[data-testid=download-dir] code"), /^(~|\/…)\/.*Catalog$/);
   assert.equal(await count(js, "[data-section=download-folder] [data-action=change-download-dir], [data-section=download-folder] [data-action=show-download-dir]"), 2);
-  assert.match(await text(js, "[data-testid=folder-list] li:first-child"), /Halo Catalog downloads/);
+  assert.match(await text(js, "[data-testid=folder-list] li:first-child"), /Catalog downloads/);
   assert.equal(await count(js, "[data-testid=folder-list] li:first-child button"), 0, "the download folder can't be removed");
   assert.match(await js(`window.haloModels.removeFolder(${JSON.stringify(downloadDir)}).then(() => 'removed', (e) => e.message)`), /always shared/);
   const kept = await js("window.haloModels.getSettings().then((s) => window.haloModels.saveSettings({ ...s, downloadDir: '/tmp/elsewhere' }))");
@@ -549,7 +549,7 @@ async function run(win) {
   await js("document.querySelector('[data-tab=get]').click()");
   await waitFor(() => js("!!document.querySelector('#hf-search')"), "Hugging Face search");
   await shot(wc, "get-hugging-face.png");
-  // Halo Catalog is a source here too: the same listings, and picking one opens its page (where the peer-to-peer download starts).
+  // Catalog is a source here too: the same listings, and picking one opens its page (where the peer-to-peer download starts).
   await click(js, "[data-source=halo]");
   await waitFor(() => js(`!!document.querySelector('[data-panel=get-halo] [data-files-id="${remoteId}"]')`), "Get a model lists what is on Halo");
   await shot(wc, "get-halo.png");

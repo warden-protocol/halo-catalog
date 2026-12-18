@@ -32,7 +32,7 @@ export function TrayPanel() {
       <header className="tray-head">
         <HaloMark />
         <div className="tray-title">
-          <strong>Halo Catalog</strong>
+          <strong>Catalog</strong>
           <span className="tray-status" data-tray-status>
             {activity === null ? "Starting…" : activity.sharingPaused ? "Sharing paused" : sharing.length === 0 ? "Not sharing" : `Sharing ${sharing.length} model${sharing.length === 1 ? "" : "s"} · ${peers} peer${peers === 1 ? "" : "s"}`}
           </span>
@@ -76,7 +76,7 @@ export function TrayPanel() {
 
       <footer className="tray-actions">
         <button type="button" className="tray-btn tray-btn-primary" data-action="tray-open" onClick={() => act("open")}>
-          Open Halo Catalog
+          Open Catalog
         </button>
         <button type="button" className="tray-btn" data-action="tray-quit" onClick={() => act("quit")}>
           Quit

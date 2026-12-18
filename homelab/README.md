@@ -1,11 +1,11 @@
-# Halo Catalog on home servers
+# Catalog on home servers
 
-Packages of the Halo Catalog server and the indexer for umbrelOS, ZimaOS and CasaOS. Both use the published images (`linux/amd64`, `linux/arm64`).
+Packages of the Catalog server and the indexer for umbrelOS, ZimaOS and CasaOS. Both use the published images (`linux/amd64`, `linux/arm64`).
 
 | | Web UI | Sharing |
 |---|---|---|
-| Halo Catalog | Umbrel `8781`, ZimaOS/CasaOS `8780` | `16881` TCP+UDP, forward it on your router |
-| Halo Catalog Indexer | `8790` | |
+| Catalog | Umbrel `8781`, ZimaOS/CasaOS `8780` | `16881` TCP+UDP, forward it on your router |
+| Catalog Indexer | `8790` | |
 
 ## ZimaOS
 

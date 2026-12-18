@@ -1,11 +1,11 @@
 import { join } from "node:path";
 
 /** What people see: the app, its windows, menus and the menu bar icon. */
-export const PRODUCT_NAME = "Halo Catalog";
+export const PRODUCT_NAME = "Catalog";
 
 /**
  * The name Electron has always known this app by: package.json "name". The app was renamed
- * (Halo Models → Halo Catalog), but this name must stay, because Electron derives two things
+ * (Halo Models → Halo Catalog → Catalog), but this name must stay, because Electron derives two things
  * from it that existing installs depend on:
  *   - the profile folder: ~/Library/Application Support/halo-models-desktop (wallet keystore,
  *     settings, shared models, the encrypted Hugging Face token);

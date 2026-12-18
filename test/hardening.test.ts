@@ -80,7 +80,7 @@ test("saving an Ollama model as files: a hostile system prompt, template, parame
   await installOllamaAsFiles({ model: "tiny", tag: "1b" }, "tiny:1b", layers, dir);
   assert.equal(
     await readFile(join(dir, "Modelfile"), "utf8"),
-    ["# tiny:1b, saved by Halo Catalog. To use it in Ollama: ollama create tiny:1b -f Modelfile", "FROM ./tiny-1b.gguf", 'TEMPLATE """{{ .Prompt }}"""', 'SYSTEM """You are helpful."""', "PARAMETER temperature 0.2", 'PARAMETER stop "<|end|>"', 'PARAMETER stop "User: "', 'MESSAGE user """hi"""', ""].join("\n"),
+    ["# tiny:1b, saved by Catalog. To use it in Ollama: ollama create tiny:1b -f Modelfile", "FROM ./tiny-1b.gguf", 'TEMPLATE """{{ .Prompt }}"""', 'SYSTEM """You are helpful."""', "PARAMETER temperature 0.2", 'PARAMETER stop "<|end|>"', 'PARAMETER stop "User: "', 'MESSAGE user """hi"""', ""].join("\n"),
   );
 });
 

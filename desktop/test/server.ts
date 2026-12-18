@@ -153,7 +153,7 @@ async function main() {
   const modelsDir = join(work, "models");
   const webDir = join(work, "web");
   mkdirSync(join(webDir, "assets"), { recursive: true });
-  writeFileSync(join(webDir, "index.html"), "<!doctype html><title>Halo Catalog</title>");
+  writeFileSync(join(webDir, "index.html"), "<!doctype html><title>Catalog</title>");
   writeFileSync(join(webDir, "app.js"), "// app");
   writeFileSync(join(webDir, "assets", "mark.svg"), "<svg/>");
   writeFileSync(join(webDir, ".secret"), "no");

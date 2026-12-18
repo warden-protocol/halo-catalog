@@ -133,7 +133,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
       <form className="firstrun-card signin-card" onSubmit={submit}>
         <img className="hero-mark" src="./assets/halo-mark.svg" alt="" />
         <div className="spectrum-rule hero-rule" aria-hidden="true" />
-        <h1>Halo Catalog</h1>
+        <h1>Catalog</h1>
         <p className="lead">This server downloads open-weight models and shares them. Sign in with the password it was started with.</p>
         <label className="signin-field">
           <span className="small muted">Password</span>
@@ -261,7 +261,7 @@ function Root() {
     return (
       <div className="firstrun">
         <div className="firstrun-card signin-card">
-          <h1>Halo Catalog</h1>
+          <h1>Catalog</h1>
           <p className="lead">The server isn't answering. Check that it is running, then reload this page.</p>
         </div>
       </div>

@@ -235,7 +235,7 @@ function ShareDetails({ s, peers }: { s: SeedingRow; peers: PeerRow[] }) {
           <tbody>
             {peers.map((p) => (
               <tr key={p.id} className={p.connected ? "" : "peer-gone"} title={p.connected ? undefined : `Left ${timeAgo(Math.floor(p.lastSeen / 1000))}`}>
-                <td>{p.halo ? "Halo Catalog" : p.client || "BitTorrent client"}</td>
+                <td>{p.halo ? "Catalog" : p.client || "BitTorrent client"}</td>
                 <td className="mono">{p.address}</td>
                 <td>{peerHas(p)}</td>
                 <td>{formatBytes(p.uploaded)}</td>

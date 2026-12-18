@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reproduce a Halo Catalog listing from Base with cast + curl + jq + shasum + xxd, and nothing
+# Reproduce a Catalog listing from Base with cast + curl + jq + shasum + xxd, and nothing
 # from this repository. See VERIFY.md for what each step proves.
 # usage: scripts/verify.sh <publish tx hash> [workdir]
 #   RPC=<url>  a Base RPC (default https://mainnet.base.org). Any node works for these calls:

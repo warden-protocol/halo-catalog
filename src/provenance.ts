@@ -111,7 +111,7 @@ const NOT_REPO_DIRS = new Set(["Ollama library", "Links", "Catalog"]);
 
 /**
  * The Hugging Face repo a folder layout suggests: "<folder>/<org>/<repo>/…" (LM Studio's models
- * folder, the Halo Catalog download folder). Only a suggestion: it must be confirmed by hash.
+ * folder, the Catalog download folder). Only a suggestion: it must be confirmed by hash.
  */
 export function suggestHfRepo(folder: string, dir: string): string | null {
   const rel = relative(folder, dir);

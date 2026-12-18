@@ -304,7 +304,7 @@ test("ollama library: resolves the manifest, downloads blobs by digest, installs
   assert.equal(
     await readFile(join(folder, "Modelfile"), "utf8"),
     [
-      "# tiny:1b, saved by Halo Catalog. To use it in Ollama: ollama create tiny:1b -f Modelfile",
+      "# tiny:1b, saved by Catalog. To use it in Ollama: ollama create tiny:1b -f Modelfile",
       "FROM ./tiny-1b.gguf",
       'TEMPLATE """{{ .Prompt }}"""',
       'SYSTEM """You are tiny."""',

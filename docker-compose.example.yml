@@ -1,4 +1,4 @@
-# Halo Catalog on a home server. Copy to docker-compose.yml, set the three values marked below, then:
+# Catalog on a home server. Copy to docker-compose.yml, set the three values marked below, then:
 #   docker compose up -d        and open http://<this machine>:8780
 services:
   halo-catalog:

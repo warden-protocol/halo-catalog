@@ -1,4 +1,4 @@
-/* Halo Catalog: "Console" direction, matching the Halo website refresh
+/* Catalog: "Console" direction, matching the Halo website refresh
    (website/styles/tokens.css). Rules: one blue for actions and live values, structure from
    1px lines with no shadows, the mark's spectrum only as thin rulers and 8px status squares,
    expanded Archivo for headings, Azeret Mono for figures, labels and code. */
@@ -1396,7 +1396,7 @@ details summary {
   width: 96px;
 }
 
-/* Halo Catalog: list (search, filters, rows) */
+/* Catalog: list (search, filters, rows) */
 .screen-wide {
   max-width: 1140px;
 }
@@ -1551,7 +1551,7 @@ details summary {
   height: 4px;
 }
 
-/* Halo Catalog: a model's page */
+/* Catalog: a model's page */
 .model-page {
   gap: 14px;
 }

@@ -1,4 +1,4 @@
-# Halo Catalog as a server: the web interface on port 8780, sharing on port 16881.
+# Catalog as a server: the web interface on port 8780, sharing on port 16881.
 #
 #   docker build -t halo-catalog .
 #   docker run -d --name halo-catalog \

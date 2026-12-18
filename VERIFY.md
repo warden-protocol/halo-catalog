@@ -1,6 +1,6 @@
 # Verify a listing yourself
 
-Everything Halo Catalog shows about a model can be checked without this repository, an indexer or the app. You need a Base RPC and four ordinary tools:
+Everything Catalog shows about a model can be checked without this repository, an indexer or the app. You need a Base RPC and four ordinary tools:
 
 - `cast` (from [Foundry](https://book.getfoundry.sh/)), to read a transaction and check an EIP-712 signature
 - `curl`, `jq`, `shasum`, `xxd`

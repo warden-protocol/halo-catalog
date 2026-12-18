@@ -1,4 +1,4 @@
-// Continuity check for the rename "Halo Models" → "Halo Catalog" (macOS, real Electron, real keychain).
+// Continuity check for the rename "Halo Models" → "Catalog" (macOS, real Electron, real keychain).
 //
 //   npm run test:continuity
 //
@@ -10,7 +10,7 @@
 //  1. Static: package.json keeps name "halo-models-desktop" (= APP_DATA_NAME) and has no top-level
 //     productName (electron-builder's build.productName only names the bundle).
 //  2. Bundle name: two copies of Electron.app, one with CFBundleName "Halo Models", one with
-//     "Halo Catalog". Each, starting from no keychain item, encrypts a string; both use the same
+//     "Catalog". Each, starting from no keychain item, encrypts a string; both use the same
 //     app name, profile folder and keychain item ("<name> Safe Storage").
 //  3. Negative control: had the internal name changed with the product name, safeStorage would have
 //     used a different keychain item (a new key: the old wallet passphrase would not decrypt).
@@ -49,7 +49,7 @@ assert.equal(pkg.name, APP_DATA_NAME, "package.json name decides the profile and
 assert.equal(pkg.productName, undefined, "a top-level productName would become the app name at run time");
 assert.equal(pkg.build?.extraMetadata?.productName, undefined, "extraMetadata.productName would too");
 assert.equal(pkg.build?.appId, "org.warden.halo.models", "appId (bundle id) stays, so the keychain access list and login item still match");
-assert.equal(pkg.build?.productName, "Halo Catalog");
+assert.equal(pkg.build?.productName, "Catalog");
 console.log(`ok   package.json: name ${pkg.name}, bundle name ${pkg.build.productName}, appId ${pkg.build.appId}`);
 
 const electronApp = join(root, "node_modules/electron/dist/Electron.app");
@@ -95,7 +95,7 @@ try {
 
   // Two bundles that differ only in their display name.
   const bundles = {};
-  for (const display of ["Halo Models", "Halo Catalog"]) {
+  for (const display of ["Halo Models", "Catalog"]) {
     const dest = join(work, `${display}.app`);
     execFileSync("cp", ["-cR", electronApp, dest]);
     const plist = join(dest, "Contents/Info.plist");
@@ -139,15 +139,15 @@ try {
     seen[display] = { name: r.name, userData: r.userData, item };
     console.log(`ok   bundle "${display}": name ${r.name}, profile ${r.userData.replace(homedir(), "~")}, keychain "${item.service}" / "${item.account}"`);
   }
-  assert.deepEqual(seen["Halo Catalog"], seen["Halo Models"], "both bundles must resolve the same name, profile and keychain item");
-  assert.equal(seen["Halo Catalog"].userData, join(appData, probeName));
+  assert.deepEqual(seen["Catalog"], seen["Halo Models"], "both bundles must resolve the same name, profile and keychain item");
+  assert.equal(seen["Catalog"].userData, join(appData, probeName));
   deleteItem();
 
   // 3. Negative control: renaming the internal name would switch keychain items (and profiles).
   const renamed = `${probeName}-renamed`;
   const renamedService = `${renamed} Safe Storage`;
   cleanups.push(() => execFileSync("security", ["delete-generic-password", "-s", renamedService], { stdio: "pipe" }), () => rmSync(join(appData, renamed), { recursive: true, force: true }));
-  const control = await run(bundles["Halo Catalog"], "keychain", { PROBE_RENAME_TO: renamed });
+  const control = await run(bundles["Catalog"], "keychain", { PROBE_RENAME_TO: renamed });
   assert.equal(control.userData, join(appData, renamed));
   assert.equal(keychainItem(), null, "the original item was not used");
   execFileSync("security", ["find-generic-password", "-s", renamedService], { stdio: "pipe" });
@@ -155,7 +155,7 @@ try {
   console.log(`ok   control: a changed internal name switches to keychain item "${renamed} Safe Storage" and a new profile folder (what pinning prevents)`);
 
   // 4. Old code writes, new code reads (one bundle, so the keychain sees one app).
-  const bin = bundles["Halo Catalog"];
+  const bin = bundles["Catalog"];
   const before = await run(bin, "old");
   assert.match(before.address, /^0x[0-9a-fA-F]{40}$/);
   assert.equal(before.keychainProtected, true, "the old build sealed the passphrase with the keychain");

@@ -53,12 +53,12 @@ x-casaos:
   screenshot_link:
     - https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@main/homelab/casaos/Apps/HaloCatalogIndexer/screenshot-1.png
   title:
-    en_US: Halo Catalog Indexer
+    en_US: Catalog Indexer
   tagline:
-    en_US: Run your own copy of the Halo Catalog
+    en_US: Run your own copy of the Catalog
   description:
     en_US: |
-      An indexer reads the Halo Catalog registry on Base, checks every signature, and serves the catalog: a page anyone can browse and the API the Halo Catalog apps use.
+      An indexer reads the Catalog registry on Base, checks every signature, and serves the catalog: a page anyone can browse and the API the Catalog apps use.
 
       Every indexer rebuilds the same catalog from the chain, so yours doesn't depend on anyone else's. The first sync takes a few minutes.
 
@@ -66,7 +66,7 @@ x-casaos:
   tips:
     before_install:
       en_US: |
-        To use it from Halo Catalog, add `http://<this server>:8790` as an indexer in its Settings.
+        To use it from Catalog, add `http://<this server>:8790` as an indexer in its Settings.
   version: "0.0.35"
   update_at: "2026-12-17"
   release_notes:

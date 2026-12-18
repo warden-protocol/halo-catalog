@@ -173,7 +173,7 @@ export function DiscoverScreen({
     <section className="screen screen-wide" id="discover">
       <header className="screen-head">
         <div>
-          <h2>Halo Catalog</h2>
+          <h2>Catalog</h2>
           <p className="sub">
             Models people share, signed by their publisher and downloaded peer to peer. Every file is checked before it lands on {thisDevice}. Not
             here?{" "}
@@ -365,7 +365,7 @@ export function CatalogRow({ item, download, onOpen }: { item: CatalogItem; down
       </button>
       {item.proof && (
         <div className="model-row-proof small muted" data-row-proof>
-          <HashChip label="Files ID" value={item.filesId} title="One fingerprint for the whole set of files: the model's identity in the Halo Catalog. Each file's SHA-256 is on its page." />
+          <HashChip label="Files ID" value={item.filesId} title="One fingerprint for the whole set of files: the model's identity in the Catalog. Each file's SHA-256 is on its page." />
           <span className="tx-link" title={`Published ${exactTime(item.proof.blockTime) ?? ""}`.trim()}>
             <TxLink tx={item.proof} label="tx" />
           </span>
