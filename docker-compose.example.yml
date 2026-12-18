@@ -1,19 +1,20 @@
-# Halo Catalog on a home server. Copy to docker-compose.yml, set the three values marked below, then:
-#   docker compose up -d        and open http://<this machine>:8780
+# See "Run it on a server" in README.md to create .halo-catalog-password and set PUID and PGID.
+# The web interface is local to the host. For remote use, put an HTTPS proxy on the same host.
 services:
   halo-catalog:
     image: ghcr.io/warden-protocol/halo-catalog:latest
     # build: .   # to build it from this repository instead
     restart: unless-stopped
+    secrets:
+      - catalog_password
     environment:
-      # 1. The password for the web interface (at least 8 characters). It also seals the wallet
-      #    in the data volume: keep it the same for as long as you keep that volume.
-      HALO_CATALOG_PASSWORD: "change-me-to-a-long-password"
-      # 2. The catalog to use: one or more indexer addresses, separated by commas.
-      HALO_MODELS_INDEXERS: "https://<an indexer>"
-      # The user the server runs as, so files in ./models belong to you (see `id -u` and `id -g`).
-      PUID: "1000"
-      PGID: "1000"
+      # Keep a separate backup of this password. Changing it locks the wallet.
+      HALO_CATALOG_PASSWORD_FILE: /run/secrets/catalog_password
+      # Optional override for the catalog shipped in the published image.
+      # HALO_MODELS_INDEXERS: "https://<an indexer>"
+      # Match the owner of the password file and the writable models folder.
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
       # The registry on Base and an RPC to send transactions through.
       HALO_MODELS_REGISTRY: "0xdbe000832AEAB2c6Bb61ee40dfdB08262E641B1a"
       # HALO_MODELS_RPC: "https://base-rpc.publicnode.com"
@@ -22,15 +23,18 @@ services:
       # Publishers whose models count as verified, "0xaddress:label", separated by commas.
       # HALO_MODELS_TRUSTED: ""
     ports:
-      - "8780:8780" # the web interface
+      - "127.0.0.1:8780:8780" # the web interface
       - "16881:16881/tcp" # sharing: forward this port on your router to this machine
       - "16881:16881/udp"
     volumes:
       - halo-data:/data # wallet, settings
-      # 3. Where models are kept and shared from. Must be writable by the PUID above.
+      # Where models are kept and shared from. Must be writable by the PUID above.
       - ./models:/models
       # More folders to share from (an Ollama models folder, a Hugging Face cache): mount them
       # and name them in HALO_CATALOG_FOLDERS, separated by ":".
       # - /srv/ollama/models:/ollama:ro
 volumes:
   halo-data:
+secrets:
+  catalog_password:
+    file: ./.halo-catalog-password

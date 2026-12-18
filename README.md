@@ -318,18 +318,44 @@ Use `--keystore <path>` with `HALO_SHARE_PASSPHRASE` to sign with an encrypted k
 
 ## Run it on a server (Docker)
 
-For a machine that stays on (a home server, a NAS, a Linux box): the same engine and the same screens as the Mac app, opened from a browser. It downloads models into a folder you mount and keeps sharing them.
+The server runs the desktop engine and serves the same screens in your browser. The examples keep the web interface on the host's loopback address. Only the peer sharing port is published to the network.
+
+Create a private file named `.halo-catalog-password` beside the Compose file, with one long, unique password on a single line. Set its permissions to `600`. **If you already have a data volume, use its existing password.** Keep a secure backup of that password separately from the volume.
+
+Run as the ordinary user who owns the password file and models folder.
+
+```sh
+export PUID="$(id -u)" PGID="$(id -g)"
+mkdir -p models
+docker compose -f docker-compose.example.yml up -d
+```
+
+Open `http://localhost:8780` on that host. Compose mounts the password file as a read-only secret. The server must be able to read it after switching to your user.
+
+<details>
+<summary>Using docker run</summary>
 
 ```sh
 docker run -d --name halo-catalog --restart unless-stopped \
-  -e HALO_CATALOG_PASSWORD='a long password' \
-  -e PUID=$(id -u) -e PGID=$(id -g) \
-  -p 8780:8780 -p 16881:16881/tcp -p 16881:16881/udp \
-  -v halo-data:/data -v /srv/models:/models \
+  --mount "type=bind,src=$PWD/.halo-catalog-password,dst=/run/secrets/catalog_password,readonly" \
+  -e HALO_CATALOG_PASSWORD_FILE=/run/secrets/catalog_password \
+  -e PUID="$(id -u)" -e PGID="$(id -g)" \
+  -p 127.0.0.1:8780:8780 -p 16881:16881/tcp -p 16881:16881/udp \
+  -v halo-data:/data -v "$PWD/models:/models" \
   ghcr.io/warden-protocol/halo-catalog:latest
 ```
 
-Then open `http://<the machine>:8780` and sign in. `docker-compose.example.yml` has the same as a compose file. The image is published for `linux/amd64` and `linux/arm64`, with a catalog to use already set; `HALO_MODELS_INDEXERS` and `HALO_MODELS_REGISTRY` point it at another. To build it yourself: `docker build -t halo-catalog .` (then set those two).
+</details>
+
+**Remote access over HTTPS.** Use a reverse proxy on the same host. For example, put the following in a [Caddyfile](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) and replace the example domain with your own. The proxy must preserve the original Host and set `X-Forwarded-Proto` to `https` for secure cookies. Caddy does both for this HTTP upstream. Keep the application port private.
+
+```caddyfile
+catalog.example.com {
+    reverse_proxy 127.0.0.1:8780
+}
+```
+
+The published image supports `linux/amd64` and `linux/arm64` and includes catalog defaults. To build locally, run `docker build -t halo-catalog .` and set `HALO_MODELS_INDEXERS` and `HALO_MODELS_REGISTRY`.
 
 | Setting | What it is |
 |---|---|

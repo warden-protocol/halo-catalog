@@ -10,3 +10,4 @@ desktop/test
 desktop/build
 *.md
 !docker/
+**/.halo-catalog-password
