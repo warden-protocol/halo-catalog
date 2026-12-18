@@ -5,7 +5,7 @@ import { ViewOnBase } from "./catalogParts.js";
 import { WalletCard } from "../WalletCard.js";
 import { AutoCatalogSection, markAutoCatalogSetUp } from "./AutoCatalog.js";
 
-export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInfo | null; focus?: "auto-catalog-setup"; onStarted?: () => void }) {
+export function SettingsScreen({ wallet, walletError, focus, onStarted }: { wallet: WalletInfo | null; walletError: string | null; focus?: "auto-catalog-setup"; onStarted?: () => void }) {
   const [form, setForm] = useState<Settings | null>(null);
   const [indexerText, setIndexerText] = useState("");
   const [saved, setSaved] = useState(false);
@@ -254,6 +254,7 @@ export function SettingsScreen({ wallet, focus, onStarted }: { wallet: WalletInf
 
       <fieldset className="form">
         <legend>Wallet</legend>
+        {walletError && <Notice tone="warn">{walletError}</Notice>}
         {wallet && <WalletCard wallet={wallet} />}
         <p className="small muted">
           Your wallet lives only on {thisDevice}{wallet?.keychainProtected ? (ON_SERVER ? " and is sealed with the password this server was started with" : ON_WINDOWS ? ", stored encrypted" : " and is locked with your macOS keychain") : ""}. If you delete the app's data
@@ -503,9 +504,10 @@ function TrustedSection({ trusted, onSave }: { trusted: TrustedPublisher[]; onSa
 
 function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
   const [isSet, setIsSet] = useState<boolean | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [token, setToken] = useState("");
   useEffect(() => {
-    void api().hfTokenSet().then(setIsSet, () => {});
+    void api().hfTokenSet().then(setIsSet, (e) => setLoadError(errorText(e)));
   }, []);
   const save = (value: string | null) => {
     onError(null);
@@ -514,6 +516,7 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
       .then(
         (v) => {
           setIsSet(v);
+          setLoadError(null);
           setToken("");
         },
         (e) => onError(errorText(e)),
@@ -527,11 +530,14 @@ function HfTokenSection({ onError }: { onError: (e: string | null) => void }) {
         on huggingface.co, then paste a read token from your Hugging Face settings here. It's {secretKept} and only ever sent to Hugging
         Face.
       </p>
-      {isSet ? (
+      {loadError && <Notice tone="warn">{loadError}</Notice>}
+      {isSet || loadError ? (
         <div className="actions">
-          <span className="ok">
-            <span className="dot dot-ok" /> A token is saved
-          </span>
+          {isSet && (
+            <span className="ok">
+              <span className="dot dot-ok" /> A token is saved
+            </span>
+          )}
           <button type="button" className="btn btn-ghost btn-small" onClick={() => save(null)}>
             Remove it
           </button>

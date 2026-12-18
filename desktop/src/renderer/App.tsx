@@ -210,7 +210,7 @@ export function App() {
             onOpenModel={openModel}
           />
         )}
-        {tab === "settings" && <SettingsScreen wallet={wallet} focus={settingsFocus} onStarted={() => setTab("home")} />}
+        {tab === "settings" && <SettingsScreen wallet={wallet} walletError={walletError} focus={settingsFocus} onStarted={() => setTab("home")} />}
         </ErrorBoundary>
       </main>
     </div>

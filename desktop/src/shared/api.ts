@@ -118,7 +118,7 @@ export interface OllamaStatus {
 
 export interface WalletInfo {
   address: string;
-  /** True when the passphrase is protected by the macOS keychain (Electron safeStorage). */
+  /** True when the passphrase is sealed by the system's secure storage or the server password. */
   keychainProtected: boolean;
 }
 

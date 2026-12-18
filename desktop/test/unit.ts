@@ -21,7 +21,8 @@ import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
 import { panelPosition, windowsPanelPosition } from "../src/main/panel.js";
-import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
+import { protectedStorageChecks } from "./protected-storage-checks.js";
+import { plainSecretsForTests, TEST_PLAINTEXT, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, dismissedIndexerDefaults, recoverSettings, SettingsStore, withDefaultIndexers, withDefaultTrusted } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
 import { isPopularFamily, modelBrand, POPULAR_FAMILIES, sourceBrand } from "../src/shared/brands.js";
@@ -107,6 +108,8 @@ async function main() {
     assert.equal((await new SettingsStore(join(work, "fresh")).load()).resetOnLoad, undefined);
   });
 
+  await protectedStorageChecks(work, check);
+
   await check("token store: the test override never touches the keychain, and a packaged app ignores it", async () => {
     assert.equal(plainSecretsForTests(false, "1"), true);
     assert.equal(plainSecretsForTests(true, "1"), false, "a packaged app always uses the keychain");
@@ -118,16 +121,16 @@ async function main() {
       decryptString: (b: Buffer) => (calls.push("decrypt"), b.toString().replace(/^sealed:/, "")),
     };
     const dir = join(work, "tokens");
-    const store = new TokenStore(dir, keychain, { plain: true });
+    const store = new TokenStore(dir, TEST_PLAINTEXT);
     await store.load();
     await store.set("hf_abcdefgh12345678");
     assert.equal(readFileSync(join(dir, "hf-token.bin"), "utf8"), "plain:hf_abcdefgh12345678");
-    const again = new TokenStore(dir, keychain, { plain: true });
+    const again = new TokenStore(dir, TEST_PLAINTEXT);
     await again.load();
     assert.equal(again.get(), "hf_abcdefgh12345678");
     // A token sealed by the keychain is left alone in a test run, not decrypted.
     writeFileSync(join(dir, "hf-token.bin"), Buffer.from("sealed:hf_realtoken1234567"));
-    const sealed = new TokenStore(dir, keychain, { plain: true });
+    const sealed = new TokenStore(dir, TEST_PLAINTEXT);
     const env = process.env.HF_TOKEN;
     delete process.env.HF_TOKEN;
     await sealed.load();
