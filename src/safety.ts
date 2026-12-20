@@ -6,7 +6,7 @@ import { MEDIA_MODEL, MEDIA_PROJECTOR } from "./ollama.js";
  * Which files of a model repository we are willing to download, share and install.
  *
  * Allowed: tensors in formats that are plain data (safetensors, GGUF), JSON configs,
- * tokenizer data (tokenizer.model, *.tiktoken, merges/vocab .txt), Jinja chat templates,
+ * tokenizer data (tokenizer.model and versioned ones, *.tiktoken, merges/vocab .txt), Jinja chat templates,
  * and documentation (README, LICENSE). Refused: pickle-based formats (.bin, .pt, .pth,
  * .ckpt, .pkl, .joblib, .npy, …), which run code when loaded, and program code (.py and
  * friends). Anything else is not on the list and is skipped with a reason.
@@ -40,8 +40,11 @@ const CODE_EXT = new Set([
   "py", "pyc", "pyo", "pyd", "pyx", "so", "dylib", "dll", "exe", "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1",
   "js", "mjs", "cjs", "ts", "ipynb", "jar", "class", "wasm", "lua", "rb", "pl", "php", "command", "app", "pkg", "dmg", "scpt",
 ]);
-const DOC_NAME = /^(licen[cs]e|notice|copying|use_policy|responsible_use_guide)(\.(txt|md))?$/i;
-const SENTENCEPIECE_NAME = /^(tokenizer|spiece|sentencepiece[\w.-]*|source|target)\.model$/i;
+const DOC_NAME = /^(licen[cs]e|notice|copying|use_policy|usage_policy|responsible_use_guide)(\.(txt|md))?$/i;
+// Mistral ships versioned ones (tokenizer.model.v3); DeBERTa-style repos name it spm.model.
+const SENTENCEPIECE_NAME = /^(tokenizer|spiece|spm|sentencepiece[\w.-]*|source|target)\.model(\.v\d{1,3})?$/i;
+/** A tiktoken BPE ranks file under a .model name (Kimi): plain text, like *.tiktoken. */
+const TIKTOKEN_MODEL_NAME = /^tiktoken\.model$/i;
 const TOKENIZER_JSON = /(tokenizer|vocab|special_tokens_map|added_tokens|preprocessor_config|processor_config|chat_template)/i;
 const TOKENIZER_TXT = /^(merges|vocab|tokenizer|spm|bpe)[\w.-]*\.txt$/i;
 
@@ -84,7 +87,7 @@ export function classifyFile(path: string): Classified {
   if (e === "gguf") return { ok: true, role: "weights", mediaType: looksLikeProjector(name) ? MEDIA_PROJECTOR : MEDIA_MODEL };
   if (e === "json") return { ok: true, role: TOKENIZER_JSON.test(name) ? "tokenizer" : "config", mediaType: MEDIA_JSON };
   if (SENTENCEPIECE_NAME.test(name)) return { ok: true, role: "tokenizer", mediaType: MEDIA_SENTENCEPIECE };
-  if (e === "tiktoken") return { ok: true, role: "tokenizer", mediaType: MEDIA_TEXT };
+  if (e === "tiktoken" || TIKTOKEN_MODEL_NAME.test(name)) return { ok: true, role: "tokenizer", mediaType: MEDIA_TEXT };
   if (e === "jinja" || e === "j2") return { ok: true, role: "template", mediaType: MEDIA_JINJA };
   if (DOC_NAME.test(name)) return { ok: true, role: "docs", mediaType: name.toLowerCase().endsWith(".md") ? MEDIA_MARKDOWN : MEDIA_TEXT };
   if (e === "txt") return { ok: true, role: TOKENIZER_TXT.test(name) ? "tokenizer" : "docs", mediaType: MEDIA_TEXT };
