@@ -4,6 +4,19 @@
 
 Catalog is an open catalog of open-weight AI models that nobody owns, with the files shared peer-to-peer. This repository (`halo-catalog`) holds all of it: the registry contract, the indexer, the apps and the command line.
 
+## Download
+
+| For | Get it | Then |
+|---|---|---|
+| **Mac** (Apple silicon, macOS 13 or later) | [**Catalog for Mac**](https://github.com/warden-protocol/halo-catalog/releases/latest/download/Catalog-mac-arm64.dmg) | Open the `.dmg` and drag Catalog into Applications |
+| **Windows** 10 and 11 (x64) | [**Catalog for Windows**](https://github.com/warden-protocol/halo-catalog/releases/latest/download/Catalog-win-x64-setup.exe) | Run it. It isn't signed yet: if SmartScreen warns, choose "More info", then "Run anyway" |
+| **umbrelOS** | App Store → ⋯ → Community App Stores | Add `https://github.com/warden-protocol/halo-umbrel-store`, then install Catalog |
+| **ZimaOS, CasaOS** | App Store → add source | Add `https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store/store.json`, then install Catalog |
+| **Any server with Docker** (x86-64, ARM) | `ghcr.io/warden-protocol/halo-catalog` | [Run it on a server](#run-it-on-a-server-docker) |
+| **An indexer** of your own | `ghcr.io/warden-protocol/halo-catalog-indexer`, or the Linux package in the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) | [Run your own indexer](#run-your-own-indexer) |
+
+The apps update themselves. Every file, with its SHA-256, is in the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest).
+
 **The problem it addresses.** Open models live on a handful of websites. A model can be taken down, a mirror can serve altered files, and a copy passed along by someone else comes with no way to tell whether it is the real thing.
 
 **What it does about it.**
@@ -86,9 +99,8 @@ The sections from [How it works in detail](#how-it-works-in-detail) on go throug
 
 ## Get started
 
-- **Download it:** the [latest release](https://github.com/warden-protocol/halo-catalog/releases/latest) has the Mac app (`.dmg`, Apple silicon), and the indexer as a plain Linux package. The server and the indexer are Docker images: `docker pull ghcr.io/warden-protocol/halo-catalog` and `docker pull ghcr.io/warden-protocol/halo-catalog-indexer` (x86-64 and ARM).
-- **Run the Mac app from source:** `cd desktop && npm install && npm start`.
-- **Windows (early, not yet signed):** `cd desktop && npm run package:win:unsigned` builds `desktop/out/Halo-Catalog-<version>-win-x64-setup.exe`, a one-click installer for the current user (no administrator rights). It also runs on a Mac. Until the installer is signed, Windows SmartScreen warns on first run ("More info", then "Run anyway").
+- **Download it:** see [Download](#download).
+- **Run the Mac app from source:** `cd desktop && npm install && npm start`. The Windows installer builds with `npm run package:win:unsigned` (on Windows or a Mac).
 - **Run it on a home server:** [Run it on a server (Docker)](#run-it-on-a-server-docker). On umbrelOS, ZimaOS or CasaOS, install it from the app store: see [homelab/](homelab/README.md).
 - **Run an indexer:** [Run your own indexer](#run-your-own-indexer).
 - **Use the command line:** `npm install`, then `npm run cli -- --help`. See [Usage](#usage).
