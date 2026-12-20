@@ -201,14 +201,14 @@ ModelScope's API was checked against the live service: `GET /api/v1/models/<id>/
 ~/.cache/huggingface/hub/models--<org>--<name>/refs/main                   # the commit
 ```
 
-A fresh download from the Hub moves `refs/<branch>`; a copy from peers only creates a missing ref. Folder saves keep relative paths in `<folder>/<repo name>/` and leave a hidden `.halo-source.json` with the upstream, so sharing the folder later records where it came from.
+A fresh download from the Hub moves `refs/<branch>`; a copy from peers only creates a missing ref. Folder saves keep relative paths in `<folder>/<repo name>/` and leave a hidden `.halo-source.json` with the upstream, so sharing the folder later records where it came from. A folder with that note (or a diffusers `model_index.json`) is read as one model with all its subfolders, so an image or video model's components stay together.
 
 ### File safety policy
 
 Repository files are allowed only if they are plain data:
 
 - weights: `*.safetensors` (header checked: 8-byte little-endian length, a JSON table, tensor offsets inside the file) and `*.gguf` (magic bytes);
-- `*.json` (must parse), `tokenizer.model` and other SentencePiece models, `*.tiktoken`, `merges.txt` / `vocab.txt` and other `.txt`, `*.jinja` chat templates, `*.md`, `LICENSE` / `NOTICE`.
+- `*.json` (must parse), `tokenizer.model` and other SentencePiece models (including Mistral's versioned `tokenizer.model.v3` and `spm.model`), `*.tiktoken` and `tiktoken.model`, `merges.txt` / `vocab.txt` and other `.txt`, `*.jinja` chat templates, `*.md`, `LICENSE` / `NOTICE` / `USAGE_POLICY`.
 
 Refused, with the reason shown: pickle formats (`.bin`, `.pt`, `.pth`, `.ckpt`, `.pkl`, `.joblib`, `.npy`, …), which run code when loaded, and program code (`.py`, `.sh`, `.so`, `.js`, `.ipynb`, …). Anything else (`.h5`, `.onnx`, images) is skipped as not on the list. Non-weights files are capped at 64 MiB. Paths must be relative, without `..`, hidden segments or unusual characters, at most 8 levels deep, and unique ignoring case.
 

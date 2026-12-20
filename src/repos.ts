@@ -8,8 +8,10 @@ import { classifyFile, isWeightsMedia, MEDIA_SAFETENSORS, SMALL_FILE_MAX_BYTES, 
  * Multi-file model repositories on disk (safetensors models), shared as kind "repo":
  *   - Hugging Face cache snapshots: models--<org>--<name>/snapshots/<commit>/…, whose files
  *     are symlinks to blobs named by SHA-256 (LFS) or git blob id;
- *   - plain model folders (LM Studio's MLX models, a git clone, a folder saved by this app):
- *     a folder with config.json (or Mistral's params.json) and at least one .safetensors file next to it.
+ *   - folders saved by this app (SOURCE_NOTE) and diffusers pipelines (model_index.json): the
+ *     folder with everything under it, as the snapshot was downloaded;
+ *   - other plain model folders (LM Studio's MLX models, a git clone): a folder with config.json
+ *     (or Mistral's params.json) and at least one .safetensors file next to it.
  * Files are shared in place; only allowed file types are part of the share.
  */
 
@@ -193,7 +195,18 @@ export async function scanRepoFolder(folder: string): Promise<{ folder: string; 
       return;
     }
     const names = new Set(list.filter((d) => d.isFile() || d.isSymbolicLink()).map((d) => d.name));
-    // config.json for transformers-style repos, params.json for Mistral's own format (consolidated-*.safetensors).
+    // A repository this app saved (it leaves SOURCE_NOTE) or a diffusers pipeline (model_index.json) is one model with
+    // all its subfolders: the components of an image or video model, sentence-transformers' pooling config, extra
+    // weights in original/. Without them, each component folder would show as a model of its own, or none at all.
+    if (names.has(SOURCE_NOTE) || names.has("model_index.json")) {
+      const m = await repoModel(folder, dir, true);
+      if (m) {
+        models.push(m);
+        return;
+      }
+    }
+    // Any other folder: config.json for transformers-style repos, params.json for Mistral's own format
+    // (consolidated-*.safetensors), with the weights next to it. Only its own files: a folder of models isn't one model.
     if ((names.has("config.json") || names.has("params.json")) && [...names].some((n) => n.toLowerCase().endsWith(".safetensors"))) {
       const m = await repoModel(folder, dir, false);
       if (m) {

@@ -138,6 +138,17 @@ test("hf snapshot: downloads into the Hugging Face cache layout, verifying git b
   await assert.rejects(downloadOption(l, l.options[0]!, { kind: "ollama", root: folder }, { fetchImpl: hf.fetchImpl }), /Hugging Face cache or a folder/);
 });
 
+test("hf snapshot: two names that differ only in letter case keep one, the other is listed as skipped", async () => {
+  const { snapshotFilesFromTree } = await import("../src/sources/huggingface.js");
+  const r = snapshotFilesFromTree("org/R", COMMIT, [
+    { type: "file", path: "README.md", size: 10, oid: "a".repeat(40) },
+    { type: "file", path: "README.MD", size: 11, oid: "b".repeat(40) },
+    { type: "file", path: "model.safetensors", size: 10, oid: "c".repeat(40), lfs: { oid: "d".repeat(64), size: 10 } },
+  ] as never);
+  assert.deepEqual(r.files.map((f) => f.path), ["README.MD", "model.safetensors"]);
+  assert.deepEqual(r.refused.map((f) => [f.path, f.kind]), [["README.md", "path"]]);
+});
+
 test("hf: a token is sent to huggingface.co only, never to the CDN it redirects to", async () => {
   const repo = "org/Gated";
   const files = tinyRepoFiles();
@@ -414,6 +425,51 @@ test("hf cache + folder scan: refs are only moved on a fresh download; plain mod
   assert.equal(ms.models[0]!.name, "mistralai/Tiny-Preview");
   assert.equal(ms.models[0]!.incomplete, undefined);
   assert.deepEqual(ms.models[0]!.files.map((f) => f.path), ["consolidated-00001-of-00001.safetensors", "consolidated.safetensors.index.json", "params.json", "tekken.json"]);
+
+  // A diffusers pipeline saved by this app: one model with its component folders, not one per component.
+  const df = await mkdtemp(join(tmpdir(), "halo-diffusers-"));
+  const dd = join(df, "stabilityai", "Tiny-Diffusion");
+  for (const c of ["text_encoder", "unet", "vae"]) {
+    await mkdir(join(dd, c), { recursive: true });
+    await writeFile(join(dd, c, "config.json"), "{}");
+    await writeFile(join(dd, c, "diffusion_pytorch_model.safetensors"), st);
+  }
+  await writeFile(join(dd, "model_index.json"), "{}");
+  await writeFile(join(dd, ".halo-source.json"), JSON.stringify({ source: "huggingface", repo: "stabilityai/Tiny-Diffusion", revision: COMMIT }));
+  const ds = await scanRepoFolder(df);
+  assert.equal(ds.models.length, 1, "one model, not one per component");
+  assert.equal(ds.models[0]!.name, "stabilityai/Tiny-Diffusion");
+  assert.equal(ds.models[0]!.files.length, 7);
+  // The same pipeline from elsewhere (no note): model_index.json keeps it together too.
+  const { rm } = await import("node:fs/promises");
+  await rm(join(dd, ".halo-source.json"));
+  const ds2 = await scanRepoFolder(df);
+  assert.deepEqual(ds2.models.map((m) => [m.name, m.files.length]), [["stabilityai/Tiny-Diffusion", 7]]);
+
+  // A saved sentence-transformers repo keeps its subfolders (1_Pooling/config.json); weights only in a subfolder are found.
+  const sb = await mkdtemp(join(tmpdir(), "halo-subfolders-"));
+  const sd = join(sb, "org", "Embed");
+  await mkdir(join(sd, "1_Pooling"), { recursive: true });
+  await writeFile(join(sd, "config.json"), "{}");
+  await writeFile(join(sd, "model.safetensors"), st);
+  await writeFile(join(sd, "1_Pooling", "config.json"), "{}");
+  await writeFile(join(sd, ".halo-source.json"), JSON.stringify({ source: "huggingface", repo: "org/Embed", revision: COMMIT }));
+  const cw = join(sb, "Comfy-Org", "Split");
+  await mkdir(join(cw, "split_files", "vae"), { recursive: true });
+  await writeFile(join(cw, "split_files", "vae", "vae.safetensors"), st);
+  await writeFile(join(cw, ".halo-source.json"), JSON.stringify({ source: "huggingface", repo: "Comfy-Org/Split", revision: COMMIT }));
+  const ss = await scanRepoFolder(sb);
+  assert.deepEqual(ss.models.map((m) => [m.name, m.files.map((f) => f.path)]).sort(), [
+    ["Comfy-Org/Split", ["split_files/vae/vae.safetensors"]],
+    ["org/Embed", ["1_Pooling/config.json", "config.json", "model.safetensors"]],
+  ]);
+  // A folder that isn't a saved repo still keeps to its own files: a folder of models isn't one model.
+  const lm2 = await mkdtemp(join(tmpdir(), "halo-lm2-"));
+  await mkdir(join(lm2, "org", "Outer", "inner"), { recursive: true });
+  await writeFile(join(lm2, "org", "Outer", "config.json"), "{}");
+  await writeFile(join(lm2, "org", "Outer", "model.safetensors"), st);
+  await writeFile(join(lm2, "org", "Outer", "inner", "model.safetensors"), st);
+  assert.deepEqual((await scanRepoFolder(lm2)).models.map((m) => m.files.map((f) => f.path)), [["config.json", "model.safetensors"]]);
 });
 
 test("hf: a gated repo listed without a token (fingerprints masked) asks for a token instead of offering nothing", async () => {

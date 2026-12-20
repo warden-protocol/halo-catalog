@@ -8,7 +8,7 @@ import type { CatalogEntry, ModelDetail } from "../src/api.js";
 import { prepareRepoModel } from "../src/commands/publish.js";
 import { gitBlobOid } from "../src/download.js";
 import { startIndexer } from "../src/indexer/index.js";
-import { checkUpstream } from "../src/indexer/witness.js";
+import { checkUpstream, witnessUpstream } from "../src/indexer/witness.js";
 import { buildRepoManifest, type RepoUpstream } from "../src/manifest.js";
 import { publishManifest, deployRegistry } from "../src/registry.js";
 import { ANVIL_KEYS, HAS_ANVIL, startAnvil } from "./anvil.js";
@@ -66,6 +66,26 @@ test("witness: a repo snapshot is upstream-verified only if every file matches a
   assert.equal(await checkUpstream(ms, fakeUpstreams(files)), true);
   assert.equal(await checkUpstream(ms, fakeUpstreams(files, { tamper: "tokenizer.json" })), false);
   assert.equal(await checkUpstream({ ...body, upstream: undefined }, fakeUpstreams(files)), null);
+});
+
+test("witness: a big tokenizer.json outside LFS (Llama 3, DeepSeek: ~9 MiB) is fetched and compared; over the limit waits for the daily recheck", async () => {
+  const signer = Wallet.createRandom();
+  const { dir, files, inputs } = await repoOnDisk();
+  // A tokenizer.json just over the old 8 MiB limit, kept as a plain git file as Hugging Face does for these.
+  const tok = Buffer.from(JSON.stringify({ model: { vocab: "x".repeat(9 * 1024 * 1024) } }));
+  await writeFile(join(dir, "tokenizer.json"), tok);
+  const big = { ...files, "tokenizer.json": tok };
+  const ins = inputs.map((i) => (i.path === "tokenizer.json" ? { ...i, size: tok.length } : i));
+  const body = await buildRepoManifest(ins, signer.address, { name: "org/Tiny", license: "MIT", upstream: { source: "huggingface", repo: "org/Tiny", revision: COMMIT } });
+  assert.equal(await checkUpstream(body, fakeUpstreams(big)), true);
+  assert.equal(await checkUpstream(body, fakeUpstreams(big, { tamper: "tokenizer.json" })), false);
+  // A file the witness won't fetch (as if it were over the limit): "couldn't tell", not "unreachable", so no retry every few minutes.
+  const huge = { ...body, files: body.files.map((f) => (f.path === "tokenizer.json" ? { ...f, size: 65 * 1024 * 1024 } : f)) };
+  const sized = { ...big, "tokenizer.json": Buffer.alloc(65 * 1024 * 1024) };
+  const w = await witnessUpstream(huge, fakeUpstreams(sized));
+  assert.equal(w.match, null);
+  assert.equal(w.unreachable, undefined);
+  assert.match(w.reason ?? "", /too large/);
 });
 
 test("indexer: accepts, verifies and serves kind repo manifests and their torrents", { skip: !HAS_ANVIL && "anvil not installed" }, async () => {

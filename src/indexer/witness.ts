@@ -13,9 +13,13 @@ const HF_ORIGIN = "https://huggingface.co";
 
 export type FetchImpl = typeof fetch;
 
-/** Small files a witness downloads to hash (repo snapshots' non-LFS files, which Hugging Face lists without a SHA-256). */
-export const WITNESS_SMALL_FILE_MAX = 8 * 1024 * 1024;
-export const WITNESS_DOWNLOAD_BUDGET = 32 * 1024 * 1024;
+/**
+ * Small files a witness downloads to hash (repo snapshots' non-LFS files, which Hugging Face lists without a SHA-256).
+ * Up to the size a listing allows for a non-weights file, so a big tokenizer.json (Llama 3, DeepSeek: ~9 MiB) or a
+ * long shard index can be compared; the budget covers repos with many components (image and video pipelines).
+ */
+export const WITNESS_SMALL_FILE_MAX = 64 * 1024 * 1024;
+export const WITNESS_DOWNLOAD_BUDGET = 256 * 1024 * 1024;
 
 /** Ollama layer types that no weights repository can account for: they are written by whoever built the model. */
 export const NEVER_UPSTREAM_MEDIA_TYPES = new Set([
@@ -217,6 +221,7 @@ async function checkHfRepo(body: Extract<ModelManifestBody, { kind: "repo" }>, r
   const byPath = new Map(siblings.filter((s) => typeof s?.rfilename === "string").map((s) => [s.rfilename!, s]));
   let budget = WITNESS_DOWNLOAD_BUDGET;
   let unchecked = 0;
+  let tooBig = 0;
   const differs = (path: string): WitnessResult => ({ match: false, reason: `${path} is not the file at that commit` });
   for (const f of body.files) {
     const s = byPath.get(f.path);
@@ -229,7 +234,7 @@ async function checkHfRepo(body: Extract<ModelManifestBody, { kind: "repo" }>, r
     }
     // Not in LFS: Hugging Face only gives the git blob id, so fetch the (small) file and hash it.
     if (f.size > WITNESS_SMALL_FILE_MAX || f.size > budget) {
-      unchecked++;
+      tooBig++;
       continue;
     }
     budget -= f.size;
@@ -237,7 +242,10 @@ async function checkHfRepo(body: Extract<ModelManifestBody, { kind: "repo" }>, r
     if (sha === null) unchecked++;
     else if (sha !== f.sha256) return differs(f.path);
   }
-  return unchecked ? { match: null, unreachable: true, reason: `${unchecked} small file${unchecked === 1 ? "" : "s"} couldn't be fetched to compare` } : { match: true };
+  if (unchecked) return { match: null, unreachable: true, reason: `${unchecked} small file${unchecked === 1 ? "" : "s"} couldn't be fetched to compare` };
+  // Over the limits: trying again in a few minutes wouldn't change that, so it waits for the daily recheck.
+  if (tooBig) return { match: null, reason: `${tooBig} file${tooBig === 1 ? " is" : "s are"} too large to fetch and compare` };
+  return { match: true };
 }
 
 async function checkModelScope(body: ModelManifestBody, repo: string, commit: string, fetchImpl: FetchImpl, timeoutMs: number): Promise<WitnessResult> {

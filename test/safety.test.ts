@@ -42,6 +42,11 @@ test("safety: allowed files get a role and media type", () => {
   assert.deepEqual(ok("LICENSE")[0], "docs");
   assert.deepEqual(ok("LICENSE.txt")[0], "docs");
   assert.deepEqual(ok("USE_POLICY.md")[0], "docs");
+  // Tokenizers some families ship under other names: Mistral (versioned), DeBERTa (spm), Kimi (tiktoken ranks); gpt-oss's policy.
+  assert.deepEqual(ok("tokenizer.model.v3"), ["tokenizer", MEDIA_SENTENCEPIECE]);
+  assert.deepEqual(ok("spm.model"), ["tokenizer", MEDIA_SENTENCEPIECE]);
+  assert.deepEqual(ok("tiktoken.model")[0], "tokenizer");
+  assert.deepEqual(ok("USAGE_POLICY")[0], "docs");
 });
 
 test("safety: pickle formats and code are refused with a reason; hidden files are skipped", () => {
@@ -54,7 +59,7 @@ test("safety: pickle formats and code are refused with a reason; hidden files ar
     const c = classifyFile(p);
     assert.ok(!c.ok && c.kind === "code", p);
   }
-  for (const p of ["tf_model.h5", "model.onnx", "flax_model.msgpack", "image.png", "spm.vocab"]) {
+  for (const p of ["tf_model.h5", "model.onnx", "flax_model.msgpack", "image.png", "spm.vocab", "foo.model", "tokenizer.model.v", "tokenizer.model.bak"]) {
     assert.equal(classifyFile(p).ok, false, p);
   }
   const hidden = classifyFile(".gitattributes");

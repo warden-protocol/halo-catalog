@@ -25,7 +25,10 @@ export function snapshotFilesFromTree(
   const include = opts.include ?? [];
   // GGUF files are offered one quantization at a time, not as part of a snapshot, unless asked for.
   const exclude = [...(opts.exclude ?? []), ...(include.some((g) => /gguf/i.test(g)) ? [] : ["*.gguf"])];
-  for (const e of entries) {
+  // Two names that differ only in letter case (README.md and README.MD) are one file on macOS and Windows, and a
+  // listing can't hold both: the first in order is kept.
+  const seen = new Map<string, string>();
+  for (const e of [...entries].sort((a, b) => (String(a?.path) < String(b?.path) ? -1 : 1))) {
     if (e?.type !== "file" || typeof e.path !== "string") continue;
     const size = e.lfs?.size ?? e.size ?? null;
     const c = classifyFile(e.path);
@@ -50,6 +53,12 @@ export function snapshotFilesFromTree(
       refused.push({ path: e.path, size, reason: "Hugging Face gives no fingerprint for it.", kind: "unverifiable" });
       continue;
     }
+    const twin = seen.get(e.path.toLowerCase());
+    if (twin) {
+      refused.push({ path: e.path, size, reason: `Same name as ${twin} apart from letter case: only one of them is kept.`, kind: "path" });
+      continue;
+    }
+    seen.set(e.path.toLowerCase(), e.path);
     files.push({
       path: e.path,
       size,
