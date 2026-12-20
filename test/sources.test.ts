@@ -399,6 +399,21 @@ test("hf cache + folder scan: refs are only moved on a fresh download; plain mod
   assert.equal(scan.models[0]!.name, "mlx-community/Tiny-4bit");
   assert.match(scan.models[0]!.incomplete ?? "", /model-00002-of-00002/);
   assert.deepEqual(scan.models[0]!.refused.map((r) => r.path), ["train.py"]);
+
+  // Mistral's own format: params.json + consolidated-*.safetensors, no config.json (saved by this app with its source note).
+  const mi = await mkdtemp(join(tmpdir(), "halo-mistral-"));
+  const md = join(mi, "mistralai", "Tiny-Preview");
+  await mkdir(md, { recursive: true });
+  await writeFile(join(md, "params.json"), "{}");
+  await writeFile(join(md, "tekken.json"), "{}");
+  await writeFile(join(md, "consolidated-00001-of-00001.safetensors"), st);
+  await writeFile(join(md, "consolidated.safetensors.index.json"), JSON.stringify({ weight_map: { a: "consolidated-00001-of-00001.safetensors" } }));
+  await writeFile(join(md, ".halo-source.json"), JSON.stringify({ source: "huggingface", repo: "mistralai/Tiny-Preview", revision: COMMIT }));
+  const ms = await scanRepoFolder(mi);
+  assert.equal(ms.models.length, 1, "a Mistral-format folder is a model");
+  assert.equal(ms.models[0]!.name, "mistralai/Tiny-Preview");
+  assert.equal(ms.models[0]!.incomplete, undefined);
+  assert.deepEqual(ms.models[0]!.files.map((f) => f.path), ["consolidated-00001-of-00001.safetensors", "consolidated.safetensors.index.json", "params.json", "tekken.json"]);
 });
 
 test("hf: a gated repo listed without a token (fingerprints masked) asks for a token instead of offering nothing", async () => {

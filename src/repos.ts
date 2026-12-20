@@ -9,7 +9,7 @@ import { classifyFile, isWeightsMedia, MEDIA_SAFETENSORS, SMALL_FILE_MAX_BYTES, 
  *   - Hugging Face cache snapshots: models--<org>--<name>/snapshots/<commit>/…, whose files
  *     are symlinks to blobs named by SHA-256 (LFS) or git blob id;
  *   - plain model folders (LM Studio's MLX models, a git clone, a folder saved by this app):
- *     a folder with config.json and at least one .safetensors file next to it.
+ *     a folder with config.json (or Mistral's params.json) and at least one .safetensors file next to it.
  * Files are shared in place; only allowed file types are part of the share.
  */
 
@@ -193,7 +193,8 @@ export async function scanRepoFolder(folder: string): Promise<{ folder: string; 
       return;
     }
     const names = new Set(list.filter((d) => d.isFile() || d.isSymbolicLink()).map((d) => d.name));
-    if (names.has("config.json") && [...names].some((n) => n.toLowerCase().endsWith(".safetensors"))) {
+    // config.json for transformers-style repos, params.json for Mistral's own format (consolidated-*.safetensors).
+    if ((names.has("config.json") || names.has("params.json")) && [...names].some((n) => n.toLowerCase().endsWith(".safetensors"))) {
       const m = await repoModel(folder, dir, false);
       if (m) {
         models.push(m);

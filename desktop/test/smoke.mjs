@@ -626,7 +626,7 @@ async function run(win) {
   app.emit("open-url", { preventDefault() {} }, "halo-catalog://model/not-an-id");
   await js("document.querySelector('[data-tab=activity]').click()");
 
-  // Sections open at the top, not at the previous section's scroll position; ⌘1–⌘5 switch sections.
+  // Sections open at the top, not at the previous section's scroll position; ⌘1–⌘6 switch sections.
   await js("document.querySelector('[data-tab=settings]').click()");
   await waitFor(() => js("document.getElementById('content').scrollHeight > document.getElementById('content').clientHeight + 200"), "settings is scrollable");
   await js("document.getElementById('content').scrollTop = 600");
@@ -640,6 +640,21 @@ async function run(win) {
   await waitFor(() => js(`!!document.querySelector('[data-model="${fixture.name}"] [data-proof]')`), "own publish transaction in My models");
   assert.equal(await js(`document.querySelector('[data-model="${fixture.name}"] [data-proof]').dataset.proof`), OWN_TX);
   await waitFor(async () => /You published it on Base.*0xefef…efef.*View on Base/.test(await text(js, `[data-model="${fixture.name}"] [data-proof]`)), "own proof names the chain");
+  // My models is a section of its own in the sidebar, lit while it is open.
+  assert.equal(await js("document.querySelector('[data-tab=models]').classList.contains('active')"), true, "My models is lit in the sidebar");
+  assert.equal(await js("document.querySelector('[data-tab=home]').classList.contains('active')"), false);
+  // Shared / Not shared: the counts add up, and each filter shows only its own.
+  const listed = await js("document.querySelectorAll('[data-testid=model-list] [data-model]').length");
+  if (listed > 1) {
+    const n = async (f) => Number(await js(`document.querySelector('[data-share-filter=${f}] .xfer-count').textContent`));
+    assert.equal((await n("shared")) + (await n("off")), await n("all"), "shared + not shared = all");
+    await click(js, "[data-share-filter=off]");
+    await waitFor(async () => (await js("document.querySelectorAll('[data-testid=model-list] [data-model]').length")) === (await n("off")), "only models not shared");
+    assert.equal(await js("[...document.querySelectorAll('[data-testid=model-list] [data-model] [role=switch]')].some((c) => c.getAttribute('aria-checked') === 'true')"), false, "none of them is switched on");
+    await click(js, "[data-share-filter=shared]");
+    await waitFor(async () => (await js("document.querySelectorAll('[data-testid=model-list] [data-model]').length")) === (await n("shared")), "only shared models");
+    await click(js, "[data-share-filter=all]");
+  }
   await js("document.querySelector('[data-tab=activity]').click()");
   assert.equal(typeof (await js("window.haloModels.downloadDirSyncsToICloud()")), "boolean");
   const t = await js("window.haloModels.transferStats()");
