@@ -653,7 +653,7 @@ function filtered() {
     if (state.kind !== "all" && (e.kind || "ollama") !== state.kind) return false;
     if (state.verified && !(e.upstreamVerified === true && !e.revoked)) return false; // matches its source
     if (state.terms !== "any" && (e.licenseTerms || "unknown") !== state.terms) return false;
-    if (state.family !== "any" && (modelBrand(e.name, e.upstream) || {}).id !== state.family) return false;
+    if (state.family !== "any" && familyOfEntry(e) !== state.family) return false;
     // Whose model: only said of a listing that matches the source it names.
     if (state.from !== "any" && !matchesOrigin(e.revoked ? null : describe(e).standing, state.from)) return false;
     if (!q) return true;
@@ -696,19 +696,23 @@ function rowFor(e) {
 }
 
 let $grid = null, $count = null, $family = null, familiesFor = null;
+/** The family filter a listing falls under. */
+function familyOfEntry(e) { return familyGroup((modelBrand(e.name, e.upstream) || {}).id); }
 /** The family menu lists the families that are in this catalog, most listings first. Filled when the catalog arrives. */
 function paintFamilies() {
   if (!$family || !state.catalog || familiesFor === state.catalog) return;
   familiesFor = state.catalog;
   const count = new Map();
-  for (const e of state.catalog) { const b = modelBrand(e.name, e.upstream); if (b) count.set(b.id, { label: b.label, n: ((count.get(b.id) || {}).n || 0) + 1 }); }
-  const fams = [...count].map(([id, v]) => ({ id, label: BRAND_FAMILY_LABELS[id] || v.label, n: v.n })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+  for (const e of state.catalog) { const id = familyOfEntry(e); count.set(id, ((count.get(id) || 0) + 1)); }
+  // The popular families present, most listings first; every other model under "Other", last.
+  const fams = [...count].map(([id, n]) => ({ id, label: id === "other" ? "Other" : BRAND_FAMILY_LABELS[id], n }))
+    .sort((a, b) => Number(a.id === "other") - Number(b.id === "other") || b.n - a.n || a.label.localeCompare(b.label));
   if (state.family !== "any" && !count.has(state.family)) state.family = "any";
   clear($family);
   $family.hidden = fams.length < 2;
   if (fams.length < 2) return;
   $family.append(segmented("Model family",
-    [{ value: "any", text: "All families" }].concat(fams.map((f) => ({ value: f.id, text: f.label, logo: f.id, count: f.n }))),
+    [{ value: "any", text: "All families" }].concat(fams.map((f) => ({ value: f.id, text: f.label, logo: f.id === "other" ? null : f.id, count: f.n }))),
     state.family, (v) => { state.family = v; writeQuery(); paintRows(); }, { class: "seg wide" }));
 }
 /** A row of choices, one of them on: the same control as in the app. onPick gets the value picked. */

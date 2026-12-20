@@ -403,9 +403,10 @@ test("magnet links carry a web seed only when the file's address at the source i
 });
 
 test("catalog page: logos and whose-model labels are worked out in the page exactly as in the app", async () => {
-  const { modelBrand } = await import("../src/brands.js");
+  const { familyGroup, modelBrand } = await import("../src/brands.js");
   const { matchesOrigin, sourceStanding, standingText } = await import("../src/standing.js");
-  const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${BRANDS_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, modelBrand, sourceStanding, standingText, matchesOrigin })`) as {
+  const page = vm.runInNewContext(`${LOOKALIKE_PAGE_JS}; ${BRANDS_PAGE_JS}; ${TRUST_HELPERS}; ({ describe, modelBrand, familyGroup, sourceStanding, standingText, matchesOrigin })`) as {
+    familyGroup(id: string | undefined): string;
     describe(e: unknown): { standing: { kind: string } | null; official: boolean };
     modelBrand(...names: Array<string | null>): { id: string; label: string } | null;
     sourceStanding(up: unknown, base?: unknown, fileType?: unknown): never;
@@ -428,6 +429,12 @@ test("catalog page: logos and whose-model labels are worked out in the page exac
     ["", null],
   ];
   for (const [name, up] of names) assert.deepEqual(page.modelBrand(name, up) && { ...page.modelBrand(name, up)! }, modelBrand(name, up), `logo for ${JSON.stringify(name)}`);
+  // The family filter: popular families by name, everything else (a less known family, or nothing recognised) under "other".
+  for (const [name, up] of names) assert.equal(page.familyGroup(page.modelBrand(name, up)?.id), familyGroup(modelBrand(name, up)?.id), `family filter for ${JSON.stringify(name)}`);
+  assert.equal(familyGroup("qwen"), "qwen");
+  assert.equal(familyGroup("cohere"), "other");
+  assert.equal(familyGroup(undefined), "other");
+  assert.equal(page.familyGroup("toString"), "other");
 
   // Whose model it is, and the search filter built on it.
   const hf = (repo: string) => ({ source: "huggingface" as const, repo });

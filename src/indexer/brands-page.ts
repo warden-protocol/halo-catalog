@@ -17,6 +17,8 @@ const CONVERTER_SET = new Set(${JSON.stringify(CONVERTER_ORGS.map((s) => s.toLow
 ` +
   String.raw`
 function isConverterOrg(org) { return CONVERTER_SET.has(String(org).toLowerCase()); }
+/** Which family filter a model falls under: its family when it is a popular one, else "other" (familyGroup in brands.ts). */
+function familyGroup(brandId) { return typeof brandId === "string" && Object.prototype.hasOwnProperty.call(BRAND_FAMILY_LABELS, brandId) ? brandId : "other"; }
 function brandOf(id) { return { id, label: BRAND_LABELS[id] || id }; }
 function brandSplit(name) {
   const n = String(name).trim().toLowerCase()

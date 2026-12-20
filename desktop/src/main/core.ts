@@ -61,7 +61,7 @@ import { lookalikeOrg, lookalikeWarning } from "../../../src/lookalike.js";
 import { identifyOnHf, namesDiffer, searchWords } from "../../../src/identify.js";
 import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
-import { modelBrand, POPULAR_FAMILIES } from "../shared/brands.js";
+import { familyGroup, modelBrand, OTHER_FAMILY, POPULAR_FAMILIES } from "../shared/brands.js";
 import { baseModelOf, matchesOrigin, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
 import { AutoCatalog, type AutoHost, type AutoTimings } from "./autocatalog.js";
 import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
@@ -3710,13 +3710,15 @@ export class Core {
     // are fetched (its most per request) and sorted through here. A family is found by its word, then checked by name.
     const origin = req.origin ?? "any";
     const family = POPULAR_FAMILIES.find((f) => f.id === req.family) ?? null;
-    const filtered = origin !== "any" || family !== null;
+    // "Other": no word to search by, so the results are kept when their family isn't a popular one.
+    const other = req.family === OTHER_FAMILY;
+    const filtered = origin !== "any" || family !== null || other;
     const order = { auto: query ? "downloads" : "trending", trending: "trending", downloads: "downloads", likes: "likes", newest: "created", updated: "updated" } as const;
     const words = family && !query.toLowerCase().includes(family.search) ? `${family.search} ${query}`.trim() : query;
     const all = await searchHf({ query: words, format: req.format, sort: order[req.sort ?? "auto"], limit: filtered ? 50 : 24 }, { token: this.opts.hfToken?.() });
-    const found = all.filter((r) => matchesOrigin(r.standing, origin) && (!family || modelBrand(r.id)?.id === family.id)).slice(0, 24);
+    const found = all.filter((r) => matchesOrigin(r.standing, origin) && (!family || modelBrand(r.id)?.id === family.id) && (!other || familyGroup(modelBrand(r.id)?.id) === OTHER_FAMILY)).slice(0, 24);
     const results = found.map(({ pipeline: _pipeline, ...r }) => ({ ...r, fit: r.sizeBytes === null ? "unknown" : memoryFit(r.sizeBytes) }) satisfies HfSearchItem);
-    return { ref: null, suggest: spec, popular: !query && !family && (req.sort ?? "auto") === "auto", results, ...(filtered ? { lookedAt: all.length } : {}) };
+    return { ref: null, suggest: spec, popular: !query && !family && !other && (req.sort ?? "auto") === "auto", results, ...(filtered ? { lookedAt: all.length } : {}) };
   }
 
   /** List what can be downloaded from a source, with the variant advice for this Mac. */

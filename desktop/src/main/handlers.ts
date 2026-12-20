@@ -1,4 +1,4 @@
-import { isPopularFamily } from "../shared/brands.js";
+import { isPopularFamily, OTHER_FAMILY } from "../shared/brands.js";
 import { mkdir } from "node:fs/promises";
 import { IPC, OLLAMA_DOWNLOAD_URL, type ConfirmView, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
 import { type Core, explorerLink, hubLink } from "./core.js";
@@ -51,7 +51,7 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     const format = r?.format === "gguf" || r?.format === "safetensors" ? r.format : "any";
     const origin = r?.origin === "original" || r?.origin === "quantized" ? r.origin : "any";
     const sort = (["trending", "downloads", "likes", "newest", "updated"] as const).find((s) => s === r?.sort) ?? "auto";
-    return core.hfSearch({ query, format, origin, sort, ...(isPopularFamily(r?.family) ? { family: r.family } : {}) });
+    return core.hfSearch({ query, format, origin, sort, ...(isPopularFamily(r?.family) || r?.family === OTHER_FAMILY ? { family: r.family as string } : {}) });
   });
   handle(IPC.sourceLookup, (raw) => {
     const r = raw as { source?: unknown; input?: unknown; sha256?: unknown };
