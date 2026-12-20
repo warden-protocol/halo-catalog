@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: ai
 name: Catalog
-version: "0.0.37"
+version: "0.0.38"
 tagline: Download open-weight AI models from people who have them
 icon: https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@main/homelab/umbrel/assets/icon.svg
 description: >-
