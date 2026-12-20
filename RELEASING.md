@@ -23,8 +23,9 @@ The indexers and trusted publishers a release ships with come from `known/*.json
    ```
    Save each with `docker save | gzip`. Start both images once per architecture and check they answer (the app on 8780, the indexer's `/health` on 8790).
 5. **Linux indexer packages:** `scripts/package-indexer-linux.sh amd64 arm64 --out <dir>`.
-6. **Checksums:** `SHA256SUMS.txt` over the `.dmg`, the `.zip` and every `.tar.gz`; verify it.
-7. **Publish**, only when asked: push each image to `ghcr.io/warden-protocol/<image>:<v>-<arch>`, join them with `docker buildx imagetools create` under `<v>` and `latest`, then `gh release create v<v> --target <full commit>` with every file. The Mac app updates itself from `Halo-Catalog-<v>-mac-arm64.zip` and `latest-mac.yml` on the latest published release.
+6. **Fixed-name copies** for the README's download links (`releases/latest/download/<name>`): copy `Halo-Catalog-<v>-mac-arm64.dmg` to `Catalog-mac-arm64.dmg` and `Halo-Catalog-<v>-win-x64-setup.exe` to `Catalog-win-x64-setup.exe`. The versioned files stay: the apps update from them.
+7. **Checksums:** `SHA256SUMS.txt` over the `.dmg` files, the `.zip`, the `.exe` files and every `.tar.gz`; verify it.
+8. **Publish**, only when asked: push each image to `ghcr.io/warden-protocol/<image>:<v>-<arch>`, join them with `docker buildx imagetools create` under `<v>` and `latest`, then `gh release create v<v> --target <full commit>` with every file. The Mac app updates itself from `Halo-Catalog-<v>-mac-arm64.zip` and `latest-mac.yml` on the latest published release.
 
 The Windows installer (`npm run package:win:unsigned`) is unsigned for now and needs the same `HALO_MODELS_DEFAULT_*` values.
 
