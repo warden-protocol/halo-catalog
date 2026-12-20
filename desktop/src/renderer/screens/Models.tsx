@@ -22,7 +22,19 @@ export const LICENSES = [
 
 const BUSY = new Set(["checking", "publishing", "starting"]);
 
-export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ollama: OllamaStatus | null; onBack?: () => void }) {
+type ShareFilter = "all" | "shared" | "off";
+const SHARE_FILTERS: Array<[ShareFilter, string]> = [
+  ["all", "All"],
+  ["shared", "Shared"],
+  ["off", "Not shared"],
+];
+
+/** Switched on. A share that failed but is tried again by itself is still switched on. */
+function isOn(m: LocalModel): boolean {
+  return m.shareState !== "off" && (m.shareState !== "error" || m.shareRetrying === true);
+}
+
+export function ModelsScreen({ wallet }: { wallet: WalletInfo | null; ollama: OllamaStatus | null }) {
   const reach = useReach();
   const [models, setModels] = useState<LocalModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,8 +99,13 @@ export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ol
 
   // Search: every word must be somewhere in the model's name, its source, where it is kept, or what Verify called it.
   const [query, setQuery] = useState("");
+  // Shared or not yet: the ones still to switch on are easy to find.
+  const [shareFilter, setShareFilter] = useState<ShareFilter>("all");
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shareCounts = { all: models?.length ?? 0, shared: (models ?? []).filter(isOn).length, off: (models ?? []).filter((m) => !isOn(m)).length };
   const shown = (models ?? []).filter((m) => {
+    if (shareFilter === "shared" && !isOn(m)) return false;
+    if (shareFilter === "off" && isOn(m)) return false;
     if (!words.length) return true;
     const hay = [m.name, m.id, sourceLabel(m.source), m.upstream, m.location, m.officialSource, m.format, m.verify?.headline, ...(m.verify?.listedAs ?? [])].filter(Boolean).join(" ").toLowerCase();
     return words.every((w) => hay.includes(w));
@@ -104,12 +121,6 @@ export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ol
   return (
     <section className="screen" id="models">
       <header className="screen-head">
-        {onBack && (
-          <button type="button" className="link small with-icon back-link" data-action="back-home" onClick={onBack}>
-            <Icon name="back" />
-            Home
-          </button>
-        )}
         <div>
           <h2>My models</h2>
           <p className="sub">
@@ -149,18 +160,31 @@ export function ModelsScreen({ wallet, onBack }: { wallet: WalletInfo | null; ol
       {models && models.length > 1 && (
         <div className="catalog-bar">
           <input className="search" type="search" id="models-search" placeholder="Search my models" aria-label="Search my models" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
-          {query.trim() && (
-            <span className="small muted" data-count="my-models">
-              {shown.length} of {models.length}
-            </span>
-          )}
+          <div className="filter-row">
+            <div className="segmented" role="radiogroup" aria-label="Show" data-share-filters>
+              {SHARE_FILTERS.map(([f, label]) => (
+                <button key={f} type="button" role="radio" aria-checked={shareFilter === f} className={shareFilter === f ? "on" : ""} data-share-filter={f} onClick={() => setShareFilter(f)}>
+                  {label}
+                  <span className="xfer-count">{shareCounts[f]}</span>
+                </button>
+              ))}
+            </div>
+            {(query.trim() || shareFilter !== "all") && (
+              <span className="small muted" data-count="my-models">
+                {shown.length} of {models.length}
+              </span>
+            )}
+          </div>
         </div>
       )}
-      {models && models.length > 0 && shown.length === 0 && <p className="small muted">None of your models matches “{query.trim()}”.</p>}
+      {models && models.length > 0 && shown.length === 0 && (
+        <p className="small muted">
+          {query.trim() ? `None of your models matches “${query.trim()}”${shareFilter === "all" ? "" : " here"}.` : shareFilter === "shared" ? "None of your models is shared yet." : "Every model is shared."}
+        </p>
+      )}
       <ul className="list" data-testid="model-list">
         {shown.map((m) => {
-          // A share that failed but is tried again by itself is still switched on.
-          const on = m.shareState !== "off" && (m.shareState !== "error" || m.shareRetrying === true);
+          const on = isOn(m);
           return (
             <li key={m.id} className="row model-row" data-model={m.id}>
               <div className="row-main">

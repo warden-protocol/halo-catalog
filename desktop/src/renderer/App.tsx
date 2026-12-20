@@ -14,9 +14,9 @@ import { api, errorText, Icon, shortAddress, shortcutKey } from "./ui.js";
 
 type Tab = "home" | "models" | "get" | "discover" | "activity" | "settings";
 
-// "models" (the full list of my models) isn't in the sidebar: Home leads to it, and Home stays lit while it is open.
 const TABS: Array<{ id: Tab; label: string; hint: string }> = [
   { id: "home", label: "Home", hint: "Your models and the network" },
+  { id: "models", label: "My models", hint: "Share what you have" },
   { id: "get", label: "Get a model", hint: "Halo, Hugging Face, Ollama, links" },
   { id: "discover", label: "Catalog", hint: "Shared peer to peer" },
   { id: "activity", label: "Activity", hint: "Downloads, sharing, spot checks" },
@@ -69,7 +69,7 @@ export function App() {
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [tab]);
-  // ⌘1–⌘5 jump between sections, in sidebar order (no animation: it's a keyboard action).
+  // ⌘1–⌘6 jump between sections, in sidebar order (no animation: it's a keyboard action).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
@@ -120,7 +120,7 @@ export function App() {
     );
   }
 
-  const lit: Tab = tab === "models" ? "home" : tab;
+  const lit: Tab = tab;
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -189,7 +189,7 @@ export function App() {
             onOpenModel={openModel}
           />
         )}
-        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} onBack={() => setTab("home")} />}
+        {tab === "models" && <ModelsScreen wallet={wallet} ollama={ollama} />}
         {tab === "get" && <GetModelScreen
             onOpenSettings={() => setTab("settings")}
             onSetupAuto={setupAuto}
