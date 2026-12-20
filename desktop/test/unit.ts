@@ -24,7 +24,7 @@ import { panelPosition, windowsPanelPosition } from "../src/main/panel.js";
 import { plainSecretsForTests, TokenStore } from "../src/main/secrets.js";
 import { DEFAULT_SETTINGS, dismissedIndexerDefaults, recoverSettings, SettingsStore, withDefaultIndexers, withDefaultTrusted } from "../src/main/settings.js";
 import { chainName, onChainText, type DownloadStatus, type Settings } from "../src/shared/api.js";
-import { isPopularFamily, modelBrand, POPULAR_FAMILIES, sourceBrand } from "../src/shared/brands.js";
+import { familyGroup, familyLabel, isPopularFamily, modelBrand, OTHER_FAMILY, POPULAR_FAMILIES, sourceBrand } from "../src/shared/brands.js";
 import { cardLicenseOf, licenseFromText, licenseTerms } from "../../src/license.js";
 import { baseModelOf, matchesOrigin, sourceStanding, standingText } from "../../src/standing.js";
 import { CONVERTER_ORGS, isKnownOrg, isLabOrg, LAB_ORGS, LAB_SOURCES } from "../../src/lookalike.js";
@@ -604,6 +604,11 @@ async function main() {
       assert.equal(modelBrand(`someone/${f.search}-4-8b-GGUF`)?.id, f.id, `"${f.search}" is read as ${f.label}`);
     }
     assert.ok(isPopularFamily("qwen") && !isPopularFamily("nope") && !isPopularFamily(3));
+    // Every model is under one family filter: a popular family, or "Other" (less known families and unrecognised names).
+    assert.equal(familyGroup(modelBrand("CohereLabs/cohere-transcribe-2.0")?.id), OTHER_FAMILY);
+    assert.equal(familyGroup(modelBrand("someone/bernie-7b")?.id), OTHER_FAMILY);
+    assert.equal(familyGroup(modelBrand("unsloth/Qwen4-35B-A3B-GGUF")?.id), "qwen");
+    assert.equal(familyLabel(OTHER_FAMILY), "Other");
     assert.equal(sourceBrand("Identical to huggingface.co/org/repo @ abc1234")?.id, "huggingface");
     assert.equal(sourceBrand("ollama.com/library/llama3.1:8b")?.id, "ollama");
     assert.equal(sourceBrand("~/.cache/huggingface/hub")?.id, "huggingface");

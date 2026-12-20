@@ -256,7 +256,16 @@ export function isPopularFamily(id: unknown): id is string {
   return typeof id === "string" && POPULAR_FAMILIES.some((f) => f.id === id);
 }
 
+/** The filter for every other model: a family that isn't one of POPULAR_FAMILIES, or a name nothing is recognised in. */
+export const OTHER_FAMILY = "other";
+
+/** Which family filter a model falls under: its family when it is a popular one, else "other". */
+export function familyGroup(brandId: string | null | undefined): string {
+  return isPopularFamily(brandId) ? brandId : OTHER_FAMILY;
+}
+
 /** What a family is called in a filter: the model's name ("Llama", "Phi") where people know it by that, else the maker's. */
 export function familyLabel(id: string): string {
+  if (id === OTHER_FAMILY) return "Other";
   return POPULAR_FAMILIES.find((f) => f.id === id)?.label ?? LABELS[id] ?? id;
 }

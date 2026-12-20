@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { HfSort, OriginFilter } from "../../shared/api.js";
-import { POPULAR_FAMILIES } from "../../shared/brands.js";
+import { familyLabel as familyName, OTHER_FAMILY, POPULAR_FAMILIES } from "../../shared/brands.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
 import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, fullModelTools, Notice, Progress, ThisDevice, thisDevice } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
@@ -253,7 +253,7 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
   }, [query, format, origin, sort, family, submitted]);
 
   const results = view?.results ?? [];
-  const familyLabel = POPULAR_FAMILIES.find((f) => f.id === family)?.label ?? null;
+  const familyLabel = family ? familyName(family) : null;
   // Which of these repositories already have listings in the catalog. Asked after the results show, so it never delays them.
   const [onHalo, setOnHalo] = useState<Record<string, RepoOnHalo>>({});
   const resultIds = results.map((r) => r.id).join("\n");
@@ -346,6 +346,17 @@ function HfFinder({ busy, onOpen }: { busy: string | null; onOpen: (input: strin
             {f.label}
           </button>
         ))}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={family === OTHER_FAMILY}
+          data-family={OTHER_FAMILY}
+          className={family === OTHER_FAMILY ? "on" : ""}
+          title="Every other family: models not from the ones listed here"
+          onClick={() => setFamily(family === OTHER_FAMILY ? null : OTHER_FAMILY)}
+        >
+          Other
+        </button>
       </div>
       <p className="small muted">
         {format === "gguf"

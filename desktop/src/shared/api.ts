@@ -695,7 +695,7 @@ export interface HfSearchRequest {
   origin?: OriginFilter;
   /** The order. "auto" (the default): trending before you type, most downloaded once you search. */
   sort?: HfSort;
-  /** Only this model family (an id from POPULAR_FAMILIES in brands.ts). */
+  /** Only this model family (an id from POPULAR_FAMILIES in brands.ts), or "other" for every family not among them. */
   family?: string;
 }
 

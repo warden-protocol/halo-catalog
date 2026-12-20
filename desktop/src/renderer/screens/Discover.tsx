@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { matchesOrigin, type CatalogItem, type CatalogResult, type DownloadStatus, type OriginFilter } from "../../shared/api.js";
 import { useDownloads } from "../transfers.js";
 import { api, BrandIcon, Empty, errorText, HashChip, ModelLogo, Notice, Progress, thisDevice } from "../ui.js";
-import { familyLabel, modelBrand } from "../../shared/brands.js";
+import { familyGroup, familyLabel, modelBrand, OTHER_FAMILY } from "../../shared/brands.js";
 import { exactTime, FORMAT_LABEL, type Format, isRunning, TxLink, ItemBadges, ModelName, paramsFromName, publishedText, publisherText, seedersText, SizeChip, splitName, LicenceText } from "./catalogParts.js";
 import { ModelPage } from "./ModelPage.js";
 
@@ -147,19 +147,21 @@ export function DiscoverScreen({
     );
   }
 
-  // The families that are actually in the catalog, most listings first.
-  const familyOf = (i: CatalogItem) => modelBrand(i.name, i.upstream);
+  // The popular families that are actually in the catalog, most listings first; every other model is under "Other", last.
+  const familyOf = (i: CatalogItem) => familyGroup(modelBrand(i.name, i.upstream)?.id);
   // Whose model: only said of a listing whose files were found identical to the source it names.
   const originOf = (i: CatalogItem) => (i.trust.kind === "matches-source" ? (i.trust.standing ?? null) : null);
   const familyCount = new Map<string, { label: string; n: number }>();
   for (const i of result?.items ?? []) {
-    const b = familyOf(i);
-    if (b) familyCount.set(b.id, { label: familyLabel(b.id), n: (familyCount.get(b.id)?.n ?? 0) + 1 });
+    const id = familyOf(i);
+    familyCount.set(id, { label: familyLabel(id), n: (familyCount.get(id)?.n ?? 0) + 1 });
   }
-  const families = [...familyCount].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+  const families = [...familyCount]
+    .map(([id, v]) => ({ id, ...v }))
+    .sort((a, b) => Number(a.id === OTHER_FAMILY) - Number(b.id === OTHER_FAMILY) || b.n - a.n || a.label.localeCompare(b.label));
   const shown = sortItems(
     (result?.items ?? []).filter(
-      (i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms) && (family === "any" || familyOf(i)?.id === family) &&
+      (i) => (format === "all" || i.format === format) && (!fitsOnly || i.fit === "fits" || i.fit === "tight") && (terms === "any" || i.licenseTerms === terms) && (family === "any" || familyOf(i) === family) &&
         (origin === "any" || (originOf(i) !== null && matchesOrigin(originOf(i)!, origin))),
     ),
     sort,
@@ -226,7 +228,7 @@ export function DiscoverScreen({
                 title={`${f.label}: ${f.n} listing${f.n === 1 ? "" : "s"}`}
                 onClick={() => setFamily(family === f.id ? "any" : f.id)}
               >
-                <BrandIcon brand={{ id: f.id, label: f.label }} title={f.label} />
+                {f.id !== OTHER_FAMILY && <BrandIcon brand={{ id: f.id, label: f.label }} title={f.label} />}
                 {f.label}
               </button>
             ))}
