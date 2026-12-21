@@ -40,6 +40,7 @@ type AskEvent = { id: string } & ({ kind: "confirm"; message: string; detail: st
 
 const listeners = new Map<string, Set<(value: unknown) => void>>();
 let onAsk: (ask: AskEvent) => void = () => {};
+let onAskClosed: (id: string) => void = () => {};
 const waitingAsks: AskEvent[] = [];
 
 function subscribe<T>(channel: string, cb: (value: T) => void): () => void {
@@ -57,6 +58,12 @@ function connectEvents(): void {
     for (const cb of listeners.get(channel) ?? []) cb(payload);
   });
   es.addEventListener("ask", (e) => onAsk(JSON.parse((e as MessageEvent<string>).data) as AskEvent));
+  es.addEventListener("ask-closed", (e) => {
+    const { id } = JSON.parse((e as MessageEvent<string>).data) as { id: string };
+    const i = waitingAsks.findIndex((a) => a.id === id);
+    if (i >= 0) waitingAsks.splice(i, 1);
+    onAskClosed(id);
+  });
   // EventSource reconnects by itself; when the session is gone the next call reloads to the sign-in.
 }
 
@@ -161,8 +168,11 @@ function Questions() {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     onAsk = (ask) => setAsks((list) => (list.some((a) => a.id === ask.id) ? list : [...list, ask]));
+    // Answered in another tab, or out of time on the server.
+    onAskClosed = (id) => setAsks((list) => list.filter((a) => a.id !== id));
     return () => {
       onAsk = (ask) => void waitingAsks.push(ask);
+      onAskClosed = () => {};
     };
   }, []);
   const ask = asks[0];

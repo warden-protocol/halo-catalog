@@ -131,6 +131,30 @@ async function main() {
     assert.equal(await p, "picked");
     assert.equal(await asks.answer(id, "good"), "This question is no longer open.", "answered once");
     assert.equal(await asks.ask({ kind: "confirm", message: "m", detail: "d", button: "b" }, () => ({ ok: true, value: true }), false), false, "unanswered in time means no");
+    assert.equal(await asks.ask({ kind: "confirm", message: "m", detail: "d", button: "b" }, () => ({ ok: true, value: true }), (why) => why), "timeout", "and says why");
+    pages = 0;
+    assert.equal(await asks.ask({ kind: "confirm", message: "m", detail: "d", button: "b" }, () => ({ ok: true, value: true }), (why) => why), "nobody");
+  });
+
+  await check("questions: one at a time, each with its full time; pages hear when one closes", async () => {
+    const sent: Array<{ id: string; message: string }> = [];
+    const closed: string[] = [];
+    const asks = new Asks((a) => sent.push(a as never), () => 1, 200, (id) => closed.push(id));
+    const q = (message: string) => asks.ask({ kind: "confirm", message, detail: "d", button: "b" }, (a) => ({ ok: true, value: a === true }), (why) => why);
+    const first = q("first");
+    const second = q("second");
+    assert.deepEqual(sent.map((a) => a.message), ["first"], "the second waits");
+    assert.equal(await asks.answer("nope", true), "This question is no longer open.");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await asks.answer(sent[0]!.id, true), null);
+    assert.equal(await first, true);
+    assert.deepEqual(sent.map((a) => a.message), ["first", "second"]);
+    assert.deepEqual(asks.open().map((a) => a.id), [sent[1]!.id]);
+    // 150 ms already passed while the first was on screen; the second still gets its own 200.
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(asks.open().length, 1, "not out of time yet");
+    assert.equal(await second, "timeout");
+    assert.deepEqual(closed, [sent[0]!.id, sent[1]!.id]);
   });
 
   await check("configuration: a password is required; folders must be full paths", () => {

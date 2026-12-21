@@ -243,6 +243,13 @@ export class SpendDeclined extends Error {
   }
 }
 
+/** Nobody answered the confirmation (no page open, or not in time). Nothing was sent. */
+export class SpendUnanswered extends Error {
+  constructor(why: string) {
+    super(`${why} Nothing was sent.`);
+  }
+}
+
 /** A plain GGUF model installed into Ollama by this app (from peers or Hugging Face): how to share it as files again. */
 interface GgufRecord {
   files: Array<{ fileName: string; sha256: string; size: number; mediaType: typeof MEDIA_MODEL | typeof MEDIA_PROJECTOR }>;
@@ -2070,6 +2077,21 @@ export class Core {
     };
   }
 
+  /** What a confirmation shows for a listing before it is built: the same facts, without the listing's hash. */
+  private draftConfirm(name: string, files: ModelFile[], license: string, source: UpstreamInfo | null, filesId: string, licenseSha?: string): Pick<SpendRequest, "subject" | "facts" | "details" | "note"> {
+    const bytes = files.reduce((n, f) => n + f.size, 0);
+    return {
+      subject: name,
+      facts: [
+        { label: "Size", value: `${sizeText(bytes)} · ${files.length} file${files.length === 1 ? "" : "s"}`, hint: `${bytes.toLocaleString("en-US")} bytes` },
+        { label: "Licence", value: license, hint: "Your statement of the licence" },
+        { label: "Source", value: source ? upstreamLabel(source) : "none named" },
+      ],
+      details: [{ label: "Files ID", value: filesId, mono: true }, ...(licenseSha ? [{ label: "Licence text (SHA-256)", value: licenseSha, mono: true }] : [])],
+      note: "Public and permanent. It can be marked revoked later, never deleted.",
+    };
+  }
+
   /**
    * Who pays a publish: the sponsor when it covers this listing, else the wallet. `confirm` asks the
    * person (attended only) with the cost it will have; a sponsor that declines after that is
@@ -2174,21 +2196,37 @@ export class Core {
       if (source) this.log(`${id}: matches ${upstreamLabel(source)}`);
       // Plain GGUF files carry no licence text: pin the source's own, by hash, when it has one.
       const licenseFile = src.kind === "files" && source ? await sourceLicenseFile(source, { hfToken: this.opts.hfToken?.() }) : null;
-      this.setShareState(id, { state: "publishing", message: "Publishing to the network… this can take a minute." });
+      const name = src.kind === "files" ? src.installName : src.name;
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
         const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
-        const paying = this.publishFees(
-          sponsor,
-          bal.enoughForPublish,
-          unattended
-            ? null
-            : async (signed, sponsoredBy) =>
-                this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: sponsoredBy ? null : await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry, ...(sponsoredBy ? { sponsoredBy } : {}) }),
-        );
+        // Ask first, from what is already known, and build the torrents after: building them reads every
+        // byte of the model, which takes minutes on a slow disk. The answer covers who pays as asked;
+        // if that changes once the listing is signed (the sponsor won't take it), the person is asked again.
+        let approved: { sponsoredBy: string | undefined } | null = null;
+        if (!unattended) {
+          const sponsoredBy = sponsor ? sponsorHost(sponsor) : undefined;
+          this.setShareState(id, { state: "checking", message: "Waiting for you to confirm…" });
+          await this.confirmSpend({
+            kind: "publish",
+            title: (where) => `Publish "${name}" ${where}?`,
+            ...this.draftConfirm(name, files, license, source, filesIds[0]!, licenseFile?.sha256),
+            feeWei: sponsoredBy ? null : await estimateRegistryFee(s.registry, signer, "publish", draftPublishArgs(filesIds[0]!, files)),
+            from: wallet.address,
+            registry: s.registry,
+            ...(sponsoredBy ? { sponsoredBy } : {}),
+          });
+          approved = { sponsoredBy };
+        }
+        this.setShareState(id, { state: "publishing", message: "Preparing the files… this can take a few minutes for a large model." });
+        const paying = this.publishFees(sponsor, bal.enoughForPublish, async (signed, sponsoredBy) => {
+          this.setShareState(id, { state: "publishing", message: "Publishing to the network…" });
+          if (unattended || approved?.sponsoredBy === sponsoredBy) return;
+          await this.confirmSpend({ kind: "publish", title: (where) => `Publish "${signed.body.name}" ${where}?`, ...this.listingConfirm(signed), feeWei: sponsoredBy ? null : await estimateRegistryFee(s.registry, signer, "publish", publishArgs(signed)), from: wallet.address, registry: s.registry, ...(sponsoredBy ? { sponsoredBy } : {}) });
+        });
         const r = await publishModel({
           root: this.root,
-          name: src.kind === "files" ? src.installName : src.name,
+          name,
           signer,
           registry: s.registry,
           indexer,
@@ -2213,7 +2251,7 @@ export class Core {
           this.setShareState(id, { state: "needs-gas", message: "This model is new to the network. Publishing it needs a tiny amount of ETH on Base to pay the network fee." });
           return;
         }
-        this.setShareState(id, { state: "error", message: err instanceof SpendDeclined ? `Not published. ${err.message}` : `Publishing failed: ${shortError(err)}` });
+        this.setShareState(id, { state: "error", message: err instanceof SpendDeclined || err instanceof SpendUnanswered ? `Not published. ${err.message}` : `Publishing failed: ${shortError(err)}` });
         return;
       } finally {
         provider.destroy();
@@ -4051,6 +4089,13 @@ function friendlyEngineError(msg: string, s: Settings): string {
     return "Couldn't reach Transmission. Make sure it's running with remote access turned on, or switch back to Built-in in Settings.";
   }
   return msg;
+}
+
+/** publish() arguments the size a listing of these files will about have, to estimate its fee before it is built. */
+function draftPublishArgs(filesId: string, files: ModelFile[]): unknown[] {
+  // Each file carries its path, hash, size and torrent; the rest is the publisher, licence and signature.
+  const bytes = 1500 + files.reduce((n, f) => n + 260 + toUtf8Bytes(f.path).length, 0);
+  return [filesId, `0x${"7b".repeat(32)}`, new Uint8Array(bytes).fill(0x7b)];
 }
 
 function shortError(err: unknown): string {
