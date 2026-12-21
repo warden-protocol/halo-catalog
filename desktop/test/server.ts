@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Settings } from "../src/shared/api.js";
 import { Asks } from "../src/server/asks.js";
 import { Auth } from "../src/server/auth.js";
 import { configFromEnv, isInside, startServer, type RunningServer } from "../src/server/index.js";
@@ -267,6 +268,36 @@ async function main() {
       await b.post("/api/answer", { id: (page.asks[1] as { id: string }).id, answer: { ok: false } });
       assert.equal((await second).body.error, "Cancelled.");
       page.close();
+    });
+
+    await check("Auto Catalog needs password consent and shows the scope of unattended spending", async () => {
+      const read = async () => (await b.call("hm:get-settings")).body.value as Settings;
+      const prev = await read();
+      const next = { ...prev, autoCatalog: { ...prev.autoCatalog, enabled: true, maxFeeEth: "0.0002" } };
+      const save = (s: Settings) => b.call("hm:save-settings", s);
+      assert.equal((await save(next)).body.error, "Cancelled.", "no page means no");
+      const page = await b.events();
+      try {
+        const start = save(next);
+        await until("consent", () => page.asks.length === 1);
+        const ask = page.asks[0] as { id: string; detail: string };
+        assert.match(ask.detail, /0.0002 ETH per transaction/);
+        assert.match(ask.detail, /without asking again/);
+        assert.match(ask.detail, /no total spending limit/);
+        await b.post("/api/answer", { id: ask.id, answer: { ok: true, password: "wrong-password" } });
+        assert.equal((await read()).autoCatalog.enabled, false);
+        await b.post("/api/answer", { id: ask.id, answer: { ok: true, password: PASSWORD } });
+        assert.equal((await start).body.ok, true);
+        assert.equal((await read()).autoCatalog.enabled, true);
+        const change = save({ ...next, autoCatalog: { ...next.autoCatalog, spaceGB: 500 } });
+        await until("consent for a new limit", () => page.asks.length === 2);
+        await b.post("/api/answer", { id: page.asks[1]!.id, answer: { ok: false } });
+        assert.equal((await change).body.error, "Cancelled.");
+        assert.equal((await read()).autoCatalog.spaceGB, prev.autoCatalog.spaceGB);
+        assert.equal((await save(prev)).body.ok, true, "pausing never asks");
+      } finally {
+        page.close();
+      }
     });
 
     await check("a wallet you already have replaces this one only after the password, keeps the old one, and survives a restart", async () => {

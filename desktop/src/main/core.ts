@@ -63,6 +63,7 @@ import { readGgufInfo } from "../../../src/gguf.js";
 import { witnessUpstream } from "../../../src/indexer/witness.js";
 import { familyGroup, modelBrand, OTHER_FAMILY, POPULAR_FAMILIES } from "../shared/brands.js";
 import { baseModelOf, matchesOrigin, sourceStanding, standingLabel, type SourceStanding } from "../../../src/standing.js";
+import { AutoPublishSigner, autoScope } from "./autoPublish.js";
 import { AutoCatalog, type AutoHost, type AutoTimings } from "./autocatalog.js";
 import { cardLicenseOf, licenseFromText, licenseTerms, MATCH_NOTE, sameLicense } from "../../../src/license.js";
 import { templateFromFile, templateFromPeers, templateFromUrl, upstreamGgufUrl } from "../../../src/template.js";
@@ -507,6 +508,7 @@ export class Core {
   private vouchesLoaded: Promise<void>;
   private vouching = new Set<string>();
   private walletAddress: string | null = null;
+  private autoApprovalRevision = 0;
   /**
    * Listings this app's wallet published that the indexers don't list yet, by filesId. They are
    * seeded from at once (the manifest was built and signed here), and remembered across a restart.
@@ -707,6 +709,7 @@ export class Core {
 
   /** The app now signs as another wallet: forget what was worked out for the old address. */
   walletChanged(): void {
+    this.autoApprovalRevision++;
     this.walletAddress = null;
     this.detailCache.clear();
     this.catalogCache = null;
@@ -1824,6 +1827,7 @@ export class Core {
   }
 
   async applySettings(prev: Settings, next: Settings): Promise<void> {
+    if (autoScope(prev) !== autoScope(next)) this.autoApprovalRevision++;
     await this.applySpeedLimits(next);
     this.auto.settingsChanged(prev.autoCatalog, next.autoCatalog);
     this.catalogCache = null;
@@ -2137,6 +2141,7 @@ export class Core {
 
   /** `unattended`: Auto Catalog publishing; switching it on was the person's consent, so nothing is asked. */
   private async shareOnce(id: string, license?: string, unattended = false): Promise<void> {
+    const revision = this.autoApprovalRevision;
     const src = await this.shareSource(id);
     const indexer = this.indexer();
     if (!indexer) throw new Error("Add at least one indexer in Settings first, so other people can find what you share.");
@@ -2199,7 +2204,13 @@ export class Core {
       const name = src.kind === "files" ? src.installName : src.name;
       const provider = new JsonRpcProvider(s.rpcUrl, undefined, { staticNetwork: true });
       try {
-        const signer = new NonceManager(wallet.connect(provider)) as unknown as Signer;
+        const signer = (unattended
+          ? new AutoPublishSigner(wallet.connect(provider), s, () => {
+              // A pause followed by restarting with identical limits must still retire this signer.
+              if (revision !== this.autoApprovalRevision) throw new Error("Auto Catalog approval changed.");
+              return this.opts.settings();
+            })
+          : new NonceManager(wallet.connect(provider))) as unknown as Signer;
         // Ask first, from what is already known, and build the torrents after: building them reads every
         // byte of the model, which takes minutes on a slow disk. The answer covers who pays as asked;
         // if that changes once the listing is signed (the sponsor won't take it), the person is asked again.

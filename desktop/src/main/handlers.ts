@@ -1,3 +1,4 @@
+import { autoConsentView } from "./autoPublish.js";
 import { isPopularFamily, OTHER_FAMILY } from "../shared/brands.js";
 import { mkdir } from "node:fs/promises";
 import { IPC, OLLAMA_DOWNLOAD_URL, type ConfirmView, type GetSource, type GetTarget, type HfDownloadRequest, type Settings, type ShareRequest, type UpdateStatus } from "../shared/api.js";
@@ -119,6 +120,7 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     if (!ok) throw new Error("Cancelled.");
     return wallet.backup();
   });
+  let replacingWallet = false;
   handle(IPC.replaceWallet, async (raw) => {
     if (typeof raw !== "string" || raw.length > 600) throw new Error("Bad request");
     // Read what was pasted before asking, so the person confirms the address they expect. Nothing is kept if they say no.
@@ -140,9 +142,16 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
       "replace the wallet",
     );
     if (!ok) throw new Error("Cancelled.");
-    const r = await wallet.replace(raw);
-    core.walletChanged();
-    return { address: r.to, keychainProtected: wallet.keychainProtected() };
+    if (settings.get().autoCatalog.enabled) throw new Error("Pause Auto Catalog before replacing your wallet.");
+    if (replacingWallet) throw new Error("Wallet replacement already in progress.");
+    replacingWallet = true;
+    try {
+      const r = await wallet.replace(raw);
+      core.walletChanged();
+      return { address: r.to, keychainProtected: wallet.keychainProtected() };
+    } finally {
+      replacingWallet = false;
+    }
   });
   handle(IPC.listModels, () => core.listModels());
   handle(IPC.setSharingPaused, async (paused) => {
@@ -350,7 +359,13 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
   handle(IPC.saveSettings, async (raw) => {
     const prev = settings.get();
     // Shared models, folders and the download folder have their own calls; a settings save never changes them.
-    const next = await settings.save({ ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders, downloadDir: prev.downloadDir });
+    const next = await settings.save(
+      { ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders, downloadDir: prev.downloadDir },
+      async (valid, address) => {
+        const ok = await host.confirm(autoConsentView(valid, address), "allow automatic publishing with your Halo Catalog wallet");
+        return ok && !replacingWallet;
+      },
+    );
     host.syncLoginItem(next.startAtLogin);
     await core.applySettings(prev, next);
     return next;

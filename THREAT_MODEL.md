@@ -57,12 +57,18 @@ The Mac app's page can only talk to its own process. The server's page is reache
 |---|---|---|
 | A password; sessions in an HttpOnly, SameSite=Strict cookie; wrong passwords slowed down per address and overall | Anyone on the network using the wallet or the downloads; guessing the password at a useful rate | Someone who knows the password. A weak password, eventually |
 | Same-origin checks on every request that changes anything (Origin, Sec-Fetch-Site, and a header only the page's own script sends) | Another website driving the API through the signed-in person's browser | A malicious browser extension |
-| The password again for anything the wallet signs and for the wallet's backup, asked in the page; no page open means no | A stolen session cookie being enough to spend or to read the key | Someone who has the password |
+| The password again for manual transactions, showing the wallet backup and authorizing Auto Catalog | A stolen session cookie being enough to spend or to read the key | Someone who has the password |
 | Secrets in `/data` sealed with a key derived from the password (scrypt, AES-256-GCM) | A copy of the data volume giving up the wallet | A copy of the volume plus the password, or the running container's memory |
 | Folders limited to the mounted models folders, links that lead out refused | The interface being used to write elsewhere in the container | Whatever is mounted into those folders |
 | Runs as an ordinary user; the interface's files are the only thing served without a session | A flaw in the server becoming root in the container | A container given more than it needs (privileged, the Docker socket) |
 
 Not covered: the interface is plain HTTP, so on a network you don't trust the password and the session can be read in transit. Put it behind HTTPS before reaching it from outside.
+
+## Auto Catalog
+
+Auto Catalog is off until confirmed in the native window (with Touch ID where available) or with the server password. The approval covers unattended publishing, including wallet-paid fees if sponsorship is unavailable or declined. It persists across restarts for the same wallet, Auto Catalog options, RPC, registry and gas sponsor. Changing that scope requires new confirmation. The approval record relies on the integrity of the local profile, like other settings.
+
+Before signing each transaction, the app checks that approval still applies, the destination is the configured registry, the transfer value is zero and the gas limit times the maximum gas price fits the approved execution fee. This applies to both sponsored and wallet-paid transactions. Base's separate data fees and cumulative spending are outside the limit. Pausing stops new signatures. Previously signed transactions may still be included.
 
 ## What a seeder reveals
 

@@ -247,7 +247,15 @@ Seeding challenges use the standard BitTorrent protocol. The challenger asks the
 
 Publishing and vouching each cost a small network fee in ETH on Base. A gas sponsor can pay it for a wallet that doesn't have enough ETH, so a new wallet can still publish. A wallet with enough ETH always pays its own fee. The wallet still signs its own transaction and is its sender on-chain, so a vouch is still that wallet's. The sponsor checks the call (for a publish, that the listing is signed by the sender), sends the wallet the fee, and relays the signed transaction. It cannot change what was signed.
 
-It is optional. With no sponsor, one that is switched off, or one that declines (it has daily limits), the wallet pays as before. The app asks again before paying from the wallet. The app and the CLI (`--gas-sponsor <url>`, or `HALO_MODELS_GAS_SPONSOR`) default to Halo's facilitator; set it to empty to always pay from the wallet. Anyone can run a sponsor: it answers `GET /catalog/sponsor` with what it accepts and takes `POST {"version":1,"transaction":"<signed raw transaction>"}` on the paths it names. The sponsor sees the wallet address and the request's IP address, as any RPC endpoint does. Nothing about it is published.
+It is optional. With no sponsor, one that is switched off, or one that declines (it has daily limits), the wallet pays as before. For a manual publish or vouch the app asks again before paying from the wallet. The app and the CLI (`--gas-sponsor <url>`, or `HALO_MODELS_GAS_SPONSOR`) default to Halo's facilitator; set it to empty to always pay from the wallet. Anyone can run a sponsor: it answers `GET /catalog/sponsor` with what it accepts and takes `POST {"version":1,"transaction":"<signed raw transaction>"}` on the paths it names. The sponsor sees the wallet address and the request's IP address, as any RPC endpoint does. Nothing about it is published.
+
+### Auto Catalog and wallet consent
+
+Auto Catalog is off by default. In Settings, choose the models, storage and pruning limits, and maximum execution fee. Confirm in the app's own window or enter the server password. This lets Auto Catalog download popular models, publish permanent listings from your wallet under the licence the source states, and share the files. It can do this with no page open and after a restart. Your wallet pays the network fee unless a sponsor covers it, including when a sponsor declines.
+
+**The execution fee limit applies to each transaction.** The default is 0.0001 ETH. Base's data fees are extra and there is no cumulative spending limit. Use a dedicated wallet with only the funds you intend to spend. Pause Auto Catalog to stop new signatures. A transaction already signed may still go through and models already shared stay shared.
+
+Starting again or changing an Auto Catalog option, the RPC, the registry or the sponsor requires fresh confirmation. Pause it before replacing your wallet. On upgrade, earlier settings and downloaded models are kept, but automatic publishing waits for your confirmation. `HALO_CATALOG_AUTO=1` alone no longer starts it. `HALO_CATALOG_AUTO_MAX_FEE_ETH` sets the initial execution fee limit.
 
 ## Trust, verification and abuse resistance
 
@@ -387,7 +395,7 @@ What is different from the Mac app:
 
 - **Folders are typed, not picked**, and only folders inside `/models` or `HALO_CATALOG_FOLDERS` are accepted.
 - **A wallet you already have can replace the one the app made** (Settings, in both builds): paste its private key or recovery phrase. The app shows both addresses and asks before anything changes, the replaced wallet is kept in a backup file beside the new one, and listings published from the old address stay under it. On the server what you paste travels from the browser to the server, so only do it over HTTPS or on a network you trust.
-- **Anything the wallet signs is confirmed with the password** (a first publish, adding a source, a vouch, showing the wallet's backup), in the page. With no page open, nothing is signed.
+- **Enter the password again** to publish manually, add a source, vouch, show the wallet backup or authorize [Auto Catalog](#auto-catalog-and-wallet-consent). Once authorized, Auto Catalog can publish without a page open.
 - **The interface is served over plain HTTP.** On your own network that is usually fine. To reach it from outside, put it behind a reverse proxy with HTTPS; never expose port 8780 to the internet as it is. The wallet's backup is shown in the browser, so only ask for it over HTTPS or on a network you trust.
 - **One password, one user.** Whoever knows it can use the wallet. Sessions end when the server restarts.
 

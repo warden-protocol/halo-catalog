@@ -122,14 +122,14 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
   const auth = new Auth(config.password);
   const vault = new PasswordVault(config.password);
-  const settings = new SettingsStore(config.dataDir);
+  const wallet = new LocalWallet(config.dataDir, vault);
+  const settings = new SettingsStore(config.dataDir, async () => (await wallet.signer()).address);
   await settings.load();
   // Downloads go to the models folder; a saved download folder is kept only while it is one this server may use.
   const saved = settings.get();
   if (!roots.some((r) => isInside(saved.downloadDir, r))) {
     await settings.save({ ...saved, downloadDir: config.modelsDir, modelFolders: saved.modelFolders.filter((f) => f !== config.modelsDir && roots.some((r) => isInside(f, r))) });
   }
-  const wallet = new LocalWallet(config.dataDir, vault);
   const tokens = new TokenStore(config.dataDir, vault);
   await tokens.load();
 
