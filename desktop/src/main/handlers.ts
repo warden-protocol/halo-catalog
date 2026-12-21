@@ -362,7 +362,7 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     const next = await settings.save(
       { ...(raw as Settings), shared: prev.shared, modelFolders: prev.modelFolders, downloadDir: prev.downloadDir },
       async (valid, address) => {
-        const ok = await host.confirm(autoConsentView(valid, address), "allow automatic publishing with your Halo Catalog wallet");
+        const ok = await host.confirm(autoConsentView(valid, address), "allow automatic publishing with your Catalog wallet");
         return ok && !replacingWallet;
       },
     );

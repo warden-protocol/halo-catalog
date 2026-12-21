@@ -2,7 +2,7 @@
 
 Please keep security details private while the maintainers investigate.
 
-1. Open [Security for Halo Catalog](https://github.com/warden-protocol/halo-catalog/security). If **Report a vulnerability** is available, use it to submit a private report.
+1. Open the repository's [Security tab](https://github.com/warden-protocol/halo-catalog/security). If **Report a vulnerability** is available, use it to submit a private report.
 2. If the private form is unavailable, [open an issue](https://github.com/warden-protocol/halo-catalog/issues/new) asking **only** for a private security contact. Wait for a maintainer to arrange a private channel before sharing details.
 
 In the private report, include the affected component, version or commit, operating system, expected behavior, observed behavior and impact. Include only the minimum sanitized evidence needed. Never send wallet keys, recovery phrases, passphrases, tokens, private data folders or unredacted logs.

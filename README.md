@@ -191,7 +191,7 @@ ModelScope's API was checked against the live service: `GET /api/v1/models/<id>/
 
 **Gated models.** Set `HF_TOKEN` or paste a token in Settings. The desktop app uses the system's secure storage and the server seals the token with its password. Only huggingface.co receives the token. Redirects never carry it to the CDN. Without a token, a gated repo hides its fingerprints, and the app says it needs one instead of showing an empty model.
 
-**Upgrading an older desktop profile.** Halo Catalog encrypts any older plaintext wallet passphrase or saved token before using it. If this fails, Settings shows a warning and the original files stay in place. Unlock secure storage and restart the app. You can still confirm **Show backup** to recover your wallet, or remove the saved token. Keep any older copies of the profile private.
+**Upgrading an older desktop profile.** Catalog encrypts any older plaintext wallet passphrase or saved token before using it. If this fails, Settings shows a warning and the original files stay in place. Unlock secure storage and restart the app. You can still confirm **Show backup** to recover your wallet, or remove the saved token. Keep any older copies of the profile private.
 
 **Finding a model.** The app (and `src/sources/hfsearch.ts`) searches `GET https://huggingface.co/api/models?search=…&sort=downloads|trendingScore&filter=gguf|safetensors&expand[]=…`, shows popular models before you type, says whose model each result is (original, variant or unofficial) and whether it is gated, and recommends a GGUF size: Q4_K_M when it fits in 75% of this machine's memory, otherwise the largest that fits.
 
