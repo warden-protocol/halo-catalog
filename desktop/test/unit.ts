@@ -16,7 +16,7 @@ import { ggufBytes } from "../../test/gguf-fixture.js";
 import { cameFromText, Core } from "../src/main/core.js";
 import { autoCatalogChecks } from "./autocatalog-checks.js";
 import { executeRemoval, isInside, planBytes, planFileRemoval, planOllamaRemoval, seedingLinksOf } from "../src/main/remove.js";
-import { isNewer, latestRelease, UpdateWatch } from "../src/main/updates.js";
+import { isNewer, latestRelease, startDesktopUpdates, UpdateWatch } from "../src/main/updates.js";
 import { walletFromSecret } from "../src/main/wallet.js";
 import { confirmText } from "../src/main/confirm.js";
 import { shouldClaimLinks } from "../src/main/identity.js";
@@ -855,6 +855,7 @@ async function main() {
     assert.equal(latestRelease({ tag_name: "v0.0.17", html_url: page, prerelease: true }), null);
     assert.equal(latestRelease({ tag_name: "v0.0.17", html_url: "https://evil.example/releases/tag/v0.0.17" }), null, "a link elsewhere is refused");
     assert.equal(latestRelease({ tag_name: "latest", html_url: page }), null);
+    assert.equal(latestRelease({ tag_name: "v0.0.18", html_url: page }), null, "the release page must match the announced tag");
 
     let on = true;
     let asked = 0;
@@ -902,6 +903,49 @@ async function main() {
     assert.equal(DEFAULT_SETTINGS.autoInstallUpdates, true);
     assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, autoInstallUpdates: false }).settings.autoInstallUpdates, false);
     assert.equal(recoverSettings({ ...DEFAULT_SETTINGS, autoInstallUpdates: "yes" as unknown as boolean }).settings.autoInstallUpdates, true);
+  });
+
+  await check("updates: Windows only announces releases even with automatic installs enabled, and only packaged Macs get an installer", async () => {
+    const page = "https://github.com/warden-protocol/halo-catalog/releases/tag/v0.0.17";
+    const calls: string[] = [];
+    const opts = {
+      current: "0.0.16",
+      packaged: true,
+      enabled: () => true,
+      automatic: () => true,
+      onChange: () => {},
+      fetchImpl: async () => {
+        calls.push("look");
+        return Response.json({ tag_name: "v0.0.17", html_url: page });
+      },
+      macInstaller: () => {
+        calls.push("init");
+        return { download: () => calls.push("download"), install: () => calls.push("install") };
+      },
+    };
+    const windows = startDesktopUpdates({ ...opts, platform: "win32" });
+    const status = await windows.check().finally(windows.stop);
+    assert.deepEqual([status.state, status.url], ["available", page]);
+    assert.deepEqual(calls, ["look"]);
+    assert.equal(windows.download, undefined);
+    assert.equal(windows.install, undefined);
+
+    calls.length = 0;
+    const dev = startDesktopUpdates({ ...opts, platform: "darwin", packaged: false });
+    await dev.check();
+    assert.deepEqual(calls, []);
+
+    const mac = startDesktopUpdates({ ...opts, platform: "darwin" });
+    await mac.check().finally(mac.stop);
+    assert.deepEqual(calls, ["init", "look", "download"]);
+    assert.equal(typeof mac.install, "function");
+
+    calls.length = 0;
+    const manual = startDesktopUpdates({ ...opts, platform: "darwin", automatic: () => false });
+    await manual.check().finally(manual.stop);
+    assert.deepEqual(calls, ["init", "look"]);
+    manual.download!();
+    assert.deepEqual(calls, ["init", "look", "download"]);
   });
 
   await check("delete a model: only its own files inside the model folders go, shared parts stay, empty folders are tidied", async () => {

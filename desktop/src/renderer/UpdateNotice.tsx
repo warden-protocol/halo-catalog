@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import type { UpdateStatus } from "../shared/api.js";
-import { api, errorText, ON_SERVER } from "./ui.js";
+import { api, CAN_INSTALL_UPDATES, errorText, ON_SERVER } from "./ui.js";
 
 const DISMISSED_KEY = "halo-models.update-dismissed";
 
 /**
  * A newer version, said once at the top of the app. The Mac app fetches it (by itself, or when
- * "Install it" is pressed if automatic updates are off) and offers to restart; the server build
- * can only point at the release, because a container is replaced.
+ * "Install it" is pressed if automatic updates are off) and offers to restart. On Windows
+ * and the server the notice links to the release.
  * Hiding it lasts until the next version.
  */
 export function UpdateNotice() {
@@ -55,23 +55,25 @@ export function UpdateNotice() {
         {error ? ` ${error}` : ""}
       </span>
       <span className="update-actions">
-        {s.state === "ready" && (
+        {CAN_INSTALL_UPDATES && s.state === "ready" && (
           <button type="button" className="btn btn-small" data-action="install-update" onClick={() => void api().installUpdate().catch((e) => setError(errorText(e)))}>
             Restart to update
           </button>
         )}
-        {s.state === "available" &&
-          (ON_SERVER && s.url ? (
+        {s.state === "available" && s.url &&
+          (ON_SERVER ? (
             <a className="btn btn-small" href={s.url} target="_blank" rel="noopener noreferrer">
               See the release
             </a>
           ) : (
             <>
-              <button type="button" className="btn btn-small" data-action="download-update" onClick={() => void api().downloadUpdate().catch((e) => setError(errorText(e)))}>
-                Install it
-              </button>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => void api().openRelease().catch((e) => setError(errorText(e)))}>
-                What's new
+              {CAN_INSTALL_UPDATES && (
+                <button type="button" className="btn btn-small" data-action="download-update" onClick={() => void api().downloadUpdate().catch((e) => setError(errorText(e)))}>
+                  Install it
+                </button>
+              )}
+              <button type="button" className={CAN_INSTALL_UPDATES ? "btn btn-ghost btn-small" : "btn btn-small"} data-action="open-release" onClick={() => void api().openRelease().catch((e) => setError(errorText(e)))}>
+                {CAN_INSTALL_UPDATES ? "What's new" : "See the release"}
               </button>
             </>
           ))}

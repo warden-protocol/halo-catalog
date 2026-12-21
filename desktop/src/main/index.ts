@@ -11,7 +11,7 @@ import { LocalWallet } from "./wallet.js";
 import { applyAppIdentity, PRODUCT_NAME, shouldClaimLinks } from "./identity.js";
 import { panelPosition, windowsPanelPosition } from "./panel.js";
 import electronUpdater from "electron-updater";
-import { UpdateWatch } from "./updates.js";
+import { startDesktopUpdates, type UpdateWatch } from "./updates.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererFile = join(here, "../renderer/index.html");
@@ -511,31 +511,32 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown) {
 }
 
 /**
- * Updates: the shared daily look finds a newer release; this app then downloads it in the
- * background and installs it on the next restart (or at once, when asked). macOS only installs an
- * update signed by the same developer as the running app, so a tampered download is refused.
- * Only the installed app does any of this; a dev or test run never looks.
+ * The Mac app installs updates signed by the same developer. Windows just links to the
+ * release while installers are unsigned. Development and test runs never look.
  *
  * HALO_CATALOG_UPDATE_BASE points both the look (<base>/release.json) and the download at
  * another https or loopback address, for testing an update before a release is published.
  */
-function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnType<UpdateWatch["status"]>; check(): ReturnType<UpdateWatch["check"]>; download(): void; install(): void } {
-  const { autoUpdater } = electronUpdater;
+function startUpdates(core: Core, settings: SettingsStore) {
   const log = (m: string) => console.error(`[updates] ${m}`);
   const base = /^(https:\/\/|http:\/\/127\.0\.0\.1[:/])/.test(process.env.HALO_CATALOG_UPDATE_BASE ?? "") ? process.env.HALO_CATALOG_UPDATE_BASE!.replace(/\/+$/, "") : null;
-  const watch: UpdateWatch = new UpdateWatch({
+  return startDesktopUpdates({
+    platform: process.platform,
+    packaged: app.isPackaged,
     current: app.getVersion(),
     enabled: () => settings.get().checkForUpdates !== false,
     onChange: (s) => send(IPC.updateEvent, s),
     ...(base ? { feed: `${base}/release.json` } : {}),
     log,
-    // With automatic updates off, a newer version is only announced; "Install it" fetches it.
-    onAvailable: () => {
-      if (settings.get().autoInstallUpdates !== false) download();
-    },
+    automatic: () => settings.get().autoInstallUpdates !== false,
+    macInstaller: (watch) => macInstaller(watch, core, base, log),
   });
+}
+
+function macInstaller(watch: UpdateWatch, core: Core, base: string | null, log: (message: string) => void) {
+  const { autoUpdater } = electronUpdater;
   function download() {
-    if (!app.isPackaged || watch.status().state !== "available") return;
+    if (watch.status().state !== "available") return;
     watch.set("downloading");
     // A release without the Mac update files, or a failed download: the notice keeps its link.
     autoUpdater.checkForUpdates().catch((err: Error) => {
@@ -555,10 +556,7 @@ function startUpdates(core: Core, settings: SettingsStore): { status(): ReturnTy
     log(err.message);
     if (watch.status().state === "downloading") watch.set("available");
   });
-  if (app.isPackaged) watch.start();
   return {
-    status: () => watch.status(),
-    check: () => (app.isPackaged ? watch.check(true) : Promise.resolve(watch.status())),
     download,
     install: () => {
       // Stop sharing cleanly first; then quit for real (not the keep-running-in-the-menu-bar path) and install.
