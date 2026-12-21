@@ -1,13 +1,8 @@
 # Catalog as a server: the web interface on port 8780, sharing on port 16881.
 #
 #   docker build -t halo-catalog .
-#   docker run -d --name halo-catalog \
-#     -e HALO_CATALOG_PASSWORD='choose-a-long-password' \
-#     -e HALO_MODELS_INDEXERS='https://<an indexer>' \
-#     -p 8780:8780 -p 16881:16881/tcp -p 16881:16881/udp \
-#     -e PUID=$(id -u) -e PGID=$(id -g) \
-#     -v halo-data:/data -v /path/to/models:/models \
-#     halo-catalog
+# For local access, see README.md for the password file, UID and loopback port binding.
+# Keep the interface behind HTTPS for access from another machine.
 #
 # Builds for linux/amd64 and linux/arm64. See README.md, "Run it on a server".
 

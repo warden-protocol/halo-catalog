@@ -1,0 +1,46 @@
+name: Server container
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/server-container.yml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker-compose.example.yml"
+      - "docker/entrypoint.sh"
+      - "desktop/src/server/**"
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Compose example with a local build
+        env:
+          COMPOSE_FILE: docker-compose.example.yml
+        run: |
+          set -eu
+          PUID="$(id -u)"
+          PGID="$(id -g)"
+          export PUID PGID
+          docker compose config --format json | jq -e '
+            .services["halo-catalog"] as $s |
+            ($s.ports | map(select(.target == 8780) | .host_ip) == ["127.0.0.1"]) and
+            ($s.ports | map(select(.target == 16881) | .protocol) | sort == ["tcp","udp"]) and
+            ($s.environment.HALO_CATALOG_PASSWORD == null) and
+            ($s.secrets[0].source == "catalog_password") and
+            ($s.environment.HALO_CATALOG_PASSWORD_FILE == "/run/secrets/catalog_password")'
+          docker build -t "$(docker compose config --images)" .
+          umask 077
+          openssl rand -hex 32 > .halo-catalog-password
+          mkdir -p models
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --pull never --wait --wait-timeout 90
+          curl --fail --silent --show-error http://localhost:8780/healthz | jq -e '.ok'
+          docker compose exec -T halo-catalog awk -v uid="$PUID" '/^Uid:/ { exit ($2 != uid || $2 == 0) }' /proc/1/status
