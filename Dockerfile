@@ -6,7 +6,7 @@
 #
 # Builds for linux/amd64 and linux/arm64. See README.md, "Run it on a server".
 
-FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS build
+FROM node:25-bookworm@sha256:78839ac448c23517f8eab2e8f7943d9b4f73979eb7f8bed2c73dbf72ff869e7b AS build
 WORKDIR /src
 # The interface is built from desktop/ and bundles the shared code in src/.
 COPY desktop/package.json desktop/package-lock.json desktop/
@@ -26,7 +26,7 @@ ARG HALO_MODELS_DEFAULT_TRUSTED=""
 RUN cd desktop && npm run build:server
 
 # Only what runs: the server's own dependencies (no Electron, no build tools).
-FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS deps
+FROM node:25-bookworm@sha256:78839ac448c23517f8eab2e8f7943d9b4f73979eb7f8bed2c73dbf72ff869e7b AS deps
 WORKDIR /app
 COPY desktop/package.json desktop/package-lock.json ./
 COPY desktop/vendor vendor
@@ -34,7 +34,7 @@ COPY desktop/vendor vendor
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
  && rm -rf node_modules/webrtc-polyfill && cp -r vendor/webrtc-polyfill-stub node_modules/webrtc-polyfill
 
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
 ENV NODE_ENV=production \
     HOME=/data \
     HALO_CATALOG_DATA=/data \
