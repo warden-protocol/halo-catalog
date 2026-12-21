@@ -232,7 +232,7 @@ async function main() {
     if (refused?.shareState !== "error" || !/Choose the licence/.test(refused.shareMessage ?? "")) throw new Error(`a share without a licence should stop and ask: ${JSON.stringify(refused)}`);
     if ((await publishedCount()) !== 0) throw new Error("nothing may be published without a licence");
     if ((await a.sourceLicense(m.name)).license !== null) throw new Error("a model whose source states no licence must not get a pre-filled one");
-    // Every transaction is asked for first, with what will be signed. Saying no sends nothing.
+    // Every transaction is asked for first, before the torrents are built. Saying no sends nothing.
     console.log("Core A: a publish the person declines sends nothing");
     spendAnswer = false;
     await a.share(m.name, "Apache-2.0");
@@ -242,7 +242,7 @@ async function main() {
     const asked = spends[0]!;
     const shown = confirmText(asked);
     if (asked.kind !== "publish" || asked.from !== new Wallet(ANVIL_KEYS[1]!).address || asked.registry !== registry || typeof asked.feeWei !== "bigint" || asked.feeWei <= 0n) throw new Error(`bad confirmation request: ${JSON.stringify(asked, (_k, v) => (typeof v === "bigint" ? String(v) : v))}`);
-    for (const need of ["Name: tiny:latest", "Licence: Apache-2.0", "Size: ", "Files ID: 0x", "Listing hash: 0x", "Public and permanent", `Paid from: ${asked.from}`, `Registry: ${registry}`, "Cost: about "]) {
+    for (const need of ["Name: tiny:latest", "Licence: Apache-2.0", "Size: ", "Files ID: 0x", "Public and permanent", `Paid from: ${asked.from}`, `Registry: ${registry}`, "Cost: about "]) {
       if (!shown.detail.includes(need)) throw new Error(`the confirmation should show "${need}":\n${shown.detail}`);
     }
     // The chain is named as it is: this is a local chain, not Base.

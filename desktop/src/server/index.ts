@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 import type { ConfirmView, DownloadStatus, VouchStatus } from "../shared/api.js";
 import { IPC } from "../shared/api.js";
 import { cleanView, confirmText, viewDetail } from "../main/confirm.js";
-import { Core, setDeviceName, type SpendRequest } from "../main/core.js";
+import { Core, setDeviceName, SpendUnanswered, type SpendRequest } from "../main/core.js";
 import { UpdateWatch } from "../main/updates.js";
 import { registerHandlers } from "../main/handlers.js";
 import { TokenStore } from "../main/secrets.js";
 import { SettingsStore } from "../main/settings.js";
 import { LocalWallet } from "../main/wallet.js";
-import { Asks, type AskEvent } from "./asks.js";
+import { Asks, type AskEvent, type Unanswered } from "./asks.js";
 import { Auth, SESSION_COOKIE, SESSION_IDLE_MS, sessionFromCookie } from "./auth.js";
 import { PasswordVault } from "./vault.js";
 
@@ -140,21 +140,23 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     for (const res of streams) res.write(frame);
   };
   const send = (channel: string, payload: unknown) => push("ipc", { channel, payload });
-  const asks = new Asks((ask: AskEvent) => push("ask", ask), () => streams.size, config.askTimeoutMs);
+  const asks = new Asks((ask: AskEvent) => push("ask", ask), () => streams.size, config.askTimeoutMs, (id) => push("ask-closed", { id }));
 
   /** A person confirms with the password, as Touch ID or the app's own confirmation window does on a desktop. */
-  const confirm = (raw: ConfirmView, message?: string) => {
+  const askConfirm = (raw: ConfirmView, message?: string) => {
     const view = cleanView(raw);
-    return asks.ask<boolean>(
+    return asks.ask<boolean | Unanswered>(
       { kind: "confirm", message: message ?? view.title, detail: viewDetail(view), button: view.button, view },
       (answer) => {
         const a = answer as { ok?: unknown; password?: unknown };
         if (a?.ok !== true) return { ok: true, value: false };
         return auth.checkPassword(a.password) ? { ok: true, value: true } : { ok: false, error: "That isn't the password." };
       },
-      false,
+      (why) => why,
     );
   };
+  /** Yes or no; no answer counts as no. */
+  const confirm = async (raw: ConfirmView, message?: string) => (await askConfirm(raw, message)) === true;
 
   /** A folder typed by the person, which must be one of the folders this server may use (or inside one). */
   const chooseFolder = (title: string) =>
@@ -198,9 +200,13 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     },
     onDownload: (status: DownloadStatus) => send(IPC.downloadEvent, status),
     onVouch: (status: VouchStatus) => send(IPC.vouchEvent, status),
-    confirmSpend: (req: SpendRequest) => {
+    confirmSpend: async (req: SpendRequest) => {
       const t = confirmText(req);
-      return confirm(t.view, t.message);
+      const answer = await askConfirm(t.view, t.message);
+      // No answer is not a "no": say what happened instead of "you cancelled it".
+      if (answer === "nobody") throw new SpendUnanswered("Keep Catalog open in your browser to confirm it.");
+      if (answer === "timeout") throw new SpendUnanswered("It wasn't confirmed in time.");
+      return answer;
     },
     setShared: async (id: string, on: boolean) => {
       const current = settings.get();
