@@ -4,7 +4,7 @@
  * NEW model (publish tx + seed); a second process with its own Ollama root runs Core C
  * and downloads it through Discover's code path. Nothing is mocked.
  *
- *   npm run test:e2e      (needs ~/.foundry/bin/anvil)
+ *   npm run test:e2e      (uses ANVIL_BIN or ~/.foundry/bin/anvil)
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -184,7 +184,7 @@ async function main() {
   const rpc = `http://127.0.0.1:${base}`;
   const ix = `http://127.0.0.1:${base + 1}`;
   try {
-    children.push(spawn(join(process.env.HOME!, ".foundry/bin/anvil"), ["--port", String(base), "--silent"], { stdio: "ignore" }));
+    children.push(spawn(process.env.ANVIL_BIN || join(process.env.HOME!, ".foundry/bin/anvil"), ["--port", String(base), "--silent"], { stdio: "ignore" }));
     await waitFor(() => fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' }).then((r) => r.ok), "anvil");
     const registry = (await cli(["deploy-registry", "--rpc", rpc], { HALO_SHARE_PRIVATE_KEY: ANVIL_KEYS[0]! })).trim().split("\n").pop()!;
     console.log(`registry ${registry}`);
