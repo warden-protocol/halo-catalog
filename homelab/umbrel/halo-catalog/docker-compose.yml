@@ -7,7 +7,7 @@ services:
       APP_PORT: 8780
 
   server:
-    image: ghcr.io/warden-protocol/halo-catalog:0.0.40@sha256:4899d78b260e736e586dffdd3fdc3a6ecb89807e349b18b5e1373b660a8fee61
+    image: ghcr.io/warden-protocol/halo-catalog:0.0.41@sha256:81fa6a67ba61506f46eff6adea11353ca9ce1941dff61b4cabf28ca0fa257d9f
     restart: on-failure
     init: true
     stop_grace_period: 30s
