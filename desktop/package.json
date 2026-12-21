@@ -1,6 +1,6 @@
 {
   "name": "halo-models-desktop",
-  "version": "0.0.40",
+  "version": "0.0.41",
   "license": "Apache-2.0",
   "private": true,
   "description": "Catalog: download, catalogue and share open-weight models peer-to-peer",
