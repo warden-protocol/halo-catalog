@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
-import type { SafeStorageLike } from "../main/wallet.js";
+import type { SafeStorageLike } from "../main/secrets.js";
 
 /**
  * Seals the server's secrets at rest (the wallet's passphrase, the Hugging Face token) with a key
