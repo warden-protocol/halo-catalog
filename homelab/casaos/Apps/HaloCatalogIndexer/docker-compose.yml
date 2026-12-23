@@ -1,7 +1,7 @@
 name: halo-catalog-indexer
 services:
   halo-catalog-indexer:
-    image: ghcr.io/warden-protocol/halo-catalog-indexer:0.0.41
+    image: ghcr.io/warden-protocol/halo-catalog-indexer:0.0.42
     container_name: halo-catalog-indexer
     restart: unless-stopped
     network_mode: bridge
@@ -67,7 +67,7 @@ x-casaos:
     before_install:
       en_US: |
         To use it from Catalog, add `http://<this server>:8790` as an indexer in its Settings.
-  version: "0.0.41"
+  version: "0.0.42"
   update_at: "2026-12-17"
   release_notes:
     en_US: First release in this store.
