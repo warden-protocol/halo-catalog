@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { GetTarget } from "../shared/api.js";
+import type { FreeSpace, GetTarget } from "../shared/api.js";
 import { api, ON_WINDOWS, shortPath } from "./ui.js";
 
 /** Where a download can go, in the order the pickers show them. */
@@ -57,4 +57,20 @@ export function useDownloadDir(): string | null {
     };
   }, []);
   return dir;
+}
+
+/** Room left where a download to `target` would land, for the note beside the Download button. */
+export function useFreeSpace(target: GetTarget): FreeSpace | null {
+  const [space, setSpace] = useState<FreeSpace | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setSpace(null);
+    void api()
+      .freeSpace(target)
+      .then((s) => alive && setSpace(s), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [target]);
+  return space;
 }

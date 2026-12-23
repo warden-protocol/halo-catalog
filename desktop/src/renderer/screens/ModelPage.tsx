@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { GATED_NOTE, LICENSE_TERMS_NOTE, MATCH_NOTE, OFFICIAL_ORG_NOTE, standingLabel, type CatalogItem, type DownloadStatus, type GetTarget, type IndexerConsistency, type ModelDetailView, type ReadmeView, type UpstreamRefView, type VouchStatus } from "../../shared/api.js";
 import { Markdown } from "../markdown.js";
 import { formatEta, formatRate } from "../transfers.js";
+import { FreeSpaceNote } from "../FreeSpaceNote.js";
 import { api, CopyButton, errorText, formatBytes, fullModelTools, Icon, Notice, Progress, shortAddress, timeAgo, ThisDevice, thisDevice } from "../ui.js";
 import { AddressLink, ChainTime, OnChain, exactTime, FORMAT_LABEL, fitText, isRunning, ItemBadges, ModelName, paramsFromName, phaseLabel, ProofLine, publishedText, shortHash, SizeChip, TxLink, upstreamLabel, LicenceTerms, LicenceText, shortDate, StandingBadge, TrustNote } from "./catalogParts.js";
 import { rememberedTarget, rememberTarget, TARGET_LABELS, targetHint, useDownloadDir } from "../targets.js";
@@ -400,16 +401,19 @@ function UsePanel({
             )}
             <small>{targetHint(target, downloadDir)}</small>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary use-download"
-            data-action="download"
-            disabled={!canDownload}
-            title={canDownload ? undefined : "Nobody is sharing this model right now."}
-            onClick={() => start(false)}
-          >
-            {download?.phase === "error" ? (download.message === "Cancelled" ? "Resume" : "Try again") : `Download ${formatBytes(item.size)}`}
-          </button>
+          <div className="download-row">
+            <button
+              type="button"
+              className="btn btn-primary use-download"
+              data-action="download"
+              disabled={!canDownload}
+              title={canDownload ? undefined : "Nobody is sharing this model right now."}
+              onClick={() => start(false)}
+            >
+              {download?.phase === "error" ? (download.message === "Cancelled" ? "Resume" : "Try again") : `Download ${formatBytes(item.size)}`}
+            </button>
+            <FreeSpaceNote target={target} need={item.size} />
+          </div>
           {item.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it in the Catalog.</span>}
           {!item.verified && item.trust.kind !== "revoked" && (
             <span className="small muted">
