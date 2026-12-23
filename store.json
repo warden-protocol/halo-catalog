@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "store_id": "halo-catalog",
+  "name": "Halo",
+  "description": "Catalog and its indexer.",
+  "maintainer": "warden-protocol",
+  "url": "https://github.com/warden-protocol/halo-catalog/tree/main/homelab/casaos"
+}

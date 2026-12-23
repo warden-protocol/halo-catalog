@@ -1,0 +1,38 @@
+{
+  "architectures": [
+    "amd64",
+    "arm64"
+  ],
+  "author": "Halo",
+  "developer": "Halo",
+  "category": "AI",
+  "thumbnail": "/apps/xyz.runhalo.halo-catalog/assets/thumbnail.webp",
+  "screenshot_link": [
+    "/apps/xyz.runhalo.halo-catalog/assets/screenshot-1.webp",
+    "/apps/xyz.runhalo.halo-catalog/assets/screenshot-2.webp",
+    "/apps/xyz.runhalo.halo-catalog/assets/screenshot-3.webp"
+  ],
+  "tagline": "Download open-weight AI models from people who have them",
+  "description": "Catalog finds open-weight models in a public catalog on Base, downloads them over BitTorrent from people who already have them, checks every file against its published hash, and keeps sharing them from your server.\n\nModels from Hugging Face, Ollama, ModelScope, LM Studio and plain folders are all welcome. Anyone can publish a listing, and anyone can run an indexer.\n\nEarly software.\n",
+  "tips": {
+    "before_install": "Set your own `HALO_CATALOG_PASSWORD` before installing. It signs you in and seals the app's wallet: keep it the same for as long as you keep the data folder.\n\nForward port `16881` (TCP and UDP) on your router so people outside your network can download from you.\n"
+  },
+  "update_at": "2026-12-17",
+  "website": "https://github.com/warden-protocol/halo-catalog",
+  "repo": "https://github.com/warden-protocol/halo-catalog",
+  "support": "https://github.com/warden-protocol/halo-catalog/issues",
+  "docs": "https://github.com/warden-protocol/halo-catalog#run-it-on-a-server-docker",
+  "title": "Catalog",
+  "release_note": "First release in this store.",
+  "base_url": "https://cdn.jsdelivr.net/gh/warden-protocol/halo-catalog@homelab-store",
+  "id": "xyz.runhalo.halo-catalog",
+  "version": "0.0.42",
+  "categories": [
+    "ai"
+  ],
+  "min_memory": 0,
+  "min_image_size": {
+    "amd64": 94876980,
+    "arm64": 94930727
+  }
+}
