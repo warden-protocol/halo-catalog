@@ -238,6 +238,12 @@ export interface StorageView {
   disks: StorageDisk[];
 }
 
+export interface FreeSpace {
+  free: number;
+  /** As in StorageDisk. */
+  volume: string | null;
+}
+
 export interface StorageDisk {
   /** The volume's name when it has one ("Samsung T7"), the drive on Windows ("D:"); null for a Mac's startup disk or when unknown. */
   volume: string | null;
@@ -951,6 +957,8 @@ export interface HaloModelsApi {
   setSharingPaused(paused: boolean): Promise<LocalModel[]>;
   /** The size of the library and the room left on the disks it is on. */
   storage(): Promise<StorageView>;
+  /** Room left on the disk a download to `target` would land on; null for a folder not picked yet. */
+  freeSpace(target: GetTarget): Promise<FreeSpace | null>;
   /**
    * Delete a local model: stop sharing it and remove its files from this machine (to the Trash on
    * a Mac, for good on a server). Asks the person first, in the main process. Returns the models left.
@@ -1075,6 +1083,7 @@ export const IPC = {
   listModels: "hm:list-models",
   setSharingPaused: "hm:set-sharing-paused",
   storage: "hm:storage",
+  freeSpace: "hm:free-space",
   removeModel: "hm:remove-model",
   setShare: "hm:set-share",
   catalog: "hm:catalog",

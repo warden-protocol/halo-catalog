@@ -127,6 +127,7 @@ import type {
   GetOptionView,
   GetSource,
   GetTarget,
+  FreeSpace,
   HfDownloadRequest,
   HfSearchRequest,
   HfSearchItem,
@@ -2620,6 +2621,16 @@ export class Core {
       for (const h of entry.infohashes) if (!stillUsed.has(h)) await this.engine.remove(h).catch(() => {});
     }
     this.opts.onModelsChanged();
+  }
+
+  /** Room left on the disk a download to `target` would land on (the folder may not exist yet). */
+  async freeSpace(target: GetTarget): Promise<FreeSpace | null> {
+    let dir = target === "halo" ? this.downloadDir() : target === "ollama" ? this.root : target === "hf-cache" ? hfHubCache() : null;
+    if (!dir) return null;
+    while (!(await stat(dir).catch(() => null)) && dirname(dir) !== dir) dir = dirname(dir);
+    const fsInfo = await statfs(dir).catch(() => null);
+    if (!fsInfo) return null;
+    return { free: fsInfo.bavail * fsInfo.bsize, volume: diskName(await realpath(dir).catch(() => dir)) };
   }
 
   /**

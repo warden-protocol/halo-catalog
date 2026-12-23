@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type K
 import type { HfSort, OriginFilter } from "../../shared/api.js";
 import { familyLabel as familyName, OTHER_FAMILY, POPULAR_FAMILIES } from "../../shared/brands.js";
 import type { CatalogItem, DownloadCatalogStatus, DownloadStatus, GetOptionView, GetSource, GetTarget, HfSearchItem, HfSearchView, RepoOnHalo, SourceListingView } from "../../shared/api.js";
+import { FreeSpaceNote } from "../FreeSpaceNote.js";
 import { api, BrandIcon, CopyButton, errorText, formatBytes, Icon, ModelLogo, fullModelTools, Notice, Progress, ThisDevice, thisDevice } from "../ui.js";
 import { sourceBrand } from "../../shared/brands.js";
 import { CatalogRow } from "./Discover.js";
@@ -842,9 +843,12 @@ function OptionCard({ listing, option, download, embedded }: { listing: SourceLi
               </div>
               <small>{targetHint(target, downloadDir)}</small>
             </div>
-            <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
-              {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
-            </button>
+            <div className="download-row">
+              <button type="button" className="btn btn-primary" disabled={!!option.incomplete || !!option.unavailable} onClick={start} data-download={option.id}>
+                {download?.phase === "error" ? "Try again" : `Download${option.size ? ` ${formatBytes(option.size)}` : ""}`}
+              </button>
+              <FreeSpaceNote target={target} need={option.size} />
+            </div>
             {option.fit === "too-big" && <span className="small muted">{ThisDevice} doesn't have enough memory to run it, but you can still download it and share it in the Catalog.</span>}
           </div>
         )

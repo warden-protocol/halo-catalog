@@ -162,6 +162,10 @@ export function registerHandlers(handle: HandleFn, core: Core, settings: Setting
     return core.listModels();
   });
   handle(IPC.storage, () => core.storage());
+  handle(IPC.freeSpace, (target) => {
+    if (!GET_TARGETS.has(target as GetTarget)) throw new Error("Bad request");
+    return core.freeSpace(target as GetTarget);
+  });
   handle(IPC.removeModel, async (id) => {
     if (typeof id !== "string" || !id || id.length > 4096) throw new Error("Bad request");
     // The page can ask; what goes is worked out here, shown here, and only a person can say yes.

@@ -225,6 +225,10 @@ async function main() {
       assert.equal(w.keychainProtected, true, "sealed with the password");
       const s = (await b.call("hm:get-settings")).body.value as { downloadDir: string };
       assert.equal(s.downloadDir, modelsDir, "downloads go to the models folder");
+      const room = (await b.call("hm:free-space", "halo")).body.value as { free: number };
+      assert.ok(room.free > 0, "the free space where a download lands");
+      assert.equal((await b.call("hm:free-space", "folder")).body.value, null, "unknown until a folder is picked");
+      assert.equal((await b.call("hm:free-space", "/etc")).body.error, "Bad request");
       // A handler's refusal is a message, as over IPC.
       const bad = await b.call("hm:model-detail", "not-an-id");
       assert.deepEqual([bad.status, bad.body.ok, bad.body.error], [200, false, "Bad model id"]);

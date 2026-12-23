@@ -20,6 +20,7 @@ export function makeApi(invoke: Invoke, subscribe: Subscribe): HaloModelsApi {
   listModels: () => invoke(IPC.listModels),
   setSharingPaused: (paused) => invoke(IPC.setSharingPaused, paused === true),
   storage: () => invoke(IPC.storage),
+  freeSpace: (target) => invoke(IPC.freeSpace, target),
   removeModel: (id) => invoke(IPC.removeModel, String(id)),
   setShare: (req) => invoke(IPC.setShare, { name: String(req.name), on: Boolean(req.on), license: req.license }),
   catalog: (q) => invoke(IPC.catalog, String(q)),
